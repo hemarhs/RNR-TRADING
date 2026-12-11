@@ -7,7 +7,7 @@ import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 import { validateCoupon } from "@/lib/services/couponService";
 import { measurementStore } from "@/lib/measurementStore";
 import type { ActionResult, CustomerMatch, MeasurementOption, MeasurementOrder, MeasurementOrderInput, MeasurementOrderPatch, MeasurementStatus, OptionKind } from "@/lib/measurements";
-import { Product, ProductVariant, OrderWithRelations, CartItem, Expense, PaymentMode, Category, AdvanceOrderWithRelations, AdvanceOrderStatus } from "@/lib/types";
+import { Product, ProductVariant, OrderWithRelations, CartItem, Expense, PaymentMode, Category, AdvanceOrderWithRelations, AdvanceOrderStatus, StockItemInput, StockAdjustType } from "@/lib/types";
 
 // Helper to serialize Date objects from Postgres to strings
 function serialize<T>(data: T): T {
@@ -177,6 +177,59 @@ export async function setVariantStock(data: {
   return await dbStore.setVariantStock(data);
 }
 
+/** Saves a product with its selling options (Loose / package sizes). Returns an error message instead of throwing. */
+export async function saveProductWithOptions(data: {
+  id?: string | null;
+  name: string;
+  description: string | null;
+  category: string;
+  name_ta?: string | null;
+  show_in_billing?: boolean;
+  stock_items: StockItemInput[];
+  actor?: string | null;
+}): Promise<{ product?: Product; error?: string }> {
+  try {
+    return { product: serialize(await dbStore.saveProductWithOptions(data)) };
+  } catch (e) {
+    return { error: (e as Error)?.message || 'Could not save the product.' };
+  }
+}
+
+/** Stock adjustment on one selling option (amount in mg / ml / packs). Retry-safe by `key`. */
+export async function adjustStockItem(data: {
+  itemId: string;
+  type: StockAdjustType;
+  qtyBase: number;
+  reference?: string | null;
+  notes?: string | null;
+  actor?: string | null;
+  key: string;
+}): Promise<{ success: boolean; duplicate?: boolean; error?: string }> {
+  try {
+    const r = await dbStore.adjustStockItem(data);
+    return { success: true, duplicate: r.duplicate };
+  } catch (e) {
+    return { success: false, error: (e as Error)?.message || 'Could not adjust stock.' };
+  }
+}
+
+/** Packs loose stock into packs of the same product. Retry-safe by `key`. */
+export async function packLooseStock(data: {
+  looseItemId: string;
+  packItemId: string;
+  packs: number;
+  notes?: string | null;
+  actor?: string | null;
+  key: string;
+}): Promise<{ success: boolean; duplicate?: boolean; error?: string }> {
+  try {
+    const r = await dbStore.packStock(data);
+    return { success: true, duplicate: r.duplicate };
+  } catch (e) {
+    return { success: false, error: (e as Error)?.message || 'Could not pack the stock.' };
+  }
+}
+
 export type StockMovementRow = {
   id: string;
   product_id: string | null;
@@ -187,6 +240,18 @@ export type StockMovementRow = {
   reason: string;
   reference_id: string | null;
   created_at: string;
+  // Loose / packaged movements (null on rows written before that update)
+  stock_item_id: string | null;
+  movement_type: string | null;
+  sell_type: 'LOOSE' | 'PACKAGED' | null;
+  item_label: string | null;
+  quantity: number | null; // signed change in base units
+  qty_before: number | null;
+  qty_after: number | null;
+  unit: string | null; // mg | ml | pack
+  pack_type: string | null;
+  actor: string | null;
+  notes: string | null;
 };
 
 /** Stock change history (newest first) with product names attached. */
@@ -201,17 +266,35 @@ export async function fetchStockMovements(): Promise<StockMovementRow[]> {
     if (error) throw error;
     const { data: products } = await supabase.from('products').select('id, name');
     const names = new Map((products || []).map((p: any) => [String(p.id), String(p.name || '')]));
+    const itemIds = Array.from(new Set((logs || []).map((l: any) => l.stock_item_id).filter(Boolean)));
+    const packTypes = new Map<string, string | null>();
+    if (itemIds.length) {
+      const { data: items } = await supabase.from('product_stock_items').select('id, pack_type').in('id', itemIds);
+      for (const it of items || []) packTypes.set(String((it as any).id), (it as any).pack_type || null);
+    }
+    const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
     return serialize(
       (logs || []).map((l: any) => ({
         id: String(l.id),
         product_id: l.product_id ?? null,
-        product_name: names.get(String(l.product_id)) || 'Deleted product',
+        product_name: names.get(String(l.product_id)) || l.product_name || 'Deleted product',
         old_quantity: l.old_quantity ?? null,
         new_quantity: l.new_quantity ?? null,
         adjustment: Number(l.adjustment || 0),
         reason: String(l.reason || ''),
         reference_id: l.reference_id ?? null,
         created_at: String(l.created_at),
+        stock_item_id: l.stock_item_id ?? null,
+        movement_type: l.movement_type ?? null,
+        sell_type: l.sell_type === 'LOOSE' || l.sell_type === 'PACKAGED' ? l.sell_type : null,
+        item_label: l.item_label ?? null,
+        quantity: num(l.quantity),
+        qty_before: num(l.qty_before),
+        qty_after: num(l.qty_after),
+        unit: l.unit ?? null,
+        pack_type: l.stock_item_id ? packTypes.get(String(l.stock_item_id)) ?? null : null,
+        actor: l.actor ?? null,
+        notes: l.notes ?? null,
       })),
     );
   } catch (err) {
@@ -270,10 +353,17 @@ export async function submitOrder(payload: {
   referenceNumber?: string | null;
   creditDueDate?: string | null;
   upiVia?: string | null;
-}): Promise<{ orderId: string; id?: string; invoiceNo?: string }> {
-  const result = await dbStore.submitOrder(payload);
-  await recordCouponUse(payload.couponCode);
-  return result;
+  actor?: string | null;
+}): Promise<{ orderId: string; id?: string; invoiceNo?: string; duplicate?: boolean; error?: string }> {
+  try {
+    const result = await dbStore.submitOrder(payload);
+    // A retried bill that was already saved must not count the coupon twice.
+    if (!result.duplicate) await recordCouponUse(payload.couponCode);
+    return result;
+  } catch (e) {
+    console.error('submitOrder failed:', e);
+    return { orderId: '', error: (e as Error)?.message || String(e) };
+  }
 }
 
 export async function removeOrder(id: string): Promise<void> {
@@ -356,6 +446,9 @@ export async function createAdvanceOrder(payload: {
     snapshot_desc: string | null;
     snapshot_price: number;
     quantity: number;
+    stock_item_id?: string | null;
+    sell_type?: 'LOOSE' | 'PACKAGED' | null;
+    unit?: string | null;
   }[];
 }): Promise<{ advanceOrderId: string }> {
   const result = await dbStore.createAdvanceOrder(payload);
@@ -417,6 +510,7 @@ export async function finalizeAdvanceOrder(payload: {
   couponCode?: string | null;
   splitCash?: number;
   splitGpay?: number;
+  actor?: string | null;
 }): Promise<{ orderId: string; error?: string }> {
   try {
     return await dbStore.finalizeAdvanceOrder(payload);

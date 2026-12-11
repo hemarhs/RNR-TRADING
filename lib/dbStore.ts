@@ -18,7 +18,10 @@ import {
   AdvanceOrderStatus,
   AdvanceOrderWithRelations,
   ProductVariant,
+  StockItemInput,
+  StockAdjustType,
 } from './types';
+import { displayStock, fromBase, itemLabel, normalizeUnit, type SellType, type Unit } from './inventory';
 
 // ── Product row helpers ─────────────────────────────────────────────────────
 // Columns added by supabase_product_details_migration.sql. Until that script is
@@ -54,12 +57,140 @@ const parseVariants = (raw: unknown): ProductVariant[] => {
     }));
 };
 
-const productExtras = (p: any) => ({
-  barcode: p.barcode || null,
-  name_ta: p.name_ta || null,
-  variants: parseVariants(p.variants),
-  show_in_billing: p.show_in_billing !== false,
-});
+/** One product_stock_items row -> the selling option the screens use (display units). */
+export const stockItemToVariant = (row: any): ProductVariant => {
+  const sellType: SellType = String(row.sell_type).toUpperCase() === 'LOOSE' ? 'LOOSE' : 'PACKAGED';
+  const unit: Unit = normalizeUnit(row.unit) || (sellType === 'LOOSE' ? 'kg' : 'piece');
+  const stockBase = Number(row.stock_qty) || 0;
+  const lowStockBase = Number(row.low_stock_qty) || 0;
+  const packSize = row.pack_size === null || row.pack_size === undefined ? null : Number(row.pack_size);
+  const packType = row.pack_type || null;
+  const view = { sellType, unit, packSize, packType, stockBase, label: row.label || null };
+  return {
+    id: String(row.id),
+    name: itemLabel(view),
+    label: row.label || null,
+    price: Number(row.selling_price) || 0,
+    cost: Number(row.cost_price) || 0,
+    stock: displayStock(view),
+    barcode: sellType === 'LOOSE' ? null : row.barcode || null,
+    lowStockAlert: sellType === 'LOOSE' ? fromBase(lowStockBase, unit) : Math.round(lowStockBase),
+    sellType,
+    unit,
+    packSize,
+    packType,
+    stockBase,
+    lowStockBase,
+    showInBilling: row.show_in_billing !== false,
+  };
+};
+
+const activeStockItems = (p: any): ProductVariant[] | null => {
+  if (!Array.isArray(p?.product_stock_items)) return null;
+  return p.product_stock_items
+    .filter((r: any) => r && r.is_active !== false)
+    .sort((a: any, b: any) =>
+      (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0) ||
+      (a.sell_type === b.sell_type ? 0 : a.sell_type === 'LOOSE' ? -1 : 1) ||
+      String(a.created_at || '').localeCompare(String(b.created_at || '')),
+    )
+    .map(stockItemToVariant);
+};
+
+const productExtras = (p: any) => {
+  const options = activeStockItems(p);
+  const base = {
+    barcode: p.barcode || null,
+    name_ta: p.name_ta || null,
+    variants: options ?? parseVariants(p.variants),
+    show_in_billing: p.show_in_billing !== false,
+  };
+  if (!options) return base;
+  // With selling options the product-level numbers are derived from them: a product is
+  // "out of stock" only when every option is empty (no adding kg to packets).
+  const inStock = options.filter((o) => (o.stockBase ?? 0) > 0).length;
+  const prices = options.map((o) => Number(o.price) || 0).filter((n) => n > 0);
+  const costs = options.map((o) => Number(o.cost) || 0).filter((n) => n > 0);
+  return {
+    ...base,
+    barcode: null,
+    stock_quantity: inStock,
+    low_stock_alert: 0,
+    selling_price: prices.length ? Math.min(...prices) : Number(p.price || p.offer_price || 0),
+    purchase_price: costs.length ? Math.min(...costs) : Number(p.purchase_price || 0),
+  };
+};
+
+/** True when the database has not had the loose / packaged migration yet. */
+const isMissingInventorySchema = (error: any): boolean => {
+  const msg = String(error?.message || '');
+  return (
+    error?.code === 'PGRST200' || error?.code === 'PGRST202' || error?.code === '42P01' || error?.code === '42883' ||
+    /product_stock_items|rnr_record_sale|rnr_save_stock_items|rnr_adjust_stock|rnr_pack_stock|rnr_assign_barcode|schema cache/i.test(msg)
+  );
+};
+
+export const INVENTORY_MIGRATION_HINT =
+  'The database needs the loose / packaged inventory update. Run supabase_migrations/2026-12-11_loose_packaged_inventory.sql in the Supabase SQL Editor, then try again.';
+
+/** Turns a database error into a message a cashier / admin can act on. */
+export const friendlyStockError = (error: any): string => {
+  if (isMissingInventorySchema(error)) return INVENTORY_MIGRATION_HINT;
+  const msg = String(error?.message || error || 'Something went wrong');
+  const m = /^(INSUFFICIENT_STOCK|INVALID_SALE|INVALID_OPTIONS|INVALID_ADJUSTMENT|INVALID_PACKING|INVALID_BARCODE|PRODUCT_NOT_FOUND):\s*([\s\S]*)$/.exec(msg);
+  if (!m) return msg;
+  return m[1] === 'INSUFFICIENT_STOCK' ? `Not enough stock: ${m[2]}` : m[2];
+};
+
+const PRODUCT_SELECT_WITH_OPTIONS = '*, product_stock_items(*)';
+
+/** A sale that must stop (not enough stock, invalid line...). Never retried through the old fallback. */
+export class SaleError extends Error {}
+
+const round2 = (n: number) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+
+/**
+ * Bills saved before the loose / packaged update (or advance orders made then) only carry a
+ * product id. Find the selling option they meant: the only option of that product, or the one
+ * whose label is in the line name ("Product (M)" / "Product – 100 g Packet").
+ */
+async function resolveLegacyStockLines(items: CartItem[]): Promise<CartItem[]> {
+  const missing = items.filter((i) => i.product_id && !i.stock_item_id);
+  if (missing.length === 0 || !isSupabaseConfigured) return items;
+  const ids = Array.from(new Set(missing.map((i) => String(i.product_id))));
+  const { data, error } = await supabase
+    .from('product_stock_items')
+    .select('*, products(name)')
+    .in('product_id', ids)
+    .eq('is_active', true);
+  if (error || !data) return items;
+  return items.map((i) => {
+    if (!i.product_id || i.stock_item_id) return i;
+    const opts = data.filter((r: any) => String(r.product_id) === String(i.product_id));
+    const name = (i.name || '').trim().toLowerCase();
+    const match =
+      opts.length === 1
+        ? opts[0]
+        : opts.find((r: any) => {
+            const label = itemLabel({
+              sellType: r.sell_type,
+              unit: normalizeUnit(r.unit) || 'piece',
+              packSize: r.pack_size === null ? null : Number(r.pack_size),
+              packType: r.pack_type,
+              label: r.label,
+            }).toLowerCase();
+            return name.endsWith(`(${label})`) || name.endsWith(`– ${label}`) || name.endsWith(`- ${label}`);
+          });
+    if (!match) return i;
+    const sellType: SellType = match.sell_type === 'LOOSE' ? 'LOOSE' : 'PACKAGED';
+    return {
+      ...i,
+      stock_item_id: String(match.id),
+      sell_type: sellType,
+      unit: sellType === 'LOOSE' ? normalizeUnit(i.unit) || normalizeUnit(match.unit) || 'kg' : i.unit || match.pack_type || 'pack',
+    };
+  });
+}
 
 /**
  * Append one row to the stock ledger (inventory_logs). The reason is stored as
@@ -299,11 +430,19 @@ export const dbStore = {
 
     if (isSupabaseConfigured) {
       try {
-        const { data, error } = await supabase
+        let { data, error } = await supabase
           .from('products')
-          .select('*')
+          .select(PRODUCT_SELECT_WITH_OPTIONS)
           .eq('is_active', true)
           .order('name', { ascending: true });
+        if (error && isMissingInventorySchema(error)) {
+          console.warn(INVENTORY_MIGRATION_HINT);
+          ({ data, error } = await supabase
+            .from('products')
+            .select('*')
+            .eq('is_active', true)
+            .order('name', { ascending: true }));
+        }
 
         if (!error && data) {
           const normalized: Product[] = data
@@ -520,11 +659,14 @@ export const dbStore = {
   async getProduct(id: string): Promise<Product | null> {
     if (isSupabaseConfigured) {
       try {
-        const { data, error } = await supabase
+        let { data, error } = await supabase
           .from('products')
-          .select('*')
+          .select(PRODUCT_SELECT_WITH_OPTIONS)
           .eq('id', id)
           .single();
+        if (error && isMissingInventorySchema(error)) {
+          ({ data, error } = await supabase.from('products').select('*').eq('id', id).single());
+        }
 
         if (!error && data) {
           return {
@@ -764,6 +906,128 @@ export const dbStore = {
     }
   },
 
+  /**
+   * Saves a product and its selling options (Loose / package sizes) together.
+   * New options get their opening stock (logged as OPENING); existing options keep their
+   * stock and barcode - stock changes go through adjustStockItem / packStock.
+   * Throws a readable error; a brand-new product row is removed again if its options fail.
+   */
+  async saveProductWithOptions(input: {
+    id?: string | null;
+    name: string;
+    description: string | null;
+    category: string;
+    name_ta?: string | null;
+    show_in_billing?: boolean;
+    stock_items: StockItemInput[];
+    actor?: string | null;
+  }): Promise<Product> {
+    if (!isSupabaseConfigured) throw new Error('Database is not connected.');
+    if (!input.name.trim()) throw new Error('Product name is required.');
+    if (!input.stock_items.length) throw new Error('Add at least one selling option (Loose or a package size).');
+    const prices = input.stock_items.map((i) => Number(i.selling_price) || 0).filter((n) => n > 0);
+    const costs = input.stock_items.map((i) => Number(i.cost_price) || 0).filter((n) => n > 0);
+    const lowest = (list: number[]) => (list.length ? Math.min(...list) : 0);
+    const row: Record<string, any> = {
+      name: input.name.trim(),
+      description: input.description || '',
+      category: input.category || 'General',
+      price: lowest(prices),
+      offer_price: lowest(prices),
+      purchase_price: lowest(costs),
+      name_ta: input.name_ta || null,
+      show_in_billing: input.show_in_billing !== false,
+    };
+
+    let productId = input.id || null;
+    let created = false;
+    if (productId) {
+      const { error } = await supabase.from('products').update(row).eq('id', productId);
+      if (error) throw new Error(error.message);
+    } else {
+      const { data, error } = await supabase
+        .from('products')
+        .insert({
+          ...row,
+          sku: `RNR-${Date.now().toString().slice(-6)}`,
+          gst_percent: 0,
+          stock_quantity: 0,
+          stock: 0,
+          low_stock_alert: 0,
+          item_type: 'product',
+          is_active: true,
+          variants: [],
+        })
+        .select('id')
+        .single();
+      if (error || !data) throw new Error(error?.message || 'Could not save the product.');
+      productId = String(data.id);
+      created = true;
+    }
+
+    const { error: optErr } = await supabase.rpc('rnr_save_stock_items', {
+      p_product_id: productId,
+      p_items: input.stock_items,
+      p_actor: input.actor || null,
+    });
+    if (optErr) {
+      if (created) {
+        // Nothing references the new row yet (the options call rolled back): remove it again.
+        await supabase.from('products').delete().eq('id', productId);
+      }
+      throw new Error(friendlyStockError(optErr));
+    }
+    const saved = await this.getProduct(productId);
+    if (!saved) throw new Error('Saved, but the product could not be reloaded. Refresh the page.');
+    return saved;
+  },
+
+  /** Supplier receipt, customer / supplier return, damage or recount on one selling option. */
+  async adjustStockItem(input: {
+    itemId: string;
+    type: StockAdjustType;
+    qtyBase: number;
+    reference?: string | null;
+    notes?: string | null;
+    actor?: string | null;
+    key: string;
+  }): Promise<{ duplicate: boolean }> {
+    if (!isSupabaseConfigured) throw new Error('Database is not connected.');
+    const { data, error } = await supabase.rpc('rnr_adjust_stock', {
+      p_item_id: input.itemId,
+      p_type: input.type,
+      p_qty: input.qtyBase,
+      p_reference: input.reference || null,
+      p_notes: input.notes || null,
+      p_actor: input.actor || null,
+      p_key: input.key,
+    });
+    if (error) throw new Error(friendlyStockError(error));
+    return { duplicate: Boolean((data as { duplicate?: boolean } | null)?.duplicate) };
+  },
+
+  /** Packs loose stock into packs of the same product (all-or-nothing). */
+  async packStock(input: {
+    looseItemId: string;
+    packItemId: string;
+    packs: number;
+    notes?: string | null;
+    actor?: string | null;
+    key: string;
+  }): Promise<{ duplicate: boolean }> {
+    if (!isSupabaseConfigured) throw new Error('Database is not connected.');
+    const { data, error } = await supabase.rpc('rnr_pack_stock', {
+      p_loose_item_id: input.looseItemId,
+      p_pack_item_id: input.packItemId,
+      p_packs: input.packs,
+      p_notes: input.notes || null,
+      p_actor: input.actor || null,
+      p_key: input.key,
+    });
+    if (error) throw new Error(friendlyStockError(error));
+    return { duplicate: Boolean((data as { duplicate?: boolean } | null)?.duplicate) };
+  },
+
   async deleteProduct(id: string): Promise<void> {
     if (isSupabaseConfigured) {
       try {
@@ -926,6 +1190,9 @@ export const dbStore = {
               snapshot_name: it.name || it.product_name || 'Item',
               snapshot_price: Number(it.price || it.base_price || it.line_total || 0),
               quantity: Number(it.quantity || it.qty || 1),
+              stock_item_id: it.stock_item_id ? String(it.stock_item_id) : null,
+              sell_type: it.sell_type === 'LOOSE' || it.sell_type === 'PACKAGED' ? it.sell_type : null,
+              unit: it.unit || null,
             }));
 
             const discount = Number(o.discount_amount ?? o.manual_discount_amount ?? 0);
@@ -1175,6 +1442,9 @@ export const dbStore = {
             snapshot_name: it.name || it.product_name || it.snapshot_name || 'Item',
             snapshot_price: Number(it.price || it.base_price || it.selling_price || it.line_total || it.snapshot_price || 0),
             quantity: Number(it.quantity || it.qty || 1),
+            stock_item_id: it.stock_item_id ? String(it.stock_item_id) : null,
+            sell_type: it.sell_type === 'LOOSE' || it.sell_type === 'PACKAGED' ? it.sell_type : null,
+            unit: it.unit || null,
           }));
 
           const discount = Number(row.discount_amount ?? row.discount ?? row.manual_discount_amount ?? 0);
@@ -1359,20 +1629,24 @@ export const dbStore = {
     remarks?: string | null;
     referenceNumber?: string | null;
     creditDueDate?: string | null;
-  }): Promise<{ orderId: string; id?: string; invoiceNo?: string }> {
+    actor?: string | null;
+  }): Promise<{ orderId: string; id?: string; invoiceNo?: string; duplicate?: boolean }> {
     const formattedInvoiceNo = payload.orderId.startsWith('INV') ? payload.orderId : `INV-${payload.orderId}`;
     const isCredit = payload.paymentMode === 'CREDIT';
     const isGst = Boolean(payload.isGst || (payload.gstAmount && payload.gstAmount > 0));
     const itemsSubtotal = payload.items.reduce((sum, it) => sum + (it.price * it.qty), 0);
     const baseSubtotal = itemsSubtotal > 0 ? itemsSubtotal : (payload.grandTotal - (isGst ? payload.gstAmount : 0) - payload.deliveryFee + payload.discountAmount);
 
-    const structuredItems = payload.items.map((it) => ({
+    const saleLines = await resolveLegacyStockLines(payload.items);
+    const structuredItems = saleLines.map((it) => ({
       product_id: it.product_id || null,
+      stock_item_id: it.stock_item_id || null,
+      sell_type: it.sell_type || null,
       name: it.name,
       quantity: it.qty,
       unit: it.unit || 'piece',
       base_price: it.price,
-      line_total: it.price * it.qty,
+      line_total: round2(it.price * it.qty),
       sku: it.sku || null,
     }));
 
@@ -1439,6 +1713,30 @@ export const dbStore = {
           credit_status: isCredit ? 'outstanding' : null,
           created_at: createdAtIso,
         };
+
+        // Bill + lines + stock in ONE database transaction: retry-safe by invoice number,
+        // row-locked so two counters can never oversell, and nothing is deducted if any part fails.
+        const { data: sale, error: saleErr } = await supabase.rpc('rnr_record_sale', {
+          p_order: orderRow,
+          p_items: structuredItems,
+          p_actor: payload.actor || null,
+        });
+        if (!saleErr && sale) {
+          const saved = (sale as any).order || {};
+          return {
+            orderId: saved.invoice_no || formattedInvoiceNo,
+            id: saved.id,
+            invoiceNo: saved.invoice_no || formattedInvoiceNo,
+            duplicate: Boolean((sale as any).duplicate),
+          };
+        }
+        if (saleErr && !isMissingInventorySchema(saleErr)) {
+          throw new SaleError(friendlyStockError(saleErr));
+        }
+        if (structuredItems.some((i) => i.stock_item_id)) {
+          throw new SaleError(INVENTORY_MIGRATION_HINT);
+        }
+        // Older database without the inventory update and no stocked lines: original path below.
 
         let { data, error } = await supabase
           .from('orders')
@@ -1534,6 +1832,7 @@ export const dbStore = {
           };
         }
       } catch (err) {
+        if (err instanceof SaleError) throw err;
         console.warn('Supabase submitOrder failed, trying SQL fallback:', err);
       }
     }
@@ -1895,6 +2194,9 @@ export const dbStore = {
                   snapshot_desc: it.desc || it.snapshot_desc || null,
                   snapshot_price: Number(it.price || it.snapshot_price || 0),
                   quantity: Number(it.qty || it.quantity || 1),
+                  stock_item_id: it.stock_item_id ? String(it.stock_item_id) : null,
+                  sell_type: it.sell_type === 'LOOSE' || it.sell_type === 'PACKAGED' ? it.sell_type : null,
+                  unit: it.unit || null,
                 }))
               : [
                   {
@@ -1996,6 +2298,9 @@ export const dbStore = {
           snapshot_desc: it.desc || null,
           snapshot_price: Number(it.price || it.base_price || 0),
           quantity: Number(it.quantity || it.qty || 1),
+          stock_item_id: it.stock_item_id ? String(it.stock_item_id) : null,
+          sell_type: it.sell_type === 'LOOSE' || it.sell_type === 'PACKAGED' ? it.sell_type : null,
+          unit: it.unit || null,
         }));
 
         const totalAmt = Number(o.total || o.grand_total || o.total_amount || 0);
@@ -2130,6 +2435,9 @@ export const dbStore = {
             snapshot_desc: it.desc || null,
             snapshot_price: Number(it.price || it.base_price || 0),
             quantity: Number(it.quantity || it.qty || 1),
+            stock_item_id: it.stock_item_id ? String(it.stock_item_id) : null,
+            sell_type: it.sell_type === 'LOOSE' || it.sell_type === 'PACKAGED' ? it.sell_type : null,
+            unit: it.unit || null,
           }));
 
           const rawSubtotal = Number(ord.subtotal || (mappedAdvItems.reduce((sum: number, it: any) => sum + (it.snapshot_price * it.quantity), 0)) || totalAmt);
@@ -2236,6 +2544,9 @@ export const dbStore = {
       snapshot_desc: string | null;
       snapshot_price: number;
       quantity: number;
+      stock_item_id?: string | null;
+      sell_type?: SellType | null;
+      unit?: string | null;
     }[];
   }): Promise<{ advanceOrderId: string }> {
     if (isSupabaseConfigured) {
@@ -2247,6 +2558,9 @@ export const dbStore = {
           price: i.snapshot_price,
           qty: i.quantity,
           product_id: i.product_id,
+          stock_item_id: i.stock_item_id || null,
+          sell_type: i.sell_type || null,
+          unit: i.unit || null,
         }));
 
         // Calculate a safe expected delivery date (advance_orders has NOT NULL constraint on expected_delivery_date)
@@ -2566,6 +2880,7 @@ export const dbStore = {
     couponCode?: string | null;
     splitCash?: number;
     splitGpay?: number;
+    actor?: string | null;
   }): Promise<{ orderId: string }> {
     // Idempotency check: if an order with this reference number or invoiceId already exists, do not duplicate
     if (isSupabaseConfigured) {
@@ -2593,6 +2908,9 @@ export const dbStore = {
       desc: it.snapshot_desc || '',
       price: Number(it.snapshot_price),
       qty: it.quantity,
+      stock_item_id: it.stock_item_id || null,
+      sell_type: it.sell_type || null,
+      unit: it.unit || undefined,
     }));
 
     const rawSubtotal = cart.reduce((acc, i) => acc + i.price * i.qty, 0);
@@ -2669,6 +2987,7 @@ export const dbStore = {
       },
       referenceNumber: payload.advanceOrderId,
       remarks: `Advance order hold completed: #${payload.advanceOrderId}`,
+      actor: payload.actor || null,
     });
 
     await this.updateAdvanceOrderStatus(payload.advanceOrderId, 'COMPLETED');

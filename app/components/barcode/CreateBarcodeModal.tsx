@@ -56,6 +56,8 @@ export interface CreateBarcodeModalProps {
   /** Opened from an inventory row: reuse the product's existing barcode and default the label count to its stock. */
   reprintStock?: boolean
   onSuccess?: () => void
+  /** Who is generating (recorded on any stock received with the labels). */
+  actor?: string | null
 }
 
 export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
@@ -65,6 +67,7 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
   preselectedProductId,
   reprintStock = false,
   onSuccess,
+  actor = null,
 }) => {
 
   // Settings
@@ -332,7 +335,8 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
           barcode: item.barcodeValue,
           addStock: updateStock ? item.noOfLabels : 0,
           labels: item.noOfLabels,
-        }))
+        })),
+        actor
       )
       if (!res.success) throw new Error(res.error || 'Failed to save barcodes')
 

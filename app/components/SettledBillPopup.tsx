@@ -1,5 +1,6 @@
 "use client";
 
+import { soldQtyCaption } from "@/lib/inventory";
 import React from "react";
 import { X, Printer, Plus } from "lucide-react";
 import { getOrderTotals } from "@/lib/orderTotals";
@@ -126,7 +127,7 @@ export default function SettledBillPopup({ order, onClose, onView, onPrint }: Pr
                 <span className="font-semibold text-black">
                   {item.name}{" "}
                   <span className="text-gray-400 font-bold text-[10px] ml-1">
-                    × {item.qty} {item.qty === 1 ? "piece" : "pieces"}
+                    {soldQtyCaption(Number(item.qty) || 1, (item as { unit?: string | null }).unit, (item as { sell_type?: string | null }).sell_type, Number(item.price) || 0)}
                   </span>
                 </span>
                 <span className="font-bold text-black">{money((Number(item.price) || 0) * (Number(item.qty) || 1))}</span>
