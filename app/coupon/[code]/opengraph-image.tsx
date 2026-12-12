@@ -3,18 +3,18 @@ import { join } from "node:path";
 import { ImageResponse } from "next/og";
 import { loadCoupon, loadShop } from "./data";
 
-// Link preview for the coupon link sent on WhatsApp: the same royal blue card as the page and the PDF.
+// Link preview for the coupon link sent on WhatsApp: the same deep navy card as the page and the PDF.
 export const alt = "Privilege coupon";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
-const MAROON = "#15327F";
-const STUB = "#112A6E";
-const DEEP = "#0D225C";
-const PAGE = "#0A1739";
-const GOLD = "#9FB3E0";
+const MAROON = "#0F1F4B";
+const STUB = "#0C193C";
+const DEEP = "#0A1634";
+const PAGE = "#070E22";
+const GOLD = "#B4BAC6";
 const GOLD_LIGHT = "#FFFFFF";
-const CREAM = "#DDE6F7";
+const CREAM = "#E0E2E8";
 
 const fmtDate = (iso: string) =>
   new Date(`${iso}T12:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });

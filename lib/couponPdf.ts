@@ -8,15 +8,15 @@ export type CouponShop = { name: string; phone: string; address: string; instagr
 export type CouponPdfData = { code: string; percentage: number; minOrder: number; expiry: string | null; personal: boolean };
 
 export const COUPON_COLORS = {
-  page: "#0A1739", // deep navy around the ticket
-  ticket: "#15327F", // royal blue
-  stub: "#112A6E", // left stub, a shade deeper
-  codeBox: "#0D225C", // code panel
-  gold: "#9FB3E0", // soft silver-blue accent (lines, labels)
+  page: "#070E22", // deep navy around the ticket
+  ticket: "#0F1F4B", // deep navy
+  stub: "#0C193C", // left stub, a shade deeper
+  codeBox: "#0A1634", // code panel
+  gold: "#B4BAC6", // brushed silver accent (lines, labels)
   goldLight: "#FFFFFF",
-  goldPale: "#DDE6F7",
-  cream: "#DDE6F7",
-  creamMuted: "#9FB3E0",
+  goldPale: "#E0E2E8",
+  cream: "#E0E2E8",
+  creamMuted: "#B4BAC6",
 };
 const C = COUPON_COLORS;
 
