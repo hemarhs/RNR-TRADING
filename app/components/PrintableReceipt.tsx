@@ -1,5 +1,6 @@
 "use client";
 
+import { formatLineQty, lineRateSuffix } from "@/lib/inventory";
 import React from "react";
 import { BRAND_EN, BRAND_LOGO, BRAND_ADDRESS, BRAND_PHONE_DISPLAY, BRAND_EMAIL, DEFAULT_INVOICE_TERMS } from "@/lib/brand";
 import { formatINR } from "@/lib/money";
@@ -36,6 +37,9 @@ export interface PrintableReceiptItem {
   price?: number | string;
   rate?: number | string;
   quantity: number;
+  /** Loose lines: quantity is in this unit (0.1 kg) and the rate is per this unit. */
+  unit?: string | null;
+  sell_type?: string | null;
 }
 
 export interface PrintableReceiptProps {
@@ -183,9 +187,19 @@ export default function PrintableReceipt({ order, paper, size }: PrintableReceip
       const unitPrice = Number(item.snapshot_price ?? (item as any).price ?? (item as any).rate ?? 0);
       const qty = Number(item.quantity ?? (item as any).qty ?? 1);
       const name = item.snapshot_name || (item as any).name || (item as any).product_name || "Item";
-      return { name, qty, unitPrice };
+      const loose = String(item.sell_type || "").toUpperCase() === "LOOSE";
+      return {
+        name,
+        qty,
+        unitPrice,
+        loose,
+        qtyLabel: formatLineQty(qty, item.unit, item.sell_type),
+        rateSuffix: lineRateSuffix(item.unit, item.sell_type),
+        total: Math.round(unitPrice * qty * 100) / 100,
+      };
     });
-    const itemCount = lines.reduce((n, l) => n + l.qty, 0);
+    // Loose lines count as one item each; weights are never added to piece counts.
+    const itemCount = lines.reduce((n, l) => n + (l.loose ? 1 : l.qty), 0);
     const when = new Date(order.created_at || new Date());
     const date = `${String(when.getDate()).padStart(2, "0")}-${String(when.getMonth() + 1).padStart(2, "0")}-${when.getFullYear()}`;
     const time = when.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true }).toUpperCase();
@@ -273,9 +287,9 @@ export default function PrintableReceipt({ order, paper, size }: PrintableReceip
             {lines.map((l, i) => (
               <tr key={i} className="align-top">
                 <td className="break-words pr-1 py-0.5">{l.name}</td>
-                <td className="text-center tabular-nums py-0.5">{l.qty}</td>
-                <td className="text-right tabular-nums py-0.5">{num(l.unitPrice)}</td>
-                <td className="text-right tabular-nums py-0.5">{num(l.unitPrice * l.qty)}</td>
+                <td className="text-center tabular-nums py-0.5">{l.qtyLabel}</td>
+                <td className="text-right tabular-nums py-0.5">{num(l.unitPrice)}{l.rateSuffix}</td>
+                <td className="text-right tabular-nums py-0.5">{num(l.total)}</td>
               </tr>
             ))}
           </tbody>
@@ -432,7 +446,9 @@ export default function PrintableReceipt({ order, paper, size }: PrintableReceip
           {receiptItems.map((item, index) => {
             const unitPrice = Number(item.snapshot_price ?? (item as any).price ?? (item as any).rate ?? 0);
             const qty = Number(item.quantity ?? (item as any).qty ?? 1);
-            const itemTotal = unitPrice * qty;
+            const itemTotal = Math.round(unitPrice * qty * 100) / 100;
+            const qtyLabel = formatLineQty(qty, item.unit, item.sell_type);
+            const rateSuffix = lineRateSuffix(item.unit, item.sell_type);
             const name = item.snapshot_name || (item as any).name || (item as any).product_name || "Item";
             return (
               <div key={index} className="py-2.5 space-y-1.5">
@@ -445,8 +461,8 @@ export default function PrintableReceipt({ order, paper, size }: PrintableReceip
                   </span>
                 </div>
                 <div className="flex justify-between items-center text-[11px] text-zinc-600 font-mono">
-                  <span>Qty: <strong className="text-zinc-800 font-medium">{qty}</strong></span>
-                  <span className="tabular-nums">Rate: ₹{formatINR(unitPrice)}</span>
+                  <span>Qty: <strong className="text-zinc-800 font-medium">{qtyLabel}</strong></span>
+                  <span className="tabular-nums">Rate: ₹{formatINR(unitPrice)}{rateSuffix}</span>
                 </div>
               </div>
             );
@@ -468,7 +484,9 @@ export default function PrintableReceipt({ order, paper, size }: PrintableReceip
             {receiptItems.map((item, index) => {
               const unitPrice = Number(item.snapshot_price ?? (item as any).price ?? (item as any).rate ?? 0);
               const qty = Number(item.quantity ?? (item as any).qty ?? 1);
-              const itemTotal = unitPrice * qty;
+              const itemTotal = Math.round(unitPrice * qty * 100) / 100;
+              const qtyLabel = formatLineQty(qty, item.unit, item.sell_type);
+              const rateSuffix = lineRateSuffix(item.unit, item.sell_type);
               const name = item.snapshot_name || (item as any).name || (item as any).product_name || "Item";
               return (
                 <tr key={index} className="border-b border-zinc-100">
@@ -481,10 +499,10 @@ export default function PrintableReceipt({ order, paper, size }: PrintableReceip
                     </div>
                   </td>
                   <td className="py-2.5 px-2 text-center text-zinc-800 font-medium w-[12%]">
-                    {qty}
+                    {qtyLabel}
                   </td>
                   <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap text-zinc-600 w-[18%]">
-                    ₹{formatINR(unitPrice)}
+                    ₹{formatINR(unitPrice)}{rateSuffix}
                   </td>
                   <td className="py-2.5 px-2 text-right font-mono font-semibold tabular-nums whitespace-nowrap text-zinc-900 w-[20%]">
                     ₹{formatINR(itemTotal)}

@@ -1,3 +1,5 @@
+import type { SellType, Unit } from './inventory';
+
 export type Category = {
   id: string;
   name: string;
@@ -32,18 +34,32 @@ export type Product = {
 
   // Extra catalog details
   name_ta?: string | null; // Tamil name
-  variants?: ProductVariant[]; // sizes / colours; product stock = sum of variant stock
+  variants?: ProductVariant[]; // selling options (Loose / package sizes) from product_stock_items
   show_in_billing?: boolean; // false hides it from the billing panel (still listed in Inventory)
 };
 
+/**
+ * One selling option of a product (a row of product_stock_items): "Loose", or one
+ * package size such as "100 g Packet". Stock and alert levels are in display units:
+ * LOOSE in its `unit` (9.9 for 9.9 kg), PACKAGED in packs. The exact stored amounts
+ * (mg / ml / packs) are in stockBase / lowStockBase.
+ */
 export type ProductVariant = {
   id: string;
-  name: string; // e.g. "M / Red"
-  price: number | null; // null → use the product's price
-  cost: number | null; // null → use the product's cost price
+  name: string; // display label: "Loose", "100 g Packet"
+  price: number | null; // LOOSE: per unit (₹700 per kg). PACKAGED: per pack.
+  cost: number | null;
   stock: number;
-  barcode?: string | null; // each size / colour can carry its own code
-  lowStockAlert?: number | null; // per-variant alert level; null → product / shop default
+  barcode?: string | null; // PACKAGED only; never on a loose option
+  lowStockAlert?: number | null;
+  sellType?: SellType;
+  unit?: Unit;
+  packSize?: number | null;
+  packType?: string | null;
+  label?: string | null; // custom display name, if the admin gave one
+  stockBase?: number;
+  lowStockBase?: number;
+  showInBilling?: boolean;
 };
 
 export type Customer = {
@@ -100,6 +116,9 @@ export type OrderItemRow = {
   snapshot_name: string;
   snapshot_price: number;
   quantity: number;
+  unit?: string | null;
+  sell_type?: SellType | null;
+  stock_item_id?: string | null;
 };
 
 export type OrderWithRelations = OrderRow & {
@@ -162,6 +181,9 @@ export type AdvanceOrderItemRow = {
   snapshot_desc: string | null;
   snapshot_price: number;
   quantity: number;
+  stock_item_id?: string | null;
+  sell_type?: SellType | null;
+  unit?: string | null;
 };
 
 export type AdvanceOrderWithRelations = AdvanceOrderRow & {
@@ -177,7 +199,27 @@ export type CartItem = {
   name: string;
   desc: string;
   price: number;
-  qty: number;
+  qty: number; // LOOSE: in `unit` (0.1 with unit "kg" = 100 g). PACKAGED: packs.
   sku?: string;
   unit?: string;
+  stock_item_id?: string | null;
+  sell_type?: SellType | null;
 };
+
+/** A selling option as the product form sends it (amounts in base units: mg / ml / packs). */
+export type StockItemInput = {
+  id?: string; // existing option; omit for a new one
+  sell_type: SellType;
+  unit: Unit;
+  pack_size?: number | null;
+  pack_type?: string | null;
+  label?: string | null;
+  cost_price: number;
+  selling_price: number;
+  low_stock_qty: number;
+  opening_qty?: number; // new options only
+  show_in_billing?: boolean;
+  sort_order?: number;
+};
+
+export type StockAdjustType = 'PURCHASE' | 'CUSTOMER_RETURN' | 'SUPPLIER_RETURN' | 'DAMAGE' | 'CORRECTION';

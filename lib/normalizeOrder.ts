@@ -59,6 +59,9 @@ export function normalizeOrder(r: any) {
     snapshot_price: Number(it.snapshot_price ?? it.price ?? it.base_price ?? it.line_total ?? 0),
     quantity: Number(it.quantity ?? it.qty ?? 1),
     qty: Number(it.quantity ?? it.qty ?? 1),
+    unit: it.unit ?? null,
+    sell_type: it.sell_type ?? null,
+    stock_item_id: it.stock_item_id ?? null,
   }));
 
   const rawId = r.id ? String(r.id) : '';

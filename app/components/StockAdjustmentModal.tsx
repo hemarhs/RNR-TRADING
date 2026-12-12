@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   X,
   SlidersHorizontal,
@@ -9,12 +9,24 @@ import {
   Minus,
   Undo2,
   Target,
+  Truck,
   CheckCircle2,
   AlertCircle,
   Loader2,
 } from 'lucide-react';
-import { adjustProductStock, setVariantStock } from '@/app/pos/actions';
-import type { ProductVariant } from '@/lib/types';
+import { adjustStockItem } from '@/app/pos/actions';
+import type { ProductVariant, StockAdjustType } from '@/lib/types';
+import {
+  formatBaseQty,
+  measureOf,
+  parseNonNegative,
+  roundBase,
+  toBase,
+  unitLabel,
+  unitsForMeasure,
+  type Unit,
+} from '@/lib/inventory';
+import { toast } from '@/lib/toast';
 
 interface StockAdjustmentModalProps {
   isOpen: boolean;
@@ -24,19 +36,16 @@ interface StockAdjustmentModalProps {
     id: string;
     productId?: string;
     name: string;
-    sku?: string;
-    stockQuantity?: number;
-    price?: number;
     variants?: ProductVariant[];
   } | null;
-  /** Opened from a size / colour row: start with that variant selected. */
+  /** Opened from one selling option's row: start with it selected. */
   initialVariantId?: string | null;
+  /** Who is making the change (shown in Stock Movements). */
+  actor?: string | null;
 }
 
-type AdjustType = 'RESTOCK' | 'RETURN' | 'DAMAGE' | 'CORRECTION';
-
 const TYPES: {
-  type: AdjustType;
+  type: StockAdjustType;
   label: string;
   hint: string;
   hintClass: string;
@@ -44,14 +53,17 @@ const TYPES: {
   iconClass: string;
   verb: string;
   placeholder: string;
+  refLabel: string;
+  refPlaceholder: string;
 }[] = [
-  { type: 'RESTOCK', label: 'Restock', hint: '+ Add', hintClass: 'text-emerald-600', icon: Plus, iconClass: 'text-shop', verb: 'Quantity to add', placeholder: 'e.g. Received new stock shipment' },
-  { type: 'RETURN', label: 'Return', hint: '+ Add', hintClass: 'text-emerald-600', icon: Undo2, iconClass: 'text-blue-600', verb: 'Quantity returned', placeholder: 'e.g. Customer returned unused item' },
-  { type: 'DAMAGE', label: 'Loss / Dmg', hint: '− Deduct', hintClass: 'text-[#DC2626]', icon: Minus, iconClass: 'text-[#DC2626]', verb: 'Quantity to deduct', placeholder: 'e.g. Damaged while stitching' },
-  { type: 'CORRECTION', label: 'Reconcile', hint: 'Exact Set', hintClass: 'text-amber-600', icon: Target, iconClass: 'text-amber-600', verb: 'Exact stock count', placeholder: 'e.g. Monthly shelf count' },
+  { type: 'PURCHASE', label: 'Supplier In', hint: '+ Add', hintClass: 'text-emerald-600', icon: Truck, iconClass: 'text-shop', verb: 'Quantity received', placeholder: 'e.g. Delivery from supplier', refLabel: 'Supplier bill no.', refPlaceholder: 'Optional' },
+  { type: 'CUSTOMER_RETURN', label: 'Cust. Return', hint: '+ Add', hintClass: 'text-emerald-600', icon: Undo2, iconClass: 'text-blue-600', verb: 'Quantity returned', placeholder: 'e.g. Customer returned unopened pack', refLabel: 'Invoice no.', refPlaceholder: 'INV-…  (checked against what it sold)' },
+  { type: 'SUPPLIER_RETURN', label: 'To Supplier', hint: '− Deduct', hintClass: 'text-[#DC2626]', icon: Truck, iconClass: 'text-[#DC2626]', verb: 'Quantity sent back', placeholder: 'e.g. Returned damaged lot to supplier', refLabel: 'Supplier bill / debit note', refPlaceholder: 'Optional' },
+  { type: 'DAMAGE', label: 'Loss / Dmg', hint: '− Deduct', hintClass: 'text-[#DC2626]', icon: Minus, iconClass: 'text-[#DC2626]', verb: 'Quantity to deduct', placeholder: 'e.g. Spoiled / spilled', refLabel: 'Reference', refPlaceholder: 'Optional' },
+  { type: 'CORRECTION', label: 'Recount', hint: 'Exact Set', hintClass: 'text-amber-600', icon: Target, iconClass: 'text-amber-600', verb: 'Exact stock counted', placeholder: 'e.g. Monthly shelf count', refLabel: 'Reference', refPlaceholder: 'Optional' },
 ];
 
-const QUICK = [1, 5, 10, 25, 50, 100];
+const newKey = () => `adj-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
 export default function StockAdjustmentModal({
   isOpen,
@@ -59,76 +71,103 @@ export default function StockAdjustmentModal({
   onSuccess,
   product,
   initialVariantId,
+  actor,
 }: StockAdjustmentModalProps) {
-  const [adjustmentType, setAdjustmentType] = useState<AdjustType>('RESTOCK');
-  const [qty, setQty] = useState<number | ''>('');
+  const options = (product?.variants ?? []).filter((v) => v.sellType);
+  const [adjustmentType, setAdjustmentType] = useState<StockAdjustType>('PURCHASE');
+  const [qty, setQty] = useState('');
   const [reason, setReason] = useState('');
+  const [reference, setReference] = useState('');
   // The parent mounts this modal fresh for each product, so state starts clean.
   const [variantId, setVariantId] = useState<string>(() =>
-    initialVariantId && product?.variants?.some((v) => v.id === initialVariantId)
-      ? initialVariantId
-      : product?.variants?.[0]?.id ?? ''
+    initialVariantId && options.some((v) => v.id === initialVariantId) ? initialVariantId : options[0]?.id ?? '',
   );
+  const variant = options.find((v) => v.id === variantId) || null;
+  const isLoose = variant?.sellType === 'LOOSE';
+  const [entryUnit, setEntryUnit] = useState<Unit>(() => (variant?.unit as Unit) || 'piece');
+  const [confirming, setConfirming] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-
-  const variants = product?.variants ?? [];
+  // A retry key per opening: double clicks and network retries apply once.
+  const keyRef = useRef(newKey());
 
   if (!isOpen || !product) return null;
 
-  const variant = variants.find((v) => v.id === variantId) || null;
-  const productStock = product.stockQuantity ?? 0;
-  const currentStock = variant ? variant.stock : productStock;
-  const numQty = typeof qty === 'number' && qty > 0 ? qty : 0;
+  if (!variant) {
+    return (
+      <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[110] flex items-center justify-center p-4">
+        <div className="bg-white rounded-2xl p-6 max-w-sm text-center space-y-3">
+          <p className="text-sm font-black text-black">{product.name}</p>
+          <p className="text-xs font-semibold text-black/60">
+            This product has no selling options yet. Edit it and add Loose and / or a package size first.
+          </p>
+          <button onClick={onClose} className="px-5 py-2 rounded-xl bg-[#0D47A1] text-white text-[11px] font-black uppercase tracking-wider cursor-pointer">Close</button>
+        </div>
+      </div>
+    );
+  }
 
-  let newStock = currentStock;
-  if (adjustmentType === 'RESTOCK' || adjustmentType === 'RETURN') newStock = currentStock + numQty;
-  else if (adjustmentType === 'DAMAGE') newStock = Math.max(0, currentStock - numQty);
-  else newStock = typeof qty === 'number' ? Math.max(0, qty) : currentStock;
-  const netChange = newStock - currentStock;
+  const unit = (variant.unit as Unit) || 'piece';
+  const measure = isLoose ? measureOf(unit) : 'COUNT';
+  const countWord = (variant.packType || 'pack').toLowerCase();
+  const fmt = (base: number) => (isLoose ? formatBaseQty(base, measure) : formatBaseQty(base, 'COUNT', countWord));
+  const currentBase = variant.stockBase ?? 0;
+
+  const parsed = parseNonNegative(qty);
+  const wholeOk = isLoose || (parsed !== null && Number.isInteger(parsed));
+  const qtyBase = parsed === null ? null : isLoose ? toBase(parsed, entryUnit) : parsed;
+
+  let newBase = currentBase;
+  if (qtyBase !== null) {
+    if (adjustmentType === 'PURCHASE' || adjustmentType === 'CUSTOMER_RETURN') newBase = currentBase + qtyBase;
+    else if (adjustmentType === 'SUPPLIER_RETURN' || adjustmentType === 'DAMAGE') newBase = currentBase - qtyBase;
+    else newBase = qtyBase;
+  }
+  newBase = roundBase(newBase);
+  const netChange = roundBase(newBase - currentBase);
 
   const active = TYPES.find((t) => t.type === adjustmentType)!;
   const isSet = adjustmentType === 'CORRECTION';
 
-  const bump = (delta: number) =>
-    setQty((q) => Math.max(0, (typeof q === 'number' ? q : 0) + delta));
+  const bump = (delta: number) => {
+    setConfirming(false);
+    setQty((q) => String(Math.max(0, (parseNonNegative(q) || 0) + delta)));
+  };
 
   const handleSave = async () => {
-    if (qty === '' || qty < 0) {
-      setError('Please enter a quantity.');
-      return;
-    }
-    if (netChange === 0) {
-      setError('Nothing to change — the new stock is the same as the current stock.');
+    setError('');
+    if (qty.trim() === '' || parsed === null) return setError('Enter a valid quantity (0 or more).');
+    if (!wholeOk) return setError(`Packs are counted in whole numbers.`);
+    if (!isSet && (qtyBase ?? 0) <= 0) return setError('Enter a quantity greater than 0.');
+    if (newBase < 0) return setError(`Only ${fmt(currentBase)} in stock: stock cannot go below 0.`);
+    if (netChange === 0) return setError('Nothing to change: the new stock is the same as the current stock.');
+    if (!confirming) {
+      setConfirming(true);
       return;
     }
 
     setSubmitting(true);
-    setError('');
     try {
-      const productId = product.productId || product.id;
-      const note = reason.trim() || 'Manual stock adjustment';
-      if (variant) {
-        await setVariantStock({
-          productId,
-          variantId: variant.id,
-          newStock,
-          type: adjustmentType,
-          note,
-        });
-      } else {
-        await adjustProductStock({
-          productId,
-          adjustment: netChange,
-          reason: `${adjustmentType}: ${note}`,
-          oldQuantity: productStock,
-          newQuantity: newStock,
-        });
+      const res = await adjustStockItem({
+        itemId: variant.id,
+        type: adjustmentType,
+        qtyBase: isSet ? newBase : Math.abs(qtyBase ?? 0),
+        reference: reference.trim() || null,
+        notes: reason.trim() || null,
+        actor: actor || null,
+        key: keyRef.current,
+      });
+      if (!res.success) {
+        setError(res.error || 'Failed to adjust stock');
+        setConfirming(false);
+        return;
       }
+      toast.success(`${product.name} – ${variant.name}: ${fmt(currentBase)} → ${fmt(newBase)}`);
       onSuccess();
       onClose();
     } catch (err: any) {
       setError(err?.message || 'Failed to adjust stock');
+      setConfirming(false);
     } finally {
       setSubmitting(false);
     }
@@ -146,7 +185,7 @@ export default function StockAdjustmentModal({
             <div>
               <h3 className="text-lg font-black tracking-tight text-black">Adjust Inventory Stock</h3>
               <p className="text-[11px] font-semibold text-black/60">
-                Restock, return, deduct loss, or reconcile count
+                Supplier delivery, returns, losses or a recount
               </p>
             </div>
           </div>
@@ -167,35 +206,36 @@ export default function StockAdjustmentModal({
                 <Package size={11} /> Target Item
               </p>
               <p className="text-sm font-black text-black mt-1 truncate">{product.name}</p>
+              <p className="text-[11px] font-bold text-[#0A3780]">{variant.name}{isLoose ? ' (loose)' : ''}</p>
             </div>
             <div className="text-right shrink-0">
-              <p className="text-[9px] font-black text-[#0D47A1] uppercase tracking-wider">
-                {variant ? `${variant.name} stock` : 'Current Stock'}
-              </p>
-              <p className="text-2xl font-black text-black mt-0.5">
-                {currentStock} <span className="text-[10px] font-semibold text-gray-500">units</span>
-              </p>
+              <p className="text-[9px] font-black text-[#0D47A1] uppercase tracking-wider">Current Stock</p>
+              <p className="text-xl font-black text-black mt-0.5">{fmt(currentBase)}</p>
             </div>
           </div>
 
-          {variants.length > 0 && (
+          {options.length > 1 && (
             <div>
               <label className="block text-[9px] font-black text-black uppercase tracking-wider mb-1.5">
-                Variant <span className="text-[#0D47A1]">*</span>
+                Selling Option <span className="text-[#0D47A1]">*</span>
               </label>
               <div className="flex flex-wrap gap-1.5">
-                {variants.map((v) => (
+                {options.map((v) => (
                   <button
                     key={v.id}
                     type="button"
-                    onClick={() => setVariantId(v.id)}
+                    onClick={() => {
+                      setVariantId(v.id);
+                      setEntryUnit((v.unit as Unit) || 'piece');
+                      setQty('');
+                      setConfirming(false);
+                      setError('');
+                    }}
                     className={`px-3 py-1.5 rounded-lg border text-xs font-bold transition-colors cursor-pointer ${
-                      v.id === variantId
-                        ? 'border-[#0D47A1] bg-[#0D47A1] text-white'
-                        : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
+                      v.id === variantId ? 'border-[#0D47A1] bg-[#0D47A1] text-white' : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
                     }`}
                   >
-                    {v.name} <span className="opacity-70">· {v.stock}</span>
+                    {v.name}
                   </button>
                 ))}
               </div>
@@ -207,7 +247,7 @@ export default function StockAdjustmentModal({
             <label className="block text-[9px] font-black text-black uppercase tracking-wider mb-1.5">
               Select Adjustment Type <span className="text-[#0D47A1]">*</span>
             </label>
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-5 gap-1.5">
               {TYPES.map((t) => {
                 const on = adjustmentType === t.type;
                 return (
@@ -216,18 +256,17 @@ export default function StockAdjustmentModal({
                     type="button"
                     onClick={() => {
                       setAdjustmentType(t.type);
+                      setConfirming(false);
                       setError('');
                     }}
-                    className={`py-3 px-1 rounded-xl border flex flex-col items-center gap-1 transition-all cursor-pointer ${
-                      on
-                        ? 'border-[#0D47A1] bg-[#0D47A1] shadow-md [&_*]:!text-white'
-                        : 'border-black/10 bg-white hover:border-black/30'
+                    className={`py-2.5 px-1 rounded-xl border flex flex-col items-center gap-1 transition-all cursor-pointer ${
+                      on ? 'border-[#0D47A1] bg-[#0D47A1] shadow-md [&_*]:!text-white' : 'border-black/10 bg-white hover:border-black/30'
                     }`}
                   >
-                    <span className={`w-8 h-8 rounded-full flex items-center justify-center ${on ? 'bg-white/20 border border-white/40' : 'bg-white/90 border border-black/10'}`}>
-                      <t.icon size={14} className={on ? 'text-white' : t.iconClass} />
+                    <span className={`w-7 h-7 rounded-full flex items-center justify-center ${on ? 'bg-white/20 border border-white/40' : 'bg-white/90 border border-black/10'}`}>
+                      <t.icon size={13} className={on ? 'text-white' : t.iconClass} />
                     </span>
-                    <span className="text-[11px] font-bold text-black">{t.label}</span>
+                    <span className="text-[10px] font-bold text-black text-center leading-tight">{t.label}</span>
                     <span className={`text-[9px] font-bold ${t.hintClass}`}>{t.hint}</span>
                   </button>
                 );
@@ -241,86 +280,94 @@ export default function StockAdjustmentModal({
               {active.verb} <span className="text-[#0D47A1]">*</span>
             </label>
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => bump(-1)}
-                className="w-11 h-11 rounded-xl bg-white border border-black/10 hover:bg-[#0D47A1] hover:text-white flex items-center justify-center cursor-pointer transition-colors"
-                aria-label="Decrease"
-              >
-                <Minus size={16} />
-              </button>
+              {!isLoose && (
+                <button type="button" onClick={() => bump(-1)} aria-label="Decrease"
+                  className="w-11 h-11 rounded-xl bg-white border border-black/10 hover:bg-[#0D47A1] hover:text-white flex items-center justify-center cursor-pointer transition-colors">
+                  <Minus size={16} />
+                </button>
+              )}
               <input
                 type="number"
                 min="0"
-                inputMode="numeric"
+                step={isLoose ? 'any' : '1'}
+                inputMode="decimal"
                 className="flex-1 min-w-0 h-11 bg-white border border-black/10 focus:border-[#64B5F6] focus:ring-2 focus:ring-[#64B5F6]/15 rounded-xl text-center text-lg font-black text-black outline-none"
-                placeholder={isSet ? String(currentStock) : '0'}
+                placeholder="0"
                 value={qty}
                 onWheel={(e) => e.currentTarget.blur()}
                 onChange={(e) => {
                   setError('');
-                  setQty(e.target.value === '' ? '' : Math.max(0, parseInt(e.target.value, 10) || 0));
+                  setConfirming(false);
+                  setQty(e.target.value);
                 }}
                 autoFocus
               />
-              <button
-                type="button"
-                onClick={() => bump(1)}
-                className="w-11 h-11 rounded-xl bg-white border border-black/10 hover:bg-[#0D47A1] hover:text-white flex items-center justify-center cursor-pointer transition-colors"
-                aria-label="Increase"
-              >
-                <Plus size={16} />
-              </button>
+              {isLoose ? (
+                <select
+                  value={entryUnit}
+                  onChange={(e) => { setEntryUnit(e.target.value as Unit); setConfirming(false); }}
+                  className="h-11 rounded-xl border border-black/10 bg-white px-3 text-sm font-black focus:outline-none focus:border-[#64B5F6] cursor-pointer"
+                  aria-label="Unit"
+                >
+                  {unitsForMeasure(measure).map((u) => (
+                    <option key={u} value={u}>{unitLabel(u)}</option>
+                  ))}
+                </select>
+              ) : (
+                <button type="button" onClick={() => bump(1)} aria-label="Increase"
+                  className="w-11 h-11 rounded-xl bg-white border border-black/10 hover:bg-[#0D47A1] hover:text-white flex items-center justify-center cursor-pointer transition-colors">
+                  <Plus size={16} />
+                </button>
+              )}
             </div>
-            {!isSet && (
-              <div className="flex items-center gap-1.5 mt-2.5 flex-wrap">
-                <span className="text-[9px] font-black text-black uppercase tracking-wider mr-1">Quick:</span>
-                {QUICK.map((n) => (
-                  <button
-                    key={n}
-                    type="button"
-                    onClick={() => bump(n)}
-                    className="px-2.5 py-1 rounded-lg bg-white border border-black/10 hover:bg-[#0D47A1] hover:border-[#0D47A1] hover:text-white text-[10px] font-black text-black cursor-pointer transition-colors"
-                  >
-                    +{n}
-                  </button>
-                ))}
-              </div>
-            )}
+            {!isLoose && <p className="mt-1.5 text-[10px] font-semibold text-black/45">In {countWord}s (whole numbers).</p>}
           </div>
 
           {/* Summary */}
-          <div className="px-3.5 py-2.5 bg-white border border-black/10 rounded-xl flex items-center justify-between text-xs">
+          <div className="px-3.5 py-2.5 bg-white border border-black/10 rounded-xl flex items-center justify-between text-xs gap-2">
             <span className="font-semibold text-gray-700">
-              Current: <strong className="text-black">{currentStock}</strong>
+              Current: <strong className="text-black">{fmt(currentBase)}</strong>
               <span className="mx-1.5 text-gray-400">→</span>
-              New Stock: <strong className="text-[#0D47A1]">{newStock}</strong> units
+              New: <strong className={newBase < 0 ? 'text-[#DC2626]' : 'text-[#0D47A1]'}>{newBase < 0 ? 'below 0' : fmt(newBase)}</strong>
             </span>
-            <span
-              className={`font-black ${
-                netChange > 0 ? 'text-emerald-600' : netChange < 0 ? 'text-[#DC2626]' : 'text-gray-400'
-              }`}
-            >
-              {netChange > 0 ? `+${netChange}` : netChange}
+            <span className={`font-black whitespace-nowrap ${netChange > 0 ? 'text-emerald-600' : netChange < 0 ? 'text-[#DC2626]' : 'text-gray-400'}`}>
+              {netChange > 0 ? '+' : netChange < 0 ? '−' : ''}{fmt(Math.abs(netChange))}
             </span>
           </div>
 
-          <div>
-            <label className="block text-[9px] font-black text-black uppercase tracking-wider mb-1.5">
-              Adjustment Note <span className="normal-case tracking-normal text-gray-400">(optional)</span>
-            </label>
-            <input
-              type="text"
-              className="w-full bg-white border border-black/10 focus:border-[#64B5F6] focus:ring-2 focus:ring-[#64B5F6]/15 rounded-xl px-3 py-2.5 text-xs font-semibold text-black outline-none placeholder:font-medium placeholder:text-gray-400"
-              placeholder={active.placeholder}
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[9px] font-black text-black uppercase tracking-wider mb-1.5">{active.refLabel}</label>
+              <input
+                type="text"
+                className="w-full bg-white border border-black/10 focus:border-[#64B5F6] rounded-xl px-3 py-2.5 text-xs font-semibold text-black outline-none placeholder:font-medium placeholder:text-gray-400"
+                placeholder={active.refPlaceholder}
+                value={reference}
+                onChange={(e) => { setReference(e.target.value); setConfirming(false); }}
+              />
+            </div>
+            <div>
+              <label className="block text-[9px] font-black text-black uppercase tracking-wider mb-1.5">
+                Note <span className="normal-case tracking-normal text-gray-400">(optional)</span>
+              </label>
+              <input
+                type="text"
+                className="w-full bg-white border border-black/10 focus:border-[#64B5F6] rounded-xl px-3 py-2.5 text-xs font-semibold text-black outline-none placeholder:font-medium placeholder:text-gray-400"
+                placeholder={active.placeholder}
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+              />
+            </div>
           </div>
 
+          {confirming && !error && (
+            <div className="p-3 bg-[#FFFBEB] border border-[#F59E0B]/40 rounded-xl text-xs font-bold text-[#92400E]">
+              Confirm: {active.label} for {product.name} – {variant.name}, {fmt(currentBase)} → {fmt(newBase)}?
+            </div>
+          )}
           {error && (
             <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs font-bold text-red-700 flex items-center gap-2">
-              <AlertCircle size={15} />
+              <AlertCircle size={15} className="shrink-0" />
               <span>{error}</span>
             </div>
           )}
@@ -329,20 +376,18 @@ export default function StockAdjustmentModal({
         {/* Footer */}
         <div className="px-5 py-4 bg-white border-t border-black/10 flex justify-end gap-2">
           <button
-            type="button"
             onClick={onClose}
-            className="px-5 py-2.5 rounded-xl border border-black/10 bg-white font-black text-[11px] uppercase tracking-wider text-black hover:bg-black/5 cursor-pointer"
+            className="px-5 py-2.5 rounded-xl border border-black/10 text-[11px] font-black uppercase tracking-wider text-black hover:bg-black/5 transition-colors cursor-pointer"
           >
             Cancel
           </button>
           <button
-            type="button"
-            onClick={handleSave}
+            onClick={() => void handleSave()}
             disabled={submitting}
-            className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#0D47A1] via-[#64B5F6] to-[#0D47A1] text-black font-black text-[11px] uppercase tracking-wider shadow-md shadow-[#64B5F6]/30 hover:brightness-110 disabled:opacity-50 inline-flex items-center gap-2 cursor-pointer transition-all"
+            className="px-6 py-2.5 rounded-xl bg-[#0D47A1] hover:bg-[#0A3780] text-white text-[11px] font-black uppercase tracking-wider transition-colors shadow-sm cursor-pointer flex items-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
           >
             {submitting ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
-            Update ({netChange > 0 ? `+${netChange}` : netChange})
+            {confirming ? 'Confirm Adjustment' : 'Save Adjustment'}
           </button>
         </div>
       </div>

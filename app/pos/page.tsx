@@ -71,6 +71,7 @@ import {
   Bell,
   BarChart3,
   CheckCircle2,
+  PackageOpen,
 } from "lucide-react";
 import {
   verifyPasscode,
@@ -81,9 +82,8 @@ import {
   fetchOrderById,
   submitOrder,
   removeOrder,
-  createProduct,
-  editProduct,
   removeProduct,
+  saveProductWithOptions,
   fetchExpenses,
   createExpense,
   editExpense,
@@ -107,11 +107,30 @@ import Coupons from "@/app/components/Coupons";
 import OutstandingCredits from "@/app/components/OutstandingCredits";
 import LowStockAlarmModal from "@/app/components/LowStockAlarmModal";
 import StockAdjustmentModal from "@/app/components/StockAdjustmentModal";
-import StockMovements from "@/app/components/StockMovements";
+import StockMovements, { type SnapshotProduct } from "@/app/components/StockMovements";
 import Birthdays from "@/app/components/Birthdays";
 import UpiPaymentPanel from "@/app/components/UpiPaymentPanel";
 import type { UpiVia } from "@/lib/upi";
 import { CreateBarcodeModal } from "@/app/components/barcode/CreateBarcodeModal";
+import SellingOptionsEditor, { draftFromVariants, draftToStockItems, emptyOptionsDraft, type OptionsDraft } from "@/app/components/inventory/SellingOptionsEditor";
+import PackStockModal from "@/app/components/inventory/PackStockModal";
+import {
+  cartRequirements,
+  convert,
+  formatBaseQty,
+  formatItemPrice,
+  formatItemStock,
+  formatLineQty,
+  isItemLow,
+  soldQtyCaption,
+  looseAmount,
+  measureOf,
+  parsePositive,
+  unitLabel,
+  unitsForMeasure,
+  type SellType,
+  type Unit,
+} from "@/lib/inventory";
 import { BarcodeScannerInput, type ScannedItemPayload } from "@/app/components/barcode/BarcodeScannerInput";
 import { BarcodeRedirectDialog } from "@/app/components/barcode/BarcodeRedirectDialog";
 import { useHardwareBarcodeScanner } from "@/lib/useHardwareBarcodeScanner";
@@ -220,19 +239,16 @@ type CatalogItem = {
   variants?: ProductVariant[];
   showInBilling?: boolean;
   createdAt?: string; // products.created_at — inventory lists products in the order they were added
-  variantName?: string; // set on billing-only entries expanded from a variant
+  variantName?: string; // set on billing-only entries expanded from a selling option
   baseId?: string; // billing-only entries: the catalog id of the parent product
-};
-
-// Variant row while editing the product form (text inputs keep blanks as blanks).
-type VariantDraft = {
-  id: string;
-  name: string;
-  price: string;
-  cost: string;
-  stock: number | "";
-  barcode: string;
-  alert: string; // per-variant low-stock alert level ("" → product default)
+  // Billing-only entries: the exact selling option (Loose or one package size)
+  stockItemId?: string;
+  sellType?: SellType;
+  unit?: Unit; // LOOSE: price unit (kg / L ...). PACKAGED: pack size unit
+  packType?: string | null;
+  stockBase?: number; // mg / ml for loose, packs for packaged
+  stockLabel?: string; // "9.9 kg" / "18 packets"
+  priceLabel?: string; // "₹700.00 / kg" / "₹80.00 / packet"
 };
 
 // Shared classes for the product form.
@@ -242,16 +258,18 @@ const pfInput =
   "w-full bg-white border border-black/10 focus:border-[#64B5F6] focus:ring-2 focus:ring-[#64B5F6]/15 rounded-xl px-3 py-2.5 text-xs font-semibold text-black placeholder:text-black/35 focus:outline-none transition-colors";
 const pfHint = "text-[9px] text-black/45 font-semibold mt-1";
 
-const newVariantId = () =>
-  `v${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-
 type OrderItem = {
   id: string;
   name: string;
   desc: string;
-  price: number;
-  qty: number;
+  price: number; // LOOSE: per `unit` (₹700 per kg). Otherwise per piece / pack.
+  qty: number; // LOOSE: in `unit` (0.1 kg = 100 g). Otherwise a count.
   product_id?: string | null;
+  stock_item_id?: string | null; // the selling option stock comes off when the sale completes
+  sell_type?: SellType | null;
+  unit?: string | null; // LOOSE: price unit. PACKAGED: pack type ("packet")
+  entry_value?: string; // LOOSE: what the cashier typed (e.g. "100")
+  entry_unit?: Unit; // LOOSE: the unit they typed it in (e.g. "g")
 };
 
 type CompletedOrder = {
@@ -485,6 +503,9 @@ const SearchableItemInput = ({
     </div>
   );
 };
+
+// A new bill number for a cart; reused while the same cart is retried so a sale is never saved twice.
+const newInvoiceId = () => `INV-${new Date().getFullYear()}-${Math.random().toString(36).substr(2, 5).toUpperCase()}`;
 
 export default function POSBilling() {
   const router = useRouter();
@@ -950,17 +971,10 @@ export default function POSBilling() {
   );
   const [newCatName, setNewCatName] = useState("");
   const [newCatDesc, setNewCatDesc] = useState("");
-  const [newCatPrice, setNewCatPrice] = useState<number | "">("");
-  const [newCatGst, setNewCatGst] = useState<number | "">(5);
-  const [newCatHsn, setNewCatHsn] = useState<string>("");
   const [newCatCategory, setNewCatCategory] = useState<string>("");
   const [newCatNameTa, setNewCatNameTa] = useState<string>("");
-  const [newCatBarcode, setNewCatBarcode] = useState<string>("");
-  const [newCatLowStock, setNewCatLowStock] = useState<number | "">(0);
-  const [newCatCost, setNewCatCost] = useState<number | "">("");
-  const [newCatStock, setNewCatStock] = useState<number | "">(0);
-  const [newCatHasVariants, setNewCatHasVariants] = useState<boolean>(false);
-  const [newCatVariants, setNewCatVariants] = useState<VariantDraft[]>([]);
+  // How the product is sold: Loose / Packaged / Both, with pricing + stock per selling option.
+  const [optionsDraft, setOptionsDraft] = useState<OptionsDraft>(emptyOptionsDraft);
   const [newCatShowInBilling, setNewCatShowInBilling] = useState<boolean>(true);
 
   const [isSavingCatalog, setIsSavingCatalog] = useState<boolean>(false); // guards Save Product against double-clicks
@@ -1071,9 +1085,11 @@ export default function POSBilling() {
     if (ord) return normalizeOrder(ord);
     return normalizeOrder({ id: printModalData.id });
   }, [printModalData, advanceReceipt, selectedAdvance, advanceOrders, completedBillData, orders]);
-  const [expandedProductId, setExpandedProductId] = useState<string | null>(
-    null,
-  );
+  // Inventory rows show their selling options by default; the admin can fold a product away.
+  const [collapsedProductIds, setCollapsedProductIds] = useState<Set<string>>(() => new Set());
+  // Packing (loose -> packs) dialog
+  const [packProduct, setPackProduct] = useState<CatalogItem | null>(null);
+  const [packInitialId, setPackInitialId] = useState<string | null>(null);
 
   const [activeCatalogRowId, setActiveCatalogRowId] = useState<string | null>(
     null,
@@ -1216,7 +1232,6 @@ export default function POSBilling() {
     );
   };
 
-  // Scanned item: +1 qty if already on the bill, else fill the first empty row or add a new one.
   // Past customers from bills and advance orders, newest visit first, for name / number suggestions in billing.
   const [custSuggestFor, setCustSuggestFor] = useState<"name" | "phone" | null>(null);
   const knownCustomers = useMemo(() => {
@@ -1314,9 +1329,82 @@ export default function POSBilling() {
     [orders],
   );
 
+  /** One billing entry per selling option: "Turmeric Powder – Loose", "Turmeric Powder – 100 g Packet". */
+  const billingEntryFor = (c: CatalogItem, v: ProductVariant): CatalogItem => {
+    const sellType: SellType = v.sellType === "LOOSE" ? "LOOSE" : "PACKAGED";
+    const view = { sellType, unit: (v.unit || (sellType === "LOOSE" ? "kg" : "piece")) as Unit, packType: v.packType ?? null, stockBase: v.stockBase ?? v.stock, price: Number(v.price ?? c.price ?? 0) };
+    return {
+      ...c,
+      id: `${c.id}::${v.id}`,
+      baseId: c.id,
+      productId: c.productId || c.id,
+      name: `${c.name} – ${v.name}`,
+      price: view.price,
+      purchasePrice: v.cost ?? c.purchasePrice,
+      stockQuantity: v.stock,
+      barcode: v.barcode || undefined,
+      variantName: v.name,
+      variants: undefined,
+      stockItemId: v.sellType ? v.id : undefined,
+      sellType: v.sellType ? sellType : undefined,
+      unit: view.unit,
+      packType: view.packType,
+      stockBase: view.stockBase,
+      stockLabel: v.sellType ? formatItemStock(view) : undefined,
+      priceLabel: v.sellType ? formatItemPrice(view) : undefined,
+    };
+  };
+
+  /** Sets several fields of a bill line at once. */
+  const patchItem = (id: string, patch: Partial<OrderItem>) =>
+    setItems((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+
+  /** A catalog pick on a bill line. Loose lines start empty so the cashier types the weight / volume. */
+  const applyCatalogPick = (rowId: string, c: CatalogItem) => {
+    const loose = c.sellType === "LOOSE";
+    patchItem(rowId, {
+      name: c.name,
+      desc: c.desc || "",
+      product_id: c.productId || c.baseId || c.id,
+      stock_item_id: c.stockItemId || null,
+      sell_type: c.sellType || null,
+      unit: loose ? c.unit || "kg" : c.sellType ? (c.packType || "pack").toLowerCase() : null,
+      price: Number(c.price) || 0,
+      qty: loose ? 0 : 1,
+      entry_value: loose ? "" : undefined,
+      entry_unit: loose ? (c.unit === "kg" ? "g" : c.unit === "l" ? "ml" : (c.unit as Unit)) : undefined,
+    });
+    if (loose) {
+      setTimeout(() => document.getElementById(`loose-qty-${rowId}`)?.focus(), 50);
+    }
+  };
+
+  /** Loose line: the cashier typed a weight / volume in some unit; keep qty in the price unit. */
+  const setLooseEntry = (rowId: string, value: string, entryUnit: Unit) => {
+    setItems((prev) =>
+      prev.map((item) => {
+        if (item.id !== rowId) return item;
+        const priceUnit = (item.unit || "kg") as Unit;
+        const n = parsePositive(value);
+        let qty = 0;
+        if (n !== null) {
+          try {
+            qty = convert(n, entryUnit, priceUnit);
+          } catch {
+            qty = 0;
+          }
+        }
+        return { ...item, entry_value: value, entry_unit: entryUnit, qty };
+      }),
+    );
+  };
+
+  // Scanned item: +1 pack if already on the bill, else fill the first empty row or add a new one.
   const handleScannedItem = (scanned: ScannedItemPayload) => {
     setItems((prev) => {
-      const existing = prev.findIndex((i) => i.product_id === scanned.product_id && i.name === scanned.product_name);
+      const existing = prev.findIndex((i) =>
+        scanned.stock_item_id ? i.stock_item_id === scanned.stock_item_id : i.product_id === scanned.product_id && i.name === scanned.product_name,
+      );
       if (existing >= 0) {
         return prev.map((i, idx) => (idx === existing ? { ...i, qty: (Number(i.qty) || 0) + 1 } : i));
       }
@@ -1327,6 +1415,9 @@ export default function POSBilling() {
         price: scanned.price,
         qty: 1,
         product_id: scanned.product_id,
+        stock_item_id: scanned.stock_item_id || null,
+        sell_type: scanned.sell_type || null,
+        unit: scanned.unit || null,
       };
       const empty = prev.findIndex((i) => !i.name.trim() && !i.product_id && !Number(i.price));
       return empty >= 0 ? prev.map((i, idx) => (idx === empty ? { ...line, id: i.id } : i)) : [...prev, line];
@@ -1348,17 +1439,9 @@ export default function POSBilling() {
   const resetCatalogForm = () => {
     setNewCatName("");
     setNewCatDesc("");
-    setNewCatPrice("");
-    setNewCatGst(5);
-    setNewCatHsn("");
     setNewCatCategory("");
     setNewCatNameTa("");
-    setNewCatBarcode("");
-    setNewCatLowStock(0);
-    setNewCatCost("");
-    setNewCatStock(0);
-    setNewCatHasVariants(false);
-    setNewCatVariants([]);
+    setOptionsDraft(emptyOptionsDraft());
     setNewCatShowInBilling(true);
   };
 
@@ -1366,27 +1449,9 @@ export default function POSBilling() {
     setEditingCatalogId(catItem.id);
     setNewCatName(catItem.name || "");
     setNewCatDesc(catItem.desc || "");
-    setNewCatPrice(catItem.price ?? "");
-    setNewCatGst(typeof catItem.gstRate === "number" ? catItem.gstRate : 18);
-    setNewCatHsn(catItem.hsnCode || "");
     setNewCatCategory(catItem.category || "");
     setNewCatNameTa(catItem.nameTa || "");
-    setNewCatBarcode(catItem.barcode || "");
-    setNewCatLowStock(catItem.lowStockAlert ?? 0);
-    setNewCatCost(catItem.purchasePrice ? catItem.purchasePrice : "");
-    setNewCatStock(catItem.stockQuantity ?? 0);
-    setNewCatHasVariants(Boolean(catItem.variants?.length));
-    setNewCatVariants(
-      (catItem.variants || []).map((v) => ({
-        id: v.id,
-        name: v.name,
-        price: v.price !== null ? String(v.price) : catItem.price ? String(catItem.price) : "",
-        cost: v.cost !== null ? String(v.cost) : catItem.purchasePrice ? String(catItem.purchasePrice) : "",
-        stock: v.stock,
-        barcode: v.barcode || "",
-        alert: v.lowStockAlert ? String(v.lowStockAlert) : catItem.lowStockAlert ? String(catItem.lowStockAlert) : "",
-      })),
-    );
+    setOptionsDraft(draftFromVariants(catItem.variants));
     setNewCatShowInBilling(catItem.showInBilling !== false);
 
     setCatalogTargetRowId(targetRowId || null);
@@ -1469,195 +1534,61 @@ export default function POSBilling() {
     }
   };
 
-  // ── Product form: variants ──────────────────────────────────────────
-  const variantStockTotal = newCatVariants.reduce(
-    (sum, v) => sum + (Number(v.stock) || 0),
-    0,
-  );
-
-  const toggleVariants = (on: boolean) => {
-    setNewCatHasVariants(on);
-    if (on && newCatVariants.length === 0) {
-      // Start with one row that carries the stock already typed in,
-      // so switching on variants never wipes the count.
-      setNewCatVariants([
-        {
-          id: newVariantId(),
-          name: "",
-          price: newCatPrice === "" ? "" : String(newCatPrice),
-          cost: newCatCost === "" ? "" : String(newCatCost),
-          stock: Number(newCatStock) || 0,
-          barcode: "",
-          alert: Number(newCatLowStock) > 0 ? String(newCatLowStock) : "",
-        },
-      ]);
-    }
-    if (!on) setNewCatStock(variantStockTotal || Number(newCatStock) || 0);
-  };
-
-  const updateVariantDraft = (id: string, patch: Partial<VariantDraft>) =>
-    setNewCatVariants((prev) =>
-      prev.map((v) => (v.id === id ? { ...v, ...patch } : v)),
-    );
-
-  const addVariantDraft = () =>
-    setNewCatVariants((prev) => [
-      ...prev,
-      { id: newVariantId(), name: "", price: "", cost: "", stock: 0, barcode: "", alert: "" },
-    ]);
-
-  const removeVariantDraft = (id: string) =>
-    setNewCatVariants((prev) => prev.filter((v) => v.id !== id));
-
   const addToCatalog = async () => {
-    if (!newCatName.trim()) {
-      alert("Product name is required.");
-      return;
-    }
-
-    const priceNum = Number(newCatPrice);
-    if (priceNum > 99999999.99) {
-      alert(
-        "The price exceeds the maximum allowable system limit of ₹99,999,999.99.",
-      );
-      return;
-    }
-
-    const variants: ProductVariant[] = newCatHasVariants
-      ? newCatVariants
-          .filter((v) => v.name.trim())
-          .map((v) => ({
-            id: v.id,
-            name: v.name.trim(),
-            price: v.price.trim() === "" ? null : Number(v.price),
-            cost: v.cost.trim() === "" ? null : Number(v.cost),
-            stock: Math.max(0, Math.floor(Number(v.stock) || 0)),
-            barcode: v.barcode.trim() || null,
-            lowStockAlert: Number(v.alert) > 0 ? Math.floor(Number(v.alert)) : null,
-          }))
-      : [];
-    if (newCatHasVariants && variants.length === 0) {
-      alert("Add at least one variant name (e.g. M / Red), or switch off multi-variant.");
-      return;
-    }
-    const variantNames = variants.map((v) => v.name.toLowerCase());
-    if (new Set(variantNames).size !== variantNames.length) {
-      alert("Two variants have the same name. Please give each a different name.");
-      return;
-    }
-    const variantCodes = variants.map((v) => (v.barcode || "").trim().toUpperCase()).filter(Boolean);
-    if (new Set(variantCodes).size !== variantCodes.length) {
-      alert("Two variants have the same barcode. Each size / colour needs its own barcode.");
-      return;
-    }
-
-    // With variants, every size / colour carries its own price; the product shows the lowest.
-    if (newCatHasVariants) {
-      const noPrice = variants.find((v) => v.price === null || !(Number(v.price) > 0));
-      if (noPrice) {
-        alert(`Enter a price for "${noPrice.name}". With variants, each size / colour needs its own price.`);
-        return;
-      }
-    }
-    const lowest = (list: (number | null)[]) => {
-      const nums = list.filter((n): n is number => n !== null && Number.isFinite(n));
-      return nums.length ? Math.min(...nums) : 0;
-    };
-
-    const stockQty = newCatHasVariants
-      ? variants.reduce((sum, v) => sum + v.stock, 0)
-      : Math.max(0, Math.floor(Number(newCatStock) || 0));
-
-    const productPayload = {
-      name: newCatName.trim(),
-      description: newCatDesc || null,
-      category: newCatCategory.trim() || "General",
-      gst_rate: 0,
-      hsn_code: null,
-      selling_price: newCatHasVariants ? lowest(variants.map((v) => v.price)) : newCatPrice === "" ? 0 : Number(newCatPrice),
-      purchase_price: newCatHasVariants ? lowest(variants.map((v) => v.cost)) : newCatCost === "" ? 0 : Number(newCatCost),
-      stock_quantity: stockQty,
-      low_stock_alert: newCatHasVariants ? 0 : Math.max(0, Math.floor(Number(newCatLowStock) || 0)),
-      barcode: newCatBarcode.trim() || null,
-      name_ta: newCatNameTa.trim() || null,
-      variants,
-      show_in_billing: newCatShowInBilling,
-    };
-
-    // Persist a newly-typed category so it appears in the managed list next time.
-    const catName = newCatCategory.trim();
-    if (
-      catName &&
-      !categories.some((c) => c.name.toLowerCase() === catName.toLowerCase())
-    ) {
-      try {
-        const created = await createCategory(catName);
-        setCategories((prev) =>
-          prev.some((c) => c.id === created.id) ? prev : [...prev, created],
-        );
-      } catch {
-        /* non-fatal: product still saves with the category text */
-      }
-    }
-
     if (isSavingCatalog) return; // ignore double-clicks
+    if (!newCatName.trim()) {
+      toast.error("Product name is required.");
+      return;
+    }
+    const built = draftToStockItems(optionsDraft);
+    if (built.error || !built.items) {
+      toast.error(built.error || "Check the selling options.");
+      return;
+    }
+
     setIsSavingCatalog(true);
     try {
-    const currentItem = catalog.find(c => c.id === editingCatalogId);
-    const targetId = currentItem?.productId || (editingCatalogId && !isNaN(Number(editingCatalogId)) ? editingCatalogId : null);
+      // Persist a newly-typed category so it appears in the managed list next time.
+      const catName = newCatCategory.trim();
+      if (catName && !categories.some((c) => c.name.toLowerCase() === catName.toLowerCase())) {
+        try {
+          const created = await createCategory(catName);
+          setCategories((prev) => (prev.some((c) => c.id === created.id) ? prev : [...prev, created]));
+        } catch {
+          /* non-fatal: product still saves with the category text */
+        }
+      }
 
-    if (targetId) {
-      const data = await editProduct(targetId, productPayload);
-      if (!data) {
-        alert(
-          "Product not found — it may have been removed. Refresh and try again.",
-        );
+      const currentItem = catalog.find((c) => c.id === editingCatalogId);
+      const targetId = currentItem?.productId || null;
+      const res = await saveProductWithOptions({
+        id: targetId,
+        name: newCatName.trim(),
+        description: newCatDesc.trim() || null,
+        category: catName || "General",
+        name_ta: newCatNameTa.trim() || null,
+        show_in_billing: newCatShowInBilling,
+        stock_items: built.items,
+        actor: role,
+      });
+      if (res.error || !res.product) {
+        toast.error(res.error || "Could not save the product.");
         return;
       }
+      const saved = productToCatalogItem(res.product);
+      setCatalog((prev) => (targetId ? prev.map((c) => (c.id === editingCatalogId ? saved : c)) : [...prev, saved]));
+      toast.success(targetId ? `${saved.name} updated.` : `${saved.name} added to inventory.`);
 
-      setCatalog((prev) =>
-        prev.map((c) =>
-          c.id === editingCatalogId ? productToCatalogItem(data) : c,
-        ),
-      );
-
+      // Opened from a billing row: put the first sellable option on that row.
       if (catalogTargetRowId) {
-        updateItem(catalogTargetRowId, "name", data.name);
-        updateItem(catalogTargetRowId, "price", Number(data.selling_price) || 0);
+        const first = (saved.variants || []).find((v) => v.showInBilling !== false);
+        if (first) applyCatalogPick(catalogTargetRowId, billingEntryFor(saved, first));
         setCatalogTargetRowId(null);
       }
 
       resetCatalogForm();
       setEditingCatalogId(null);
       setShowCatalogModal(false);
-    } else {
-      // New items are stocked products; an unseeded brochure course keeps its own type.
-      const product = await createProduct(
-        editingCatalogId ? productPayload : { ...productPayload, item_type: "product" },
-      );
-      const newItem = productToCatalogItem(product);
-      
-      if (editingCatalogId) {
-        // Editing an unseeded brochure item: replace it in the UI instead of appending
-        setCatalog((prev) => prev.map(c => c.id === editingCatalogId ? newItem : c));
-      } else {
-        setCatalog([...catalog, newItem]);
-      }
-
-      if (catalogTargetRowId) {
-        updateItem(catalogTargetRowId, "name", product.name);
-        updateItem(
-          catalogTargetRowId,
-          "price",
-          Number(product.selling_price) || 0,
-        );
-        setCatalogTargetRowId(null);
-      }
-
-      resetCatalogForm();
-      setEditingCatalogId(null);
-      setShowCatalogModal(false);
-    }
     } finally {
       setIsSavingCatalog(false);
     }
@@ -1729,12 +1660,22 @@ export default function POSBilling() {
   // With a limit of 0 an item still alerts once it is out of stock.
   const stockLimitOf = (p: CatalogItem) =>
     (p.lowStockAlert ?? 0) > 0 ? (p.lowStockAlert as number) : shopPrefs.defaultStockLimit;
-  // A product with variants is low when any variant is at / below its own alert (else the product limit).
-  const variantIsLow = (p: CatalogItem) =>
-    (p.variants || []).some((v) => {
-      const lim = (v.lowStockAlert ?? 0) > 0 ? (v.lowStockAlert as number) : stockLimitOf(p);
-      return v.stock <= lim;
-    });
+  // A selling option is low at / below its own alert level, compared in its own units (mg / ml / packs).
+  // Loose options never fall back to the shop's default count; packs do.
+  const optionIsLow = (p: CatalogItem, v: ProductVariant) =>
+    v.sellType
+      ? isItemLow({ stockBase: v.stockBase ?? 0, lowStockBase: v.lowStockBase ?? 0 }, shopPrefs.defaultStockLimit, v.sellType)
+      : v.stock <= ((v.lowStockAlert ?? 0) > 0 ? (v.lowStockAlert as number) : stockLimitOf(p));
+  const optionStockLabel = (v: ProductVariant) =>
+    v.sellType
+      ? formatItemStock({ sellType: v.sellType, unit: (v.unit || "piece") as Unit, stockBase: v.stockBase ?? 0, packType: v.packType ?? null })
+      : String(v.stock);
+  const optionAlertLabel = (p: CatalogItem, v: ProductVariant) => {
+    if (v.sellType === "LOOSE") return (v.lowStockBase ?? 0) > 0 ? formatBaseQty(v.lowStockBase ?? 0, measureOf((v.unit || "kg") as Unit)) : "";
+    const lim = (v.lowStockAlert ?? 0) > 0 ? Number(v.lowStockAlert) : v.sellType ? shopPrefs.defaultStockLimit : stockLimitOf(p);
+    return lim > 0 ? (v.sellType ? formatBaseQty(lim, "COUNT", (v.packType || "pack").toLowerCase()) : String(lim)) : "";
+  };
+  const variantIsLow = (p: CatalogItem) => (p.variants || []).some((v) => optionIsLow(p, v));
 
   // Money figures for a product: with variants they come from each size / colour, not the product row.
   const variantPrice = (p: CatalogItem, v: ProductVariant) => Number(v.price ?? p.price ?? 0);
@@ -1760,14 +1701,17 @@ export default function POSBilling() {
       .flatMap((p) => {
         if (p.variants && p.variants.length > 0) {
           return p.variants
-            .map((v) => ({ v, lim: (v.lowStockAlert ?? 0) > 0 ? (v.lowStockAlert as number) : stockLimitOf(p) }))
-            .filter(({ v, lim }) => v.stock <= lim)
-            .map(({ v, lim }) => ({
+            .filter((v) => optionIsLow(p, v))
+            .map((v) => ({
               id: `${p.id}::${v.id}`,
-              name: `${p.name} (${v.name})`,
-              category: p.category ? `${p.category} · Size / colour: ${v.name}` : `Size / colour: ${v.name}`,
-              stock: v.stock,
-              alertLimit: lim,
+              name: `${p.name} – ${v.name}`,
+              category: p.category
+                ? `${p.category} · ${v.sellType === "LOOSE" ? "Loose" : v.sellType ? "Packaged" : "Variant"}: ${v.name}`
+                : `${v.sellType === "LOOSE" ? "Loose" : "Packaged"}: ${v.name}`,
+              stock: v.stockBase ?? v.stock,
+              alertLimit: v.lowStockAlert ?? 0,
+              stockLabel: optionStockLabel(v),
+              alertLabel: optionAlertLabel(p, v) || "Out of stock only",
             }));
         }
         const lim = stockLimitOf(p);
@@ -1859,6 +1803,12 @@ export default function POSBilling() {
       }
     }
 
+    const advIssue = cartProblem(items, false);
+    if (advIssue) {
+      alert(advIssue);
+      return;
+    }
+
     setIsSavingAdvance(true);
     let advId = generateAdvanceOrderId();
     try {
@@ -1901,6 +1851,9 @@ export default function POSBilling() {
           snapshot_desc: i.desc || null,
           snapshot_price: i.price,
           quantity: i.qty,
+          stock_item_id: i.stock_item_id || null,
+          sell_type: i.sell_type || null,
+          unit: i.unit || null,
         })),
       });
 
@@ -1913,6 +1866,8 @@ export default function POSBilling() {
         snapshot_name: i.name,
         snapshot_price: i.price,
         quantity: i.qty,
+        unit: i.unit || null,
+        sell_type: i.sell_type || null,
       }));
       const receiptSubtotal = subtotal;
       const receiptDiscount = calculatedDiscount;
@@ -2052,6 +2007,7 @@ export default function POSBilling() {
         splitCash: recvCash,
         splitGpay: recvGpay,
         billDate: nowIso,
+        actor: role,
       });
       if (finalizeResult?.error) throw new Error(finalizeResult.error);
 
@@ -2176,6 +2132,36 @@ export default function POSBilling() {
   // Completes and saves the sale to the database. Returns the created order
   // (or null if validation/creation failed). WhatsApp sharing is a separate,
   // Completes and saves the sale to the database with instant optimistic updates.
+  /** Quantity checks for loose / packaged lines; with `checkStock`, also against the stock on hand. */
+  const cartProblem = (lines: OrderItem[], checkStock: boolean): string | null => {
+    for (const l of lines) {
+      if (!l.name.trim()) continue;
+      if (l.sell_type === "LOOSE") {
+        if (!(Number(l.qty) > 0)) return `Enter the weight / volume for "${l.name}".`;
+      } else if (!(Number(l.qty) > 0) || (l.sell_type === "PACKAGED" && !Number.isInteger(Number(l.qty)))) {
+        return `"${l.name}" needs a whole number of packs.`;
+      }
+    }
+    if (!checkStock) return null;
+    const need = cartRequirements(lines);
+    const short: string[] = [];
+    for (const [itemId, base] of need) {
+      const entry = billingCatalog.find((c) => c.stockItemId === itemId);
+      if (!entry) continue; // not in the loaded catalog (e.g. hidden): the database still checks it
+      const have = entry.stockBase ?? 0;
+      if (base > have) {
+        const fmt = (b: number) =>
+          entry.sellType === "LOOSE" ? formatBaseQty(b, measureOf(entry.unit as Unit)) : formatBaseQty(b, "COUNT", (entry.packType || "pack").toLowerCase());
+        short.push(`${entry.name}: needs ${fmt(base)}, only ${fmt(have)} in stock`);
+      }
+    }
+    return short.length ? `Not enough stock:\n${short.join("\n")}` : null;
+  };
+
+  // One invoice number per bill attempt: a retry after a network error re-sends the same number,
+  // so the database saves the bill (and takes the stock) once. Reset once the bill is saved or the cart changes.
+  const pendingInvoiceRef = useRef<{ id: string; cartKey: string } | null>(null);
+
   const completeSale = async (): Promise<CompletedOrder | null> => {
     if (isSubmittingOrder) return null;
 
@@ -2199,6 +2185,11 @@ export default function POSBilling() {
       alert(
         "Please ensure all items have a valid name and a price greater than 0. Remove any empty rows before proceeding.",
       );
+      return null;
+    }
+    const cartIssue = cartProblem(items, true);
+    if (cartIssue) {
+      alert(cartIssue);
       return null;
     }
     const itemsToSave = items;
@@ -2284,8 +2275,16 @@ export default function POSBilling() {
       if (customerPhone.length === 10 && customerBirthday) {
         void saveCustomerBirthday({ phone: customerPhone, name: customerName, birthDate: customerBirthday });
       }
-      const { orderId: newOrderId, id: dbUuid } = await submitOrder({
-        orderId: `INV-${new Date().getFullYear()}-${Math.random().toString(36).substr(2, 5).toUpperCase()}`,
+      const cartKey = JSON.stringify(itemsToSave.map((i) => [i.stock_item_id || i.name, i.qty, i.price]));
+      if (!pendingInvoiceRef.current || pendingInvoiceRef.current.cartKey !== cartKey) {
+        pendingInvoiceRef.current = {
+          id: newInvoiceId(),
+          cartKey,
+        };
+      }
+      const saleResult = await submitOrder({
+        orderId: pendingInvoiceRef.current.id,
+        actor: role,
         customerName: customerName || "Guest",
         customerPhone: customerPhone,
         customerAddress: customerAddress || null,
@@ -2299,6 +2298,9 @@ export default function POSBilling() {
           desc: i.desc,
           price: i.price,
           qty: i.qty,
+          stock_item_id: i.stock_item_id || null,
+          sell_type: i.sell_type || null,
+          unit: i.unit || undefined,
         })),
         discountType: discountType === "percent" ? "PERCENT" : "FIXED",
         discountValue: discountValue,
@@ -2318,6 +2320,13 @@ export default function POSBilling() {
         manualDiscountAmount: localTotals.manualDiscount,
         couponDiscountAmount: localTotals.couponDiscount,
       });
+      if (saleResult.error) {
+        // Nothing was saved and no stock was taken: the cart stays as it is.
+        alert(saleResult.error);
+        return null;
+      }
+      pendingInvoiceRef.current = null;
+      const { orderId: newOrderId, id: dbUuid } = saleResult;
 
       await saveBillMeasurements(newOrderId, "INVOICE", itemsToSave);
 
@@ -2345,6 +2354,9 @@ export default function POSBilling() {
           snapshot_price: Number(i.price) || 0,
           qty: Number(i.qty) || 0,
           quantity: Number(i.qty) || 0,
+          unit: i.unit || null,
+          sell_type: i.sell_type || null,
+          stock_item_id: i.stock_item_id || null,
         })),
         subtotal: Number(localSubtotal) || 0,
         discount: Number(localCalculatedDiscount) || 0,
@@ -3487,29 +3499,18 @@ export default function POSBilling() {
   };
 
 
-  // Billing picks: products switched off for billing are left out, and a
-  // product with variants is offered once per variant ("Name (M / Red)").
+  // Billing picks: products switched off for billing are left out, and every selling option
+  // (Loose, each package size) is its own entry: "Turmeric Powder – Loose", "Turmeric Powder – 100 g Packet".
   const billingCatalog = useMemo<CatalogItem[]>(
     () =>
       catalog
         .filter((c) => c.showInBilling !== false)
         .flatMap((c): CatalogItem[] =>
           c.variants && c.variants.length
-            ? c.variants.map((v) => ({
-                ...c,
-                id: `${c.id}::${v.id}`,
-                baseId: c.id,
-                productId: c.productId || c.id,
-                name: `${c.name} (${v.name})`,
-                price: v.price ?? c.price,
-                purchasePrice: v.cost ?? c.purchasePrice,
-                stockQuantity: v.stock,
-                barcode: v.barcode || c.barcode,
-                variantName: v.name,
-                variants: undefined,
-              }))
+            ? c.variants.filter((v) => v.showInBilling !== false).map((v) => billingEntryFor(c, v))
             : [{ ...c, baseId: c.id }],
         ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [catalog],
   );
 
@@ -3953,46 +3954,45 @@ export default function POSBilling() {
     }
     const headers = [
       "Product Name",
-      "Size / Colour",
       "Category",
-      "Description",
-      "Barcode",
-      "Selling Price (₹)",
+      "Product Type",
+      "Selling Variant",
+      "Measurement Unit",
+      "Available Quantity",
       "Cost Price (₹)",
-      "Stock",
+      "Selling Price (₹)",
+      "Barcode",
       "Low Stock Alert",
-      "Status",
+      "Stock Status",
       "Stock Value (₹)",
-      "Stock Cost (₹)",
       "Billing Panel",
     ];
     const r2 = (n: number) => Math.round(n * 100) / 100;
-    const statusOf = (stock: number, limit: number) =>
-      stock <= 0 ? "Out of stock" : limit > 0 && stock <= limit ? "Low stock" : "In stock";
+    const statusOf = (stock: number, low: boolean) =>
+      stock <= 0 ? "Out of stock" : low ? "Low stock" : "In stock";
     const rows: XlsxCell[][] = [];
     for (const p of [...inventoryProducts].sort(byCreationOrder)) {
       const billing = p.showInBilling === false ? "Hidden" : "Visible";
-      const productLimit = stockLimitOf(p);
       if (p.variants && p.variants.length > 0) {
         for (const v of p.variants) {
           const price = variantPrice(p, v);
           const cost = variantCost(p, v);
           const stock = Number(v.stock) || 0;
-          const limit = Number(v.lowStockAlert) > 0 ? Number(v.lowStockAlert) : productLimit;
+          const loose = v.sellType === "LOOSE";
           rows.push([
             p.name,
-            v.name || "",
             p.category || "",
-            p.desc || "",
-            v.barcode || "",
-            r2(price),
+            v.sellType ? (loose ? "Loose" : "Packaged") : "Legacy variant",
+            loose ? "Loose" : v.name || "",
+            v.sellType ? (loose ? `per ${v.unit}` : (v.packType || "Pack").toLowerCase()) : "",
+            optionStockLabel(v),
             r2(cost),
-            stock,
-            limit,
-            statusOf(stock, limit),
-            r2(price * stock),
-            r2(cost * stock),
-            billing,
+            r2(price),
+            loose ? "" : v.barcode || "",
+            optionAlertLabel(p, v),
+            statusOf(stock, optionIsLow(p, v)),
+            r2(price * Math.max(0, stock)),
+            v.showInBilling === false ? "Hidden" : billing,
           ]);
         }
         continue;
@@ -4000,23 +4000,24 @@ export default function POSBilling() {
       const price = Number(p.price ?? 0);
       const cost = Number(p.purchasePrice ?? 0);
       if (p.itemType === "service") {
-        rows.push([p.name, "", p.category || "", p.desc || "", p.barcode || "", r2(price), r2(cost), "", "", "Service", "", "", billing]);
+        rows.push([p.name, p.category || "", "Service", "", "", "", r2(cost), r2(price), "", "", "Service", "", billing]);
         continue;
       }
       const stock = Number(p.stockQuantity ?? 0);
+      const limit = stockLimitOf(p);
       rows.push([
         p.name,
-        "",
         p.category || "",
-        p.desc || "",
-        p.barcode || "",
-        r2(price),
+        "Packaged",
+        "",
+        "piece",
+        String(stock),
         r2(cost),
-        stock,
-        productLimit,
-        statusOf(stock, productLimit),
-        r2(price * stock),
-        r2(cost * stock),
+        r2(price),
+        p.barcode || "",
+        limit > 0 ? String(limit) : "",
+        statusOf(stock, limit > 0 && stock <= limit),
+        r2(price * Math.max(0, stock)),
         billing,
       ]);
     }
@@ -4024,7 +4025,7 @@ export default function POSBilling() {
       sheetName: "Inventory",
       headers,
       rows,
-      widths: [28, 14, 14, 24, 14, 13, 13, 8, 12, 13, 14, 14, 12],
+      widths: [28, 14, 13, 20, 14, 18, 13, 13, 16, 14, 13, 14, 12],
       headerColor: "000000",
     });
     const url = URL.createObjectURL(blob);
@@ -4239,7 +4240,7 @@ export default function POSBilling() {
                     </label>
                     <input
                       type="text"
-                      placeholder="e.g., Formal Shirt / Slim Fit Trouser"
+                      placeholder="e.g., Turmeric Powder / Herbal Hair Oil"
                       className={`${pfInput} font-bold`}
                       value={newCatName}
                       onChange={(e) => setNewCatName(e.target.value)}
@@ -4251,7 +4252,7 @@ export default function POSBilling() {
                     <input
                       type="text"
                       list="catalog-category-list"
-                      placeholder="e.g., Shirts, Trousers"
+                      placeholder="e.g., Spices, Herbal Oils"
                       className={pfInput}
                       value={newCatCategory}
                       onChange={(e) => setNewCatCategory(e.target.value)}
@@ -4267,7 +4268,7 @@ export default function POSBilling() {
                     <label className={pfLabel}>Description / Notes</label>
                     <input
                       type="text"
-                      placeholder="e.g., Pure Linen, Navy Blue"
+                      placeholder="e.g., Salem variety, cold-pressed"
                       className={pfInput}
                       value={newCatDesc}
                       onChange={(e) => setNewCatDesc(e.target.value)}
@@ -4277,174 +4278,17 @@ export default function POSBilling() {
                 </div>
               </section>
 
-              {/* 2. Pricing & stock */}
-              <section className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm">
-                {section("2", "Pricing & Stock", newCatHasVariants ? "With variants, price and cost are set for each size / colour below" : "Cost price is for your records only — never used in billing")}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div className={newCatHasVariants ? "opacity-60" : ""}>
-                    <label className={pfLabel}>
-                      Selling Price (₹) {!newCatHasVariants && <span className="text-[#DC2626]">*</span>}
-                    </label>
-                    {newCatHasVariants
-                      ? numInput("", () => {}, { float: true, disabled: true, placeholder: "Per variant" })
-                      : numInput(newCatPrice, setNewCatPrice, { float: true })}
-                  </div>
-                  <div className={newCatHasVariants ? "opacity-60" : ""}>
-                    <label className={pfLabel}>Cost Price (₹)</label>
-                    {newCatHasVariants
-                      ? numInput("", () => {}, { float: true, disabled: true, placeholder: "Per variant" })
-                      : numInput(newCatCost, setNewCatCost, { float: true })}
-                  </div>
-                  <div>
-                    <label className={pfLabel}>Current Stock</label>
-                    {newCatHasVariants ? (
-                      <div className="w-full rounded-xl border border-[#64B5F6]/40 bg-[#EAF3FF] px-3 py-2.5 text-xs font-black text-black flex items-baseline gap-1.5">
-                        {variantStockTotal}
-                        <span className="text-[9px] font-black uppercase tracking-wider text-[#0A3780]">All variants</span>
-                      </div>
-                    ) : (
-                      numInput(newCatStock, setNewCatStock)
-                    )}
-                  </div>
-                  <div className={newCatHasVariants ? "opacity-60" : ""}>
-                    <label className={pfLabel}>Low Stock Alert</label>
-                    {newCatHasVariants
-                      ? numInput("", () => {}, { disabled: true, placeholder: "Per variant" })
-                      : numInput(newCatLowStock, setNewCatLowStock, { placeholder: String(shopPrefs.defaultStockLimit || 0) })}
-                  </div>
-                </div>
-                <p className={pfHint}>
-                  {newCatHasVariants
-                    ? "Price, cost and stock come from the variants. Low stock alert is also set per variant."
-                    : `Low stock alert warns you in Inventory when stock falls to this level${shopPrefs.defaultStockLimit > 0 ? ` (0 uses the default of ${shopPrefs.defaultStockLimit})` : ""}.`}
-                </p>
-              </section>
+              {/* 2-4. Selling type, loose stock, package sizes */}
+              <SellingOptionsEditor
+                draft={optionsDraft}
+                onChange={setOptionsDraft}
+                section={section}
+                isEdit={Boolean(editingCatalogId)}
+              />
 
-              {/* 3. Variants */}
-              <section className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm">
-                <div className="flex items-start justify-between gap-3">
-                  {section("3", "Variants", "Sizes (S, M, L, XL), colours or SKUs")}
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={newCatHasVariants}
-                    onClick={() => toggleVariants(!newCatHasVariants)}
-                    className={`relative mt-0.5 h-6 w-11 shrink-0 rounded-full transition-colors cursor-pointer ${newCatHasVariants ? "bg-[#0D47A1]" : "bg-black/15"}`}
-                  >
-                    <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${newCatHasVariants ? "left-[22px]" : "left-0.5"}`} />
-                  </button>
-                </div>
-
-                {newCatHasVariants && (
-                  <div className="space-y-3">
-                    <div className="rounded-xl border border-black/5 bg-[#F7FAFF] p-3 space-y-2">
-                      <div className="hidden sm:grid grid-cols-[1.4fr_0.9fr_0.9fr_0.8fr_0.9fr_auto] gap-2 px-1">
-                        {["Variant", "Price (₹)", "Cost (₹)", "Stock", "Low Stock Alert"].map((h) => (
-                          <span key={h} className="text-[9px] font-black text-black uppercase tracking-wider">
-                            {h}
-                          </span>
-                        ))}
-                        <span className="w-8" />
-                      </div>
-                      {newCatVariants.map((v) => {
-                        const own = Number(v.alert) > 0 ? Number(v.alert) : 0;
-                        const limit = own || shopPrefs.defaultStockLimit;
-                        const qty = v.stock === "" ? 0 : Number(v.stock);
-                        const state = qty <= 0 ? "out" : limit > 0 && qty <= limit ? "low" : "ok";
-                        return (
-                          <div
-                            key={v.id}
-                            className="grid grid-cols-2 sm:grid-cols-[1.4fr_0.9fr_0.9fr_0.8fr_0.9fr_auto] gap-2 items-center"
-                          >
-                            <input
-                              type="text"
-                              placeholder="e.g., M / Red"
-                              aria-label="Variant name"
-                              className={`${pfInput} col-span-2 sm:col-span-1`}
-                              value={v.name}
-                              onChange={(e) => updateVariantDraft(v.id, { name: e.target.value })}
-                            />
-                            <input
-                              type="number"
-                              min="0"
-                              aria-label="Variant price"
-                              placeholder="Price *"
-                              className={pfInput}
-                              value={v.price}
-                              onWheel={(e) => e.currentTarget.blur()}
-                              onChange={(e) => updateVariantDraft(v.id, { price: e.target.value })}
-                            />
-                            <input
-                              type="number"
-                              min="0"
-                              aria-label="Variant cost"
-                              placeholder="Cost"
-                              className={pfInput}
-                              value={v.cost}
-                              onWheel={(e) => e.currentTarget.blur()}
-                              onChange={(e) => updateVariantDraft(v.id, { cost: e.target.value })}
-                            />
-                            <div className="relative">
-                              <input
-                                type="number"
-                                min="0"
-                                aria-label="Variant stock"
-                                placeholder="0"
-                                className={`${pfInput} font-bold pr-6 ${state === "out" ? "!border-[#DC2626]/50 !bg-[#FEF2F2]" : state === "low" ? "!border-[#F59E0B]/60 !bg-[#FFFBEB]" : ""}`}
-                                value={v.stock}
-                                onWheel={(e) => e.currentTarget.blur()}
-                                onChange={(e) =>
-                                  updateVariantDraft(v.id, {
-                                    stock: e.target.value === "" ? "" : parseInt(e.target.value, 10),
-                                  })
-                                }
-                              />
-                              <span
-                                title={state === "out" ? "Out of stock" : state === "low" ? `Low stock (alert at ${limit})` : "In stock"}
-                                className={`pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-2 w-2 rounded-full ${state === "out" ? "bg-[#DC2626]" : state === "low" ? "bg-[#F59E0B]" : "bg-[#16A34A]"}`}
-                              />
-                            </div>
-                            <input
-                              type="number"
-                              min="0"
-                              aria-label="Variant low stock alert"
-                              title="Alert when this variant's stock falls to this number. Blank uses the default in Inventory → Stock Alert."
-                              placeholder={String(shopPrefs.defaultStockLimit || 0)}
-                              className={pfInput}
-                              value={v.alert}
-                              onWheel={(e) => e.currentTarget.blur()}
-                              onChange={(e) => updateVariantDraft(v.id, { alert: e.target.value })}
-                            />
-                            <button
-                              type="button"
-                              onClick={() => removeVariantDraft(v.id)}
-                              className="w-8 h-8 flex items-center justify-center rounded-lg bg-[#FEE2E2] text-[#DC2626] hover:bg-[#FECACA] transition-colors cursor-pointer justify-self-end"
-                              title="Remove variant"
-                              aria-label="Remove variant"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={addVariantDraft}
-                      className="px-4 py-2.5 border border-dashed border-[#64B5F6]/70 bg-white hover:bg-[#EAF3FF] rounded-xl text-[10px] font-black uppercase tracking-wider text-[#0A3780] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" /> Add Variant
-                    </button>
-                    <p className={pfHint}>
-                      Barcodes for each size / colour are made from Inventory → Show variants. Each variant needs a price; cost is optional. Blank alert uses the default in Inventory → Stock Alert. The dot shows green (in stock), amber (low) or red (out). Product stock is the total of all variants.
-                    </p>
-                  </div>
-                )}
-              </section>
-
-              {/* 4. Visibility */}
+              {/* Visibility */}
               <section className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm flex items-center justify-between gap-3">
-                {section("4", "Show In Billing Panel", "Turn off to hide it from billing (it stays in Inventory)")}
+                {section(optionsDraft.mode === "BOTH" ? "5" : "4", "Show In Billing Panel", "Turn off to hide the whole product from billing (it stays in Inventory)")}
                 <button
                   type="button"
                   role="switch"
@@ -5001,12 +4845,12 @@ export default function POSBilling() {
                       <span className="font-semibold text-black">
                         {item.name}{" "}
                         <span className="text-gray-400 font-bold text-[10px] ml-1">
-                          × {item.qty} {item.qty === 1 ? "piece" : "pieces"}
+                          {soldQtyCaption(item.qty, item.unit, item.sell_type, item.price)}
                         </span>
                       </span>
                       <span className="font-bold text-black">
                         ₹
-                        {(item.price * item.qty).toLocaleString(undefined, {
+                        {(Math.round(item.price * item.qty * 100) / 100).toLocaleString(undefined, {
                           minimumFractionDigits: 2,
                         })}
                       </span>
@@ -5256,9 +5100,8 @@ export default function POSBilling() {
                         </button>
                         <button
                           onClick={() => {
-                            setNewCatName("");
-                            setNewCatDesc("");
-                            setNewCatPrice("");
+                            resetCatalogForm();
+                            setEditingCatalogId(null);
                             setCatalogTargetRowId(null);
                             setShowCatalogModal(true);
                           }}
@@ -5376,7 +5219,7 @@ export default function POSBilling() {
                                           (activeCategory === "ALL" ||
                                             (c.category || "General") ===
                                               activeCategory) &&
-                                          [c.name, c.nameTa, c.barcode].some((f) =>
+                                          [c.name, c.nameTa, c.barcode, c.category].some((f) =>
                                             (f || "")
                                               .toLowerCase()
                                               .includes(catalogSearch.trim().toLowerCase()),
@@ -5392,38 +5235,19 @@ export default function POSBilling() {
                                               <button
                                                 className="flex-1 text-left px-4 py-2.5 flex flex-col cursor-pointer"
                                                 onClick={() => {
-                                                  updateItem(
-                                                    item.id,
-                                                    "name",
-                                                    catItem.name,
-                                                  );
-                                                  updateItem(
-                                                    item.id,
-                                                    "desc",
-                                                    catItem.desc || "",
-                                                  );
-                                                  updateItem(
-                                                    item.id,
-                                                    "product_id",
-                                                    catItem.productId ||
-                                                      catItem.id,
-                                                  );
-                                                  if (
-                                                    catItem.price !== undefined
-                                                  ) {
-                                                    updateItem(
-                                                      item.id,
-                                                      "price",
-                                                      catItem.price,
-                                                    );
-                                                  }
+                                                  applyCatalogPick(item.id, catItem);
                                                   setActiveCatalogRowId(null);
                                                 }}
                                               >
-                                                <div className="flex justify-between items-center w-full">
+                                                <div className="flex justify-between items-center gap-2 w-full">
                                                   <span className="text-xs font-bold text-[#000000]">
                                                     {catItem.name}
                                                   </span>
+                                                  {catItem.sellType && (
+                                                    <span className={`shrink-0 rounded px-1.5 py-0.5 text-[8px] font-black uppercase tracking-wider ${catItem.sellType === "LOOSE" ? "bg-[#DCFCE7] text-[#166534]" : "bg-[#EAF3FF] text-[#0A3780]"}`}>
+                                                      {catItem.sellType === "LOOSE" ? "Loose" : "Pack"}
+                                                    </span>
+                                                  )}
                                                 </div>
                                                 {catItem.desc && (
                                                   <span className="text-[10px] font-semibold uppercase tracking-wider text-[#000000] mt-0.5">
@@ -5437,8 +5261,13 @@ export default function POSBilling() {
                                                 )}
                                                 {catItem.price !==
                                                   undefined && (
-                                                  <span className="text-[10px] font-bold text-shop mt-0.5">
-                                                    ₹{catItem.price}
+                                                  <span className="text-[10px] font-bold text-shop mt-0.5 flex flex-wrap gap-x-2">
+                                                    <span>{catItem.priceLabel || `₹${catItem.price}`}</span>
+                                                    {catItem.stockLabel && (
+                                                      <span className={(catItem.stockBase ?? 0) <= 0 ? "text-[#DC2626]" : "text-black/50"}>
+                                                        {(catItem.stockBase ?? 0) <= 0 ? "Out of stock" : `Stock: ${catItem.stockLabel}`}
+                                                      </span>
+                                                    )}
                                                   </span>
                                                 )}
                                               </button>
@@ -5512,6 +5341,7 @@ export default function POSBilling() {
                                 <span className="text-[10px] font-bold text-[#000000] uppercase sm:hidden shrink-0">
                                   Price:
                                 </span>
+                                <div className="w-full min-w-0">
                                 <input
                                   type="number"
                                   className="w-full min-w-0 text-center bg-white border border-black/10 focus:border-[#64B5F6] rounded-lg px-2 sm:px-3 py-2 text-xs font-semibold text-[#000000] focus:outline-none transition-colors"
@@ -5520,15 +5350,54 @@ export default function POSBilling() {
                                     updateItem(
                                       item.id,
                                       "price",
-                                      parseFloat(e.target.value) || 0,
+                                      Math.max(0, parseFloat(e.target.value) || 0),
                                     )
                                   }
                                   onWheel={(e) => e.currentTarget.blur()}
                                   placeholder="0"
+                                  aria-label={item.sell_type === "LOOSE" ? `Price per ${unitLabel(item.unit as Unit)}` : "Price"}
                                 />
+                                {item.sell_type === "LOOSE" && (
+                                  <p className="mt-0.5 text-center text-[9px] font-black uppercase tracking-wider text-black/45">per {unitLabel(item.unit as Unit)}</p>
+                                )}
+                                </div>
                               </div>
 
-                              {/* Quantity Counter */}
+                              {/* Quantity: weight / volume entry for loose lines, a counter otherwise */}
+                              {item.sell_type === "LOOSE" ? (
+                                <div className="flex flex-col items-end gap-0.5 shrink-0 sm:block">
+                                  <div className="flex items-center border border-[#64B5F6]/60 bg-white rounded-lg overflow-hidden h-[36px] max-w-[110px] sm:max-w-[90px] shrink-0">
+                                    <input
+                                      id={`loose-qty-${item.id}`}
+                                      type="number"
+                                      min="0"
+                                      step="any"
+                                      inputMode="decimal"
+                                      placeholder="Qty"
+                                      aria-label="Loose quantity"
+                                      value={item.entry_value ?? ""}
+                                      onWheel={(e) => e.currentTarget.blur()}
+                                      onChange={(e) => setLooseEntry(item.id, e.target.value, (item.entry_unit || (item.unit as Unit) || "g") as Unit)}
+                                      className="w-full min-w-0 h-full px-1.5 text-center text-xs font-black text-black focus:outline-none"
+                                    />
+                                    <select
+                                      aria-label="Quantity unit"
+                                      value={item.entry_unit || (item.unit as Unit) || "g"}
+                                      onChange={(e) => setLooseEntry(item.id, item.entry_value ?? "", e.target.value as Unit)}
+                                      className="h-full bg-[#EAF3FF] px-0.5 text-[10px] font-black text-[#0A3780] focus:outline-none cursor-pointer"
+                                    >
+                                      {unitsForMeasure(measureOf((item.unit as Unit) || "kg")).map((u) => (
+                                        <option key={u} value={u}>{unitLabel(u)}</option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                  <p className={`text-[9px] font-black text-right sm:text-center ${item.qty > 0 ? "text-[#0D47A1]" : "text-black/40"}`}>
+                                    {item.qty > 0
+                                      ? `= ₹${looseAmount(item.qty, item.unit as Unit, item.price, item.unit as Unit).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                                      : "Enter qty"}
+                                  </p>
+                                </div>
+                              ) : (
                               <div className="flex items-center justify-end gap-1.5 sm:gap-2 sm:block shrink-0">
                                 <span className="text-[10px] font-bold text-[#000000] uppercase sm:hidden shrink-0">
                                   Qty:
@@ -5555,6 +5424,7 @@ export default function POSBilling() {
                                   </button>
                                 </div>
                               </div>
+                              )}
 
                               {/* Trash Button */}
                               <div className="flex justify-end gap-1.5 shrink-0">
@@ -5653,10 +5523,13 @@ export default function POSBilling() {
                                   className="flex justify-between items-center text-[10px]"
                                 >
                                   <span className="text-[#000000] font-semibold">
-                                    {item.qty}x {item.name}
+                                    {item.sell_type === "LOOSE"
+                                      ? `${formatLineQty(item.qty, item.unit, item.sell_type)} `
+                                      : `${item.qty}x `}
+                                    {item.name}
                                   </span>
                                   <span className="font-bold text-shop">
-                                    ₹{formatINR(item.price * item.qty)}
+                                    ₹{formatINR(Math.round(item.price * item.qty * 100) / 100)}
                                   </span>
                                 </div>
                               ))}
@@ -5758,7 +5631,7 @@ export default function POSBilling() {
                             Subtotal (
                             {items
                               .filter((i) => i.name)
-                              .reduce((sum, i) => sum + i.qty, 0)}{" "}
+                              .reduce((sum, i) => sum + (i.sell_type === "LOOSE" ? 1 : i.qty), 0)}{" "}
                             items){" "}
                             {applyGST && (
                               <span className="text-[9px] font-bold text-[#546E7A] uppercase">
@@ -9188,11 +9061,14 @@ export default function POSBilling() {
 
         {role === "admin" && activeTab === "inventory" && (() => {
           const stockable = inventoryProducts.filter((p) => p.itemType !== "service");
-          const units = stockable.reduce((n, p) => n + Math.max(0, Number(p.stockQuantity ?? 0)), 0);
+          // Packs are counted; loose stock is weighed, so it is counted as options in stock (never added to packs).
+          const allOptions = stockable.flatMap((p) => p.variants || []);
+          const packsInStock = allOptions.filter((v) => v.sellType !== "LOOSE").reduce((n, v) => n + Math.max(0, Number(v.stock) || 0), 0);
+          const looseInStock = allOptions.filter((v) => v.sellType === "LOOSE" && (v.stockBase ?? 0) > 0).length;
           const value = stockable.reduce((n, p) => n + productStockValue(p), 0);
           const cards = [
             { label: "Products", value: String(inventoryProducts.length), sub: `${categories.length} categories`, Icon: Boxes, tile: "bg-[#64B5F6]/15 text-[#0A3780]" },
-            { label: "Units In Stock", value: units.toLocaleString("en-IN"), sub: "Across all products", Icon: Package, tile: "bg-[#DBEAFE] text-[#2563EB]" },
+            { label: "Packs In Stock", value: packsInStock.toLocaleString("en-IN"), sub: `+ ${looseInStock} loose item${looseInStock === 1 ? "" : "s"} in stock by weight / volume`, Icon: Package, tile: "bg-[#DBEAFE] text-[#2563EB]" },
             { label: "Stock Value", value: `₹${value.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`, sub: "At selling price", Icon: IndianRupee, tile: "bg-[#DCFCE7] text-[#16A34A]" },
             { label: "Need Restock", value: String(lowStockProducts.length), sub: outOfStockCount > 0 ? `${outOfStockCount} out of stock` : "Low or out of stock", Icon: AlertTriangle, tile: "bg-[#FEE2E2] text-[#DC2626]" },
           ];
@@ -9294,13 +9170,28 @@ export default function POSBilling() {
         {role === "admin" && activeTab === "inventory" && inventoryView === "movements" && (
           <div className="flex-1 max-w-[1400px] mx-auto w-full pb-8 pr-2">
             <StockMovements
-              products={catalog.filter((p) => p.itemType !== "service").map((p) => ({
-                name: p.name,
-                sku: p.sku,
-                category: p.category,
-                stock: Number(p.stockQuantity ?? 0),
-                alertAt: p.lowStockAlert,
-              }))}
+              products={catalog
+                .filter((p) => p.itemType !== "service" && !p.id.startsWith("default-"))
+                .flatMap((p): SnapshotProduct[] =>
+                  p.variants && p.variants.length > 0
+                    ? p.variants.map((v) => ({
+                        name: p.name,
+                        sku: p.sku,
+                        category: p.category,
+                        option: v.name,
+                        stock: Number(v.stock) || 0,
+                        stockLabel: optionStockLabel(v),
+                        alertLabel: optionAlertLabel(p, v),
+                        status: (Number(v.stockBase ?? v.stock) || 0) <= 0 ? "Out of stock" : optionIsLow(p, v) ? "Low stock" : "In stock",
+                      }))
+                    : [{
+                        name: p.name,
+                        sku: p.sku,
+                        category: p.category,
+                        stock: Number(p.stockQuantity ?? 0),
+                        alertAt: p.lowStockAlert,
+                      }],
+                )}
             />
           </div>
         )}
@@ -9331,7 +9222,14 @@ export default function POSBilling() {
                           {outOfStockCount > 0 && <span className="text-red-700"> &middot; {outOfStockCount} out of stock</span>}
                         </p>
                         <p className="text-[11px] font-semibold text-amber-800">
-                          {lowStockProducts.slice(0, 4).map((p) => `${p.name} (${p.stockQuantity ?? 0})`).join(", ")}
+                          {lowStockProducts
+                            .slice(0, 4)
+                            .map((p) =>
+                              p.variants && p.variants.length > 0
+                                ? `${p.name} (${p.variants.filter((v) => optionIsLow(p, v)).map((v) => `${v.name}: ${optionStockLabel(v)}`).join(", ")})`
+                                : `${p.name} (${p.stockQuantity ?? 0})`,
+                            )
+                            .join(", ")}
                           {lowStockProducts.length > 4 ? ` +${lowStockProducts.length - 4} more` : ""}
                         </p>
                       </div>
@@ -9452,7 +9350,16 @@ export default function POSBilling() {
                     </thead>
                     <tbody className="divide-y divide-black/5">
                       {filteredInventory.map((p) => {
-                        const isExpanded = expandedProductId === p.id;
+                        const isExpanded = !collapsedProductIds.has(p.id);
+                        const toggleExpanded = () =>
+                          setCollapsedProductIds((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(p.id)) next.delete(p.id);
+                            else next.add(p.id);
+                            return next;
+                          });
+                        const hasLoose = (p.variants || []).some((v) => v.sellType === "LOOSE");
+                        const packOptions = (p.variants || []).filter((v) => v.sellType === "PACKAGED");
                         return (
                           <React.Fragment key={p.id}>
                             {(() => {
@@ -9484,13 +9391,16 @@ export default function POSBilling() {
                                         </span>
                                       );
                                       if (hasVariants) {
+                                        const looseCount = p.variants!.filter((v) => v.sellType === "LOOSE").length;
+                                        const packCount = p.variants!.length - looseCount;
+                                        const packsNoCode = p.variants!.filter((v) => v.sellType !== "LOOSE" && !(v.barcode || "").trim()).length;
                                         return (
                                           <div className="flex flex-wrap items-center gap-1.5">
-                                            <span className="font-mono text-[10px] font-bold text-black/45">
-                                              {p.variants!.length} size{p.variants!.length === 1 ? "" : "s"} / colour{p.variants!.length === 1 ? "" : "s"}
+                                            <span className="text-[10px] font-bold text-black/45">
+                                              {[looseCount ? "Loose" : "", packCount ? `${packCount} pack size${packCount === 1 ? "" : "s"}` : ""].filter(Boolean).join(" + ")}
                                             </span>
-                                            {missing > 0 &&
-                                              noCodePill(missing === p.variants!.length ? "Barcode not generated" : `${missing} without barcode`)}
+                                            {packsNoCode > 0 && packsNoCode === packCount && missing >= 0 && noCodePill(packCount === 1 ? "No barcode yet" : "No barcodes yet")}
+                                            {packsNoCode > 0 && packsNoCode < packCount && noCodePill(`${packsNoCode} pack${packsNoCode === 1 ? "" : "s"} without barcode`)}
                                           </div>
                                         );
                                       }
@@ -9505,11 +9415,11 @@ export default function POSBilling() {
                                         type="button"
                                         onClick={(e) => {
                                           e.stopPropagation();
-                                          setExpandedProductId(isExpanded ? null : p.id);
+                                          toggleExpanded();
                                         }}
                                         className="mt-1 inline-flex items-center gap-1 rounded-md border border-[#64B5F6]/40 bg-[#EAF3FF] px-2 py-0.5 text-[9px] font-black uppercase tracking-wider text-[#0A3780] hover:bg-[#DCEBFF] transition-colors cursor-pointer"
                                       >
-                                        {isExpanded ? "Hide variants" : "Show variants"}
+                                        {isExpanded ? "Hide selling options" : "Show selling options"}
                                         <ChevronDown className={`w-3 h-3 transition-transform ${isExpanded ? "rotate-180" : ""}`} />
                                       </button>
                                     )}
@@ -9525,7 +9435,14 @@ export default function POSBilling() {
                                 {isService ? (
                                   <span className="text-xs font-bold text-black/40">—</span>
                                 ) : p.variants && p.variants.length > 0 ? (
-                                  <span title="See each size / colour in the variant rows" className="inline-block rounded-lg border border-[#64B5F6]/40 bg-[#EAF3FF] px-2 py-1 text-[10px] font-black uppercase tracking-wider text-[#0A3780]">Variant</span>
+                                  <div className="flex flex-col items-end gap-0.5">
+                                    {p.variants.slice(0, 3).map((v) => (
+                                      <span key={v.id} className={`whitespace-nowrap text-[11px] font-black ${(v.stockBase ?? v.stock) <= 0 ? "text-[#DC2626]" : optionIsLow(p, v) ? "text-[#B45309]" : "text-black"}`}>
+                                        <span className="font-semibold text-black/45">{v.name}:</span> {optionStockLabel(v)}
+                                      </span>
+                                    ))}
+                                    {p.variants.length > 3 && <span className="text-[9px] font-semibold text-black/40">+{p.variants.length - 3} more below</span>}
+                                  </div>
                                 ) : (
                                   <div className="flex flex-col items-end">
                                     <span className={`inline-flex items-center gap-1.5 text-base font-black ${stock <= 0 ? "text-[#DC2626]" : low ? "text-[#B45309]" : "text-black"}`}>
@@ -9544,10 +9461,10 @@ export default function POSBilling() {
                                   if (p.variants && p.variants.length > 0) {
                                     return (
                                       <span
-                                        title="Each size / colour has its own price: see the variant rows"
+                                        title="Each selling option has its own price: see the rows below"
                                         className="inline-block rounded-lg border border-[#64B5F6]/40 bg-[#EAF3FF] px-2 py-1 text-[10px] font-black uppercase tracking-wider text-[#0A3780]"
                                       >
-                                        Variant
+                                        {p.variants.length === 1 ? formatItemPrice({ sellType: p.variants[0].sellType || "PACKAGED", unit: (p.variants[0].unit || "piece") as Unit, packType: p.variants[0].packType ?? null, price: Number(p.variants[0].price) || 0 }) : "Per option"}
                                       </span>
                                     );
                                   }
@@ -9559,9 +9476,7 @@ export default function POSBilling() {
                                 })()}
                               </td>
                               <td className="px-4 py-3.5 text-right text-sm font-black text-black">
-                                {p.variants && p.variants.length > 0
-                                  ? <span title="See each size / colour in the variant rows" className="inline-block rounded-lg border border-[#64B5F6]/40 bg-[#EAF3FF] px-2 py-1 text-[10px] font-black uppercase tracking-wider text-[#0A3780]">Variant</span>
-                                  : `₹${productStockValue(p).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`}
+                                {`₹${productStockValue(p).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`}
                               </td>
                               <td className="px-4 py-3.5">
                                 <div className="flex flex-col items-start gap-1">
@@ -9586,20 +9501,38 @@ export default function POSBilling() {
                                   >
                                     <SlidersHorizontal className="w-4 h-4" />
                                   </button>
-                                  <button
-                                    onClick={() => {
-                                      if (p.variants && p.variants.length > 0) {
-                                        setExpandedProductId(p.id);
-                                        return;
-                                      }
-                                      setBarcodeForProductId(String(p.id));
-                                      setShowBarcodeModal(true);
-                                    }}
-                                    title={p.variants && p.variants.length > 0 ? "Each size / colour has its own barcode: open the list" : `Print barcode labels for the ${Number(p.stockQuantity ?? 0)} in stock`}
-                                    className="flex items-center justify-center w-8 h-8 rounded-lg transition-colors cursor-pointer bg-black/5 hover:bg-black/10 text-black"
-                                  >
-                                    <ScanBarcode className="w-4 h-4" />
-                                  </button>
+                                  {hasLoose && packOptions.length > 0 && (
+                                    <button
+                                      onClick={() => {
+                                        setPackProduct(p);
+                                        setPackInitialId(null);
+                                      }}
+                                      title="Pack from loose stock"
+                                      className="flex items-center justify-center w-8 h-8 rounded-lg transition-colors cursor-pointer bg-[#DCFCE7] hover:bg-[#BBF7D0] text-[#166534]"
+                                    >
+                                      <PackageOpen className="w-4 h-4" />
+                                    </button>
+                                  )}
+                                  {packOptions.length > 0 && (
+                                    <button
+                                      onClick={() => {
+                                        if (packOptions.length === 1) {
+                                          setBarcodeForProductId(`${p.id}::${packOptions[0].id}`);
+                                          setShowBarcodeModal(true);
+                                          return;
+                                        }
+                                        setCollapsedProductIds((prev) => {
+                                          const next = new Set(prev);
+                                          next.delete(p.id);
+                                          return next;
+                                        });
+                                      }}
+                                      title={packOptions.length === 1 ? "Barcode for this pack" : "Each package size has its own barcode: see the rows below"}
+                                      className="flex items-center justify-center w-8 h-8 rounded-lg transition-colors cursor-pointer bg-black/5 hover:bg-black/10 text-black"
+                                    >
+                                      <ScanBarcode className="w-4 h-4" />
+                                    </button>
+                                  )}
                                   <button
                                     onClick={() => openEditCatalog(p)}
                                     title="Edit product"
@@ -9630,52 +9563,67 @@ export default function POSBilling() {
                             {isExpanded && p.variants && p.variants.length > 0 &&
                               p.variants.map((v, vi) => {
                                 const vPrice = Number(v.price ?? p.price ?? 0);
-                                const vLimit = Number(v.lowStockAlert) > 0 ? Number(v.lowStockAlert) : stockLimitOf(p);
-                                const vLow = vLimit > 0 && v.stock > 0 && v.stock <= vLimit;
-                                const vStatus =
-                                  v.stock <= 0
-                                    ? { label: "Out of Stock", cls: "bg-[#FEE2E2] text-[#B91C1C] border-[#DC2626]/30" }
-                                    : vLow
-                                      ? { label: "Low Stock", cls: "bg-[#FEF3C7] text-[#92400E] border-[#F59E0B]/40" }
-                                      : { label: "In Stock", cls: "bg-[#DCFCE7] text-[#166534] border-[#16A34A]/40" };
-                                const dot = v.stock <= 0 ? "bg-[#DC2626]" : vLow ? "bg-[#F59E0B]" : "bg-[#16A34A]";
+                                const vOut = (v.stockBase ?? v.stock) <= 0;
+                                const vLow = !vOut && optionIsLow(p, v);
+                                const vAlert = optionAlertLabel(p, v);
+                                const vStatus = vOut
+                                  ? { label: "Out of Stock", cls: "bg-[#FEE2E2] text-[#B91C1C] border-[#DC2626]/30" }
+                                  : vLow
+                                    ? { label: "Low Stock", cls: "bg-[#FEF3C7] text-[#92400E] border-[#F59E0B]/40" }
+                                    : { label: "In Stock", cls: "bg-[#DCFCE7] text-[#166534] border-[#16A34A]/40" };
+                                const dot = vOut ? "bg-[#DC2626]" : vLow ? "bg-[#F59E0B]" : "bg-[#16A34A]";
                                 const last = vi === p.variants!.length - 1;
+                                const isLooseOpt = v.sellType === "LOOSE";
+                                const canPack = hasLoose && v.sellType === "PACKAGED" && packOptions.length > 0;
                                 return (
                                   <tr key={v.id} className="bg-[#F7FAFF]">
                                     <td className={`px-4 py-2.5 ${last ? "pb-3.5" : ""}`}>
                                       <div className="flex items-center gap-2.5 pl-3 border-l-2 border-[#64B5F6]/60">
                                         <div className="min-w-0">
                                           <p className="truncate text-xs font-black text-black">{v.name}</p>
-                                          {v.barcode ? (
+                                          {isLooseOpt ? (
+                                            <p className="text-[10px] font-semibold text-black/45">Sold by {measureOf((v.unit || "kg") as Unit) === "VOLUME" ? "volume" : "weight"} · no barcode</p>
+                                          ) : v.barcode ? (
                                             <p className="truncate font-mono text-[10px] font-bold text-black/45">{v.barcode}</p>
                                           ) : (
                                             <span className="mt-0.5 inline-flex items-center gap-1 rounded-md border border-[#F59E0B]/40 bg-[#FEF3C7] px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-[#92400E]">
-                                              <ScanBarcode className="w-3 h-3" /> Barcode not generated
+                                              <ScanBarcode className="w-3 h-3" /> No barcode yet
                                             </span>
                                           )}
                                         </div>
                                       </div>
                                     </td>
                                     <td className="px-4 py-2.5">
-                                      <span className="text-[9px] font-black uppercase tracking-wider text-black/35">Variant</span>
+                                      <span className={`rounded px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider ${isLooseOpt ? "bg-[#DCFCE7] text-[#166534]" : v.sellType ? "bg-[#EAF3FF] text-[#0A3780]" : "text-black/35"}`}>
+                                        {isLooseOpt ? "Loose" : v.sellType ? "Packaged" : "Variant"}
+                                      </span>
                                     </td>
                                     <td className="px-4 py-2.5 text-right">
                                       <div className="flex flex-col items-end">
-                                        <span className={`inline-flex items-center gap-1.5 text-sm font-black ${v.stock <= 0 ? "text-[#DC2626]" : vLow ? "text-[#B45309]" : "text-black"}`}>
+                                        <span className={`inline-flex items-center gap-1.5 text-sm font-black whitespace-nowrap ${vOut ? "text-[#DC2626]" : vLow ? "text-[#B45309]" : "text-black"}`}>
                                           <span className={`h-2 w-2 rounded-full ${dot}`} />
-                                          {v.stock}
+                                          {optionStockLabel(v)}
                                         </span>
-                                        {vLimit > 0 && <span className="text-[9px] font-semibold text-black/40">Alert at {vLimit}</span>}
+                                        {vAlert && <span className="text-[9px] font-semibold text-black/40">Alert at {vAlert}</span>}
                                       </div>
                                     </td>
                                     <td className="px-4 py-2.5 text-right">
-                                      <p className="text-xs font-black text-[#0D47A1]">₹{vPrice.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</p>
+                                      <p className="text-xs font-black text-[#0D47A1] whitespace-nowrap">
+                                        {v.sellType
+                                          ? formatItemPrice({ sellType: v.sellType, unit: (v.unit || "piece") as Unit, packType: v.packType ?? null, price: vPrice })
+                                          : `₹${vPrice.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`}
+                                      </p>
                                     </td>
                                     <td className="px-4 py-2.5 text-right text-xs font-black text-black">
                                       ₹{(Math.max(0, v.stock) * vPrice).toLocaleString("en-IN", { maximumFractionDigits: 0 })}
                                     </td>
                                     <td className="px-4 py-2.5">
-                                      <span className={`rounded-lg border px-2 py-0.5 text-[9px] font-black uppercase tracking-wider ${vStatus.cls}`}>{vStatus.label}</span>
+                                      <div className="flex flex-col items-start gap-1">
+                                        <span className={`rounded-lg border px-2 py-0.5 text-[9px] font-black uppercase tracking-wider ${vStatus.cls}`}>{vStatus.label}</span>
+                                        {v.showInBilling === false && (
+                                          <span className="rounded-md bg-black/5 px-1.5 py-0.5 text-[8px] font-black uppercase tracking-wider text-black/50">Hidden in billing</span>
+                                        )}
+                                      </div>
                                     </td>
                                     <td className="px-4 py-2.5 text-right">
                                       <div className="flex justify-end items-center gap-1.5">
@@ -9689,16 +9637,30 @@ export default function POSBilling() {
                                       >
                                         <SlidersHorizontal className="w-4 h-4" />
                                       </button>
-                                      <button
-                                        onClick={() => {
-                                          setBarcodeForProductId(`${p.id}::${v.id}`);
-                                          setShowBarcodeModal(true);
-                                        }}
-                                        title={v.barcode ? `Print labels for the ${v.stock} in stock` : "Create a barcode and print labels"}
-                                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-black/5 hover:bg-black/10 px-2.5 text-[10px] font-black uppercase tracking-wider text-black transition-colors cursor-pointer"
-                                      >
-                                        <ScanBarcode className="w-3.5 h-3.5" /> {v.barcode ? "Print" : "Create"}
-                                      </button>
+                                      {canPack && (
+                                        <button
+                                          onClick={() => {
+                                            setPackInitialId(v.id);
+                                            setPackProduct(p);
+                                          }}
+                                          title={`Pack ${v.name} from loose stock`}
+                                          className="flex items-center justify-center w-8 h-8 rounded-lg transition-colors cursor-pointer bg-[#DCFCE7] hover:bg-[#BBF7D0] text-[#166534]"
+                                        >
+                                          <PackageOpen className="w-4 h-4" />
+                                        </button>
+                                      )}
+                                      {!isLooseOpt && (
+                                        <button
+                                          onClick={() => {
+                                            setBarcodeForProductId(`${p.id}::${v.id}`);
+                                            setShowBarcodeModal(true);
+                                          }}
+                                          title={v.barcode ? `Print labels for the ${v.stock} in stock` : "Create a barcode and print labels"}
+                                          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-black/5 hover:bg-black/10 px-2.5 text-[10px] font-black uppercase tracking-wider text-black transition-colors cursor-pointer"
+                                        >
+                                          <ScanBarcode className="w-3.5 h-3.5" /> {v.barcode ? "Print" : "Create"}
+                                        </button>
+                                      )}
                                       </div>
                                     </td>
                                   </tr>
@@ -9949,32 +9911,24 @@ export default function POSBilling() {
             }}
             preselectedProductId={barcodeForProductId ?? undefined}
             reprintStock={Boolean(barcodeForProductId)}
+            actor={role}
             products={catalog.flatMap((p) =>
-              p.variants && p.variants.length > 0
-                ? p.variants.map((v) => ({
-                    id: `${p.id}::${v.id}`,
-                    name: `${p.name} (${v.name})`,
-                    price: Number(v.price ?? p.price) || 0,
-                    cost_price: v.cost ?? p.purchasePrice,
-                    barcode: v.barcode || undefined,
-                    stock_quantity: v.stock,
-                    category: p.category,
-                    productId: String(p.id),
-                    productName: p.name,
-                    variantId: v.id,
-                    variantName: v.name,
-                  }))
-                : [
-                    {
-                      id: String(p.id),
-                      name: p.name,
-                      price: Number(p.price) || 0,
-                      cost_price: p.purchasePrice,
-                      barcode: p.barcode,
-                      stock_quantity: p.stockQuantity,
-                      category: p.category,
-                    },
-                  ],
+              // Barcodes belong to package sizes only: loose stock never appears here.
+              (p.variants || [])
+                .filter((v) => v.sellType === "PACKAGED")
+                .map((v) => ({
+                  id: `${p.id}::${v.id}`,
+                  name: `${p.name} – ${v.name}`,
+                  price: Number(v.price ?? p.price) || 0,
+                  cost_price: v.cost ?? p.purchasePrice,
+                  barcode: v.barcode || undefined,
+                  stock_quantity: v.stock,
+                  category: p.category,
+                  productId: String(p.id),
+                  productName: p.name,
+                  variantId: v.id,
+                  variantName: v.name,
+                })),
             )}
             onSuccess={() => void fetchData()}
           />
@@ -10043,12 +9997,26 @@ export default function POSBilling() {
           isOpen={!!adjustProduct}
           product={adjustProduct}
           initialVariantId={adjustVariantId}
+          actor={role}
           onClose={() => {
             setAdjustProduct(null);
             setAdjustVariantId(null);
           }}
           onSuccess={() => void fetchData()}
         />
+        )}
+        {packProduct && (
+          <PackStockModal
+            key={`${packProduct.id}::${packInitialId ?? ""}`}
+            product={packProduct}
+            initialPackId={packInitialId}
+            actor={role}
+            onClose={() => {
+              setPackProduct(null);
+              setPackInitialId(null);
+            }}
+            onSuccess={() => void fetchData()}
+          />
         )}
         {showStockAlertSettings && <StockAlertSettingsModal onClose={() => setShowStockAlertSettings(false)} />}
         {/* The low-stock alarm (pop-up and sound) only runs on the Inventory page. */}

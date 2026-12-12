@@ -2,8 +2,9 @@
 
 import DateParts from "@/app/components/DateParts";
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { PackagePlus, ShoppingCart, AlertCircle, TrendingUp, TrendingDown, RefreshCw, Download, Search, Calendar } from 'lucide-react';
+import { PackagePlus, ShoppingCart, AlertCircle, PackageOpen, RefreshCw, Download, Search, Calendar } from 'lucide-react';
 import { fetchStockMovements, type StockMovementRow } from '@/app/pos/actions';
+import { formatBaseQty, type Measure } from '@/lib/inventory';
 
 export type SnapshotProduct = {
   name: string;
@@ -12,18 +13,40 @@ export type SnapshotProduct = {
   stock: number;
   alertAt?: number;
   price?: number;
+  /** Selling option (e.g. "Loose", "100 g Packet") and its formatted stock / alert, when the product has options. */
+  option?: string;
+  stockLabel?: string;
+  alertLabel?: string;
+  status?: string;
 };
 
-type MoveType = 'OPENING' | 'RESTOCK' | 'SALE' | 'RETURN' | 'DAMAGE' | 'CORRECTION' | 'EDIT';
+type MoveType =
+  | 'OPENING'
+  | 'PURCHASE'
+  | 'SALE'
+  | 'CUSTOMER_RETURN'
+  | 'SUPPLIER_RETURN'
+  | 'DAMAGE'
+  | 'CORRECTION'
+  | 'PACK_OUT'
+  | 'PACK_IN'
+  | 'RESTOCK'
+  | 'RETURN'
+  | 'EDIT';
 type Range = 'all' | 'today' | 'week' | 'month' | 'custom';
 
 const TYPE_META: Record<MoveType, { label: string; cls: string }> = {
   OPENING: { label: 'Opening', cls: 'border-violet-200 bg-violet-50 text-violet-700' },
-  RESTOCK: { label: 'Restock', cls: 'border-emerald-200 bg-emerald-50 text-emerald-700' },
+  PURCHASE: { label: 'Supplier In', cls: 'border-emerald-200 bg-emerald-50 text-emerald-700' },
   SALE: { label: 'Sale', cls: 'border-[#64B5F6]/25 bg-white text-shop' },
-  RETURN: { label: 'Return', cls: 'border-blue-200 bg-blue-50 text-blue-700' },
+  CUSTOMER_RETURN: { label: 'Cust. Return', cls: 'border-blue-200 bg-blue-50 text-blue-700' },
+  SUPPLIER_RETURN: { label: 'To Supplier', cls: 'border-rose-200 bg-rose-50 text-rose-700' },
   DAMAGE: { label: 'Lost / Damaged', cls: 'border-orange-200 bg-orange-50 text-orange-700' },
-  CORRECTION: { label: 'Reconcile', cls: 'border-amber-200 bg-amber-50 text-amber-700' },
+  CORRECTION: { label: 'Recount', cls: 'border-amber-200 bg-amber-50 text-amber-700' },
+  PACK_OUT: { label: 'Packed Out', cls: 'border-teal-200 bg-teal-50 text-teal-700' },
+  PACK_IN: { label: 'Packed In', cls: 'border-teal-200 bg-teal-50 text-teal-700' },
+  RESTOCK: { label: 'Restock', cls: 'border-emerald-200 bg-emerald-50 text-emerald-700' },
+  RETURN: { label: 'Return', cls: 'border-blue-200 bg-blue-50 text-blue-700' },
   EDIT: { label: 'Edited', cls: 'border-gray-200 bg-gray-100 text-gray-700' },
 };
 
@@ -81,6 +104,8 @@ const downloadCsv = (filename: string, header: string[], rows: unknown[][]) => {
 
 const today = () => new Date().toISOString().slice(0, 10);
 
+const signed = (n: number) => (n > 0 ? `+${n}` : String(n));
+
 export default function StockMovements({ products = [] }: { products?: SnapshotProduct[] }) {
   const [rows, setRows] = useState<StockMovementRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -104,8 +129,39 @@ export default function StockMovements({ products = [] }: { products?: SnapshotP
   const parsed = useMemo(
     () =>
       rows.map(r => {
+        // Loose / packaged rows carry their own type, quantities (mg / ml / packs) and user.
+        if (r.movement_type && r.movement_type in TYPE_META) {
+          const measure: Measure = r.unit === 'mg' ? 'WEIGHT' : r.unit === 'ml' ? 'VOLUME' : 'COUNT';
+          const word = (r.pack_type || 'pack').toLowerCase();
+          const fmt = (n: number | null) => (n === null ? '—' : formatBaseQty(n, measure, word));
+          const change = Number(r.quantity) || 0;
+          return {
+            ...r,
+            type: r.movement_type as MoveType,
+            note: r.notes || '',
+            // Packing runs carry an internal id as reference; show it short.
+            reference_id:
+              (r.movement_type === 'PACK_IN' || r.movement_type === 'PACK_OUT') && r.reference_id
+                ? `Packing run #${String(r.reference_id).slice(0, 8)}`
+                : r.reference_id,
+            variant: r.item_label || '',
+            product_name: `${r.product_name}${r.item_label ? ` – ${r.item_label}` : ''}`,
+            kind: r.sell_type === 'LOOSE' ? 'Loose' : r.sell_type === 'PACKAGED' ? 'Packaged' : '',
+            changeLabel: `${change > 0 ? '+' : change < 0 ? '−' : ''}${fmt(Math.abs(change))}`,
+            levelLabel: `${fmt(r.qty_before)} → ${fmt(r.qty_after)}`,
+            sign: Math.sign(change),
+          };
+        }
         const p = parseReason(r.reason, r.adjustment);
-        return { ...r, ...p, product_name: p.variant ? `${r.product_name} (${p.variant})` : r.product_name };
+        return {
+          ...r,
+          ...p,
+          product_name: p.variant ? `${r.product_name} (${p.variant})` : r.product_name,
+          kind: '',
+          changeLabel: signed(r.adjustment),
+          levelLabel: `${r.old_quantity ?? '—'} → ${r.new_quantity ?? '—'}`,
+          sign: Math.sign(r.adjustment),
+        };
       }),
     [rows],
   );
@@ -126,42 +182,49 @@ export default function StockMovements({ products = [] }: { products?: SnapshotP
     return inRange.filter(r => {
       if (typeFilter !== 'ALL' && r.type !== typeFilter) return false;
       if (!q) return true;
-      return [r.product_name, r.reference_id, r.note].some(v => (v || '').toLowerCase().includes(q));
+      return [r.product_name, r.reference_id, r.note, r.actor].some(v => (v || '').toLowerCase().includes(q));
     });
   }, [inRange, search, typeFilter]);
 
+  // Counted as entries: kilograms, litres and packs are never added together.
   const stats = useMemo(() => {
-    let incoming = 0, sold = 0, lost = 0, net = 0;
+    let incoming = 0, sold = 0, lost = 0, packed = 0;
     for (const r of inRange) {
-      net += r.adjustment;
-      if (r.type === 'SALE') sold += -r.adjustment;
-      else if (r.type === 'DAMAGE') lost += -r.adjustment;
-      else if (r.adjustment > 0) incoming += r.adjustment;
+      if (r.type === 'SALE') sold += 1;
+      else if (r.type === 'DAMAGE' || r.type === 'SUPPLIER_RETURN') lost += 1;
+      else if (r.type === 'PACK_IN') packed += 1;
+      else if (r.type !== 'PACK_OUT' && r.sign > 0) incoming += 1;
     }
-    return { incoming, sold, lost, net };
+    return { incoming, sold, lost, packed };
   }, [inRange]);
 
   const exportMovements = () =>
     downloadCsv(
       `stock-movements-${today()}.csv`,
-      ['Date & Time', 'Product', 'Type', 'Change', 'Stock Before', 'Stock After', 'Reference', 'Note'],
-      visible.map(r => [fmtDateTime(r.created_at), r.product_name, TYPE_META[r.type].label, r.adjustment, r.old_quantity, r.new_quantity, r.reference_id, r.note]),
+      ['Date & Time', 'Product', 'Selling Type', 'Movement', 'Change', 'Stock Before → After', 'Reference', 'User', 'Note'],
+      visible.map(r => [fmtDateTime(r.created_at), r.product_name, r.kind, TYPE_META[r.type].label, r.changeLabel, r.levelLabel, r.reference_id, r.actor, r.note]),
     );
 
   const exportSnapshot = () =>
     downloadCsv(
       `stock-snapshot-${today()}.csv`,
-      ['Product', 'SKU', 'Category', 'Stock', 'Low Stock Alert', 'Status'],
-      products.map(p => [p.name, p.sku, p.category, p.stock, p.alertAt, p.stock <= 0 ? 'Out of stock' : p.alertAt !== undefined && p.stock <= p.alertAt ? 'Low stock' : 'In stock']),
+      ['Product', 'Selling Option', 'SKU', 'Category', 'Stock', 'Low Stock Alert', 'Status'],
+      products.map(p => [
+        p.name,
+        p.option ?? '',
+        p.sku,
+        p.category,
+        p.stockLabel ?? p.stock,
+        p.alertLabel ?? p.alertAt,
+        p.status ?? (p.stock <= 0 ? 'Out of stock' : p.alertAt !== undefined && p.stock <= p.alertAt ? 'Low stock' : 'In stock'),
+      ]),
     );
 
-  const signed = (n: number) => (n > 0 ? `+${n}` : String(n));
-
   const cards = [
-    { label: 'Incoming Stock', value: signed(stats.incoming), Icon: PackagePlus, box: 'bg-emerald-50 text-emerald-600 border-emerald-200', text: 'text-emerald-700' },
-    { label: 'Units Sold (POS)', value: String(stats.sold), Icon: ShoppingCart, box: 'bg-white text-shop border-[#64B5F6]/25', text: 'text-shop' },
-    { label: 'Lost / Damaged', value: String(stats.lost), Icon: AlertCircle, box: 'bg-orange-50 text-orange-600 border-orange-200', text: 'text-orange-600' },
-    { label: 'Net Stock Change', value: signed(stats.net), Icon: stats.net < 0 ? TrendingDown : TrendingUp, box: 'bg-[#0D47A1] text-white border-[#0D47A1]', text: 'text-[#111111]' },
+    { label: 'Stock In', value: String(stats.incoming), Icon: PackagePlus, box: 'bg-emerald-50 text-emerald-600 border-emerald-200', text: 'text-emerald-700' },
+    { label: 'Sales', value: String(stats.sold), Icon: ShoppingCart, box: 'bg-white text-shop border-[#64B5F6]/25', text: 'text-shop' },
+    { label: 'Lost / Returned Out', value: String(stats.lost), Icon: AlertCircle, box: 'bg-orange-50 text-orange-600 border-orange-200', text: 'text-orange-600' },
+    { label: 'Packing Runs', value: String(stats.packed), Icon: PackageOpen, box: 'bg-[#0D47A1] text-white border-[#0D47A1]', text: 'text-[#111111]' },
   ];
 
   return (
@@ -169,7 +232,7 @@ export default function StockMovements({ products = [] }: { products?: SnapshotP
       <div>
         <h2 className="text-[28px] font-black tracking-tight text-black">Stock Movements</h2>
         <p className="mt-1 text-xs font-semibold text-black">
-          Every change to stock — restocks, sales, returns, losses and counts — with before and after levels.
+          Every change to stock: opening, supplier deliveries, sales, packing, returns, losses and recounts, with before and after levels.
         </p>
       </div>
 
@@ -220,7 +283,7 @@ export default function StockMovements({ products = [] }: { products?: SnapshotP
             <div>
               <p className="text-[11px] font-bold uppercase tracking-wider text-gray-800">{c.label}</p>
               <p className={`text-xl font-black ${c.text}`}>
-                {c.value} <span className="text-sm font-bold">Units</span>
+                {c.value} <span className="text-sm font-bold">entries</span>
               </p>
             </div>
           </div>
@@ -255,32 +318,37 @@ export default function StockMovements({ products = [] }: { products?: SnapshotP
                 <th className="px-4 py-3 text-right">Change</th>
                 <th className="px-4 py-3 text-right">Stock Level</th>
                 <th className="px-4 py-3">Reference / Note</th>
+                <th className="px-4 py-3">User</th>
               </tr>
             </thead>
             <tbody>
               {visible.map(r => (
                 <tr key={r.id} className="border-b border-gray-100 last:border-0 hover:bg-gray-50/60">
                   <td className="whitespace-nowrap px-4 py-3 font-medium text-gray-700">{fmtDateTime(r.created_at)}</td>
-                  <td className="px-4 py-3 font-bold text-black">{r.product_name}</td>
+                  <td className="px-4 py-3 font-bold text-black">
+                    {r.product_name}
+                    {r.kind && <span className={`ml-1.5 rounded px-1.5 py-0.5 text-[9px] font-black uppercase ${r.kind === 'Loose' ? 'bg-emerald-50 text-emerald-700' : 'bg-blue-50 text-blue-700'}`}>{r.kind}</span>}
+                  </td>
                   <td className="px-4 py-3">
                     <span className={`rounded-md border px-2 py-1 text-[10px] font-bold uppercase tracking-wider ${TYPE_META[r.type].cls}`}>
                       {TYPE_META[r.type].label}
                     </span>
                   </td>
-                  <td className={`px-4 py-3 text-right font-black ${r.adjustment > 0 ? 'text-emerald-600' : r.adjustment < 0 ? 'text-red-600' : 'text-gray-500'}`}>
-                    {signed(r.adjustment)}
+                  <td className={`whitespace-nowrap px-4 py-3 text-right font-black ${r.sign > 0 ? 'text-emerald-600' : r.sign < 0 ? 'text-red-600' : 'text-gray-500'}`}>
+                    {r.changeLabel}
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-right font-bold text-black">
-                    {r.old_quantity ?? '—'} → {r.new_quantity ?? '—'}
+                    {r.levelLabel}
                   </td>
                   <td className="px-4 py-3 font-medium text-gray-600">
                     {[r.reference_id, r.note].filter(Boolean).join(' · ') || '—'}
                   </td>
+                  <td className="px-4 py-3 font-medium capitalize text-gray-600">{r.actor || '—'}</td>
                 </tr>
               ))}
               {visible.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="py-12 text-center text-sm font-medium text-gray-500">
+                  <td colSpan={7} className="py-12 text-center text-sm font-medium text-gray-500">
                     {loading ? 'Loading movements…' : 'No stock movements in this period.'}
                   </td>
                 </tr>

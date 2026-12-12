@@ -9,6 +9,9 @@ export interface LowStockAlarmItem {
   category?: string
   stock: number
   alertLimit: number
+  /** Formatted with units ("500 g", "2 packets"); weights / volumes and pack counts are never mixed. */
+  stockLabel?: string
+  alertLabel?: string
 }
 
 interface LowStockAlarmModalProps {
@@ -96,9 +99,9 @@ export default function LowStockAlarmModal({ items, onAcknowledge, sound = true 
                 </div>
                 <div className="shrink-0 text-right">
                   <span className={`inline-block px-2.5 py-1 rounded-full text-[10px] font-black uppercase ${item.stock <= 0 ? 'bg-red-600 text-white' : 'bg-orange-100 text-orange-700'}`}>
-                    {item.stock} in stock
+                    {item.stock <= 0 ? 'Out of stock' : `${item.stockLabel ?? item.stock} in stock`}
                   </span>
-                  <p className="text-[10px] text-[#9CA3AF] mt-1">Alert limit: {item.alertLimit}</p>
+                  <p className="text-[10px] text-[#9CA3AF] mt-1">Alert limit: {item.alertLabel ?? item.alertLimit}</p>
                 </div>
               </div>
             ))}
