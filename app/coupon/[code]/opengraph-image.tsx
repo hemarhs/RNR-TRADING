@@ -3,18 +3,18 @@ import { join } from "node:path";
 import { ImageResponse } from "next/og";
 import { loadCoupon, loadShop } from "./data";
 
-// Link preview for the coupon link sent on WhatsApp: the same maroon-and-gold card as the page and the PDF.
+// Link preview for the coupon link sent on WhatsApp: the same deep navy card as the page and the PDF.
 export const alt = "Privilege coupon";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
-const MAROON = "#0D47A1";
-const STUB = "#0B3A85";
-const DEEP = "#082C66";
-const PAGE = "#072659";
-const GOLD = "#64B5F6";
-const GOLD_LIGHT = "#BBDEFB";
-const CREAM = "#DDEAF8";
+const MAROON = "#0F1F4B";
+const STUB = "#0C193C";
+const DEEP = "#0A1634";
+const PAGE = "#070E22";
+const GOLD = "#B4BAC6";
+const GOLD_LIGHT = "#FFFFFF";
+const CREAM = "#E0E2E8";
 
 const fmtDate = (iso: string) =>
   new Date(`${iso}T12:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
@@ -45,7 +45,7 @@ export default async function Image({ params }: { params: Promise<{ code: string
             flex: 1,
             display: "flex",
             background: MAROON,
-            border: `4px solid ${GOLD}`,
+            border: `2px solid ${GOLD}`,
             borderRadius: 32,
             overflow: "hidden",
           }}
@@ -59,7 +59,7 @@ export default async function Image({ params }: { params: Promise<{ code: string
               alignItems: "center",
               justifyContent: "center",
               background: STUB,
-              borderRight: `3px dashed ${GOLD}`,
+              borderRight: `2px dashed ${GOLD}`,
               padding: 30,
             }}
           >
@@ -70,7 +70,7 @@ export default async function Image({ params }: { params: Promise<{ code: string
                 width: 210,
                 height: 210,
                 borderRadius: 105,
-                border: `3px solid ${GOLD}`,
+                border: `2px solid ${GOLD}`,
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
@@ -78,16 +78,16 @@ export default async function Image({ params }: { params: Promise<{ code: string
             >
               {logoSrc ? (
                 // eslint-disable-next-line jsx-a11y/alt-text
-                <img src={logoSrc} width={190} height={190} style={{ borderRadius: 95, border: `3px solid ${GOLD}` }} />
+                <img src={logoSrc} width={190} height={190} style={{ borderRadius: 95, background: "#FFFFFF" }} />
               ) : null}
             </div>
             <div style={{ display: "flex", marginTop: 26, fontSize: 38, fontWeight: 700, color: GOLD_LIGHT, textAlign: "center" }}>
               {shop.name}
             </div>
             <div style={{ display: "flex", alignItems: "center", marginTop: 14 }}>
-              <div style={{ width: 70, height: 2, background: GOLD }} />
+              <div style={{ width: 70, height: 1, background: GOLD }} />
               <div style={{ width: 12, height: 12, background: GOLD, transform: "rotate(45deg)", margin: "0 12px" }} />
-              <div style={{ width: 70, height: 2, background: GOLD }} />
+              <div style={{ width: 70, height: 1, background: GOLD }} />
             </div>
           </div>
 
@@ -111,7 +111,7 @@ export default async function Image({ params }: { params: Promise<{ code: string
                     flexDirection: "column",
                     marginTop: 30,
                     background: DEEP,
-                    border: `3px solid ${GOLD}`,
+                    border: `2px solid ${GOLD}`,
                     borderRadius: 18,
                     padding: "16px 28px",
                   }}
