@@ -78,7 +78,7 @@ export default function SettlePaymentModal({ open, title, balance, order, busy, 
 
         {/* Payment receipt card */}
         <div className="bg-white rounded-xl p-4 sm:p-5 border border-black/10 shadow-xs space-y-3">
-          <div className="text-[10px] font-extrabold text-gray-400 uppercase tracking-widest border-b border-gray-100 pb-2 flex justify-between items-center">
+          <div className="text-[10px] font-extrabold text-gray-500 uppercase tracking-widest border-b border-gray-100 pb-2 flex justify-between items-center">
             <span>Payment Receipt</span>
             <span className="text-[9px] font-black text-shop bg-black/5 px-2 py-0.5 rounded">Credit · Unpaid</span>
           </div>
@@ -198,13 +198,13 @@ export default function SettlePaymentModal({ open, title, balance, order, busy, 
         {/* Items */}
         {items.length > 0 && (
           <div className="bg-white rounded-xl p-4 sm:p-5 border border-black/10 shadow-xs space-y-3">
-            <div className="text-[10px] font-extrabold text-gray-400 uppercase tracking-widest border-b border-gray-100 pb-2">Items Sold</div>
+            <div className="text-[10px] font-extrabold text-gray-500 uppercase tracking-widest border-b border-gray-100 pb-2">Items Sold</div>
             <div className="space-y-2 max-h-[180px] overflow-y-auto pr-1">
               {items.map((item, idx) => (
                 <div key={idx} className="flex justify-between items-center text-xs py-1 border-b border-gray-50 last:border-none">
                   <span className="font-semibold text-black">
                     {item.name}{" "}
-                    <span className="text-gray-400 font-bold text-[10px] ml-1">
+                    <span className="text-gray-500 font-bold text-[10px] ml-1">
                       {soldQtyCaption(Number(item.qty) || 1, (item as { unit?: string | null }).unit, (item as { sell_type?: string | null }).sell_type, Number(item.price) || 0)}
                     </span>
                   </span>

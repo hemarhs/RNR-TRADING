@@ -529,7 +529,7 @@ export default function OutstandingCredits({
               <div className="min-w-0">
                 <p className="text-[10px] font-black text-[#0D47A1] uppercase tracking-wider truncate">{card.label}</p>
                 <p className="text-xl font-black text-black mt-1.5">{card.value}</p>
-                <p className="text-[10px] font-semibold text-black/50 mt-0.5">{card.subtext}</p>
+                <p className="text-[10px] font-semibold text-black/65 mt-0.5">{card.subtext}</p>
               </div>
               <div className={`w-10 h-10 rounded-lg border border-black/5 flex items-center justify-center shrink-0 ${card.iconBg}`}>
                 <Icon className="w-5 h-5" />
@@ -544,7 +544,7 @@ export default function OutstandingCredits({
         <label className="block">
           <span className="block text-[9px] font-black uppercase tracking-wider text-black mb-1.5">Search Invoice No</span>
           <div className="relative">
-            <Search className="w-4 h-4 text-black/50 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-black/65 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={search}
@@ -600,7 +600,7 @@ export default function OutstandingCredits({
                   ? "No outstanding credit bills match your filters."
                   : "All credit invoices have been settled!"}
               </p>
-              <p className="text-xs font-medium text-gray-400 mt-1">
+              <p className="text-xs font-medium text-gray-500 mt-1">
                 New credit sales recorded at the billing counter will appear here automatically.
               </p>
             </div>
@@ -736,7 +736,7 @@ export default function OutstandingCredits({
                           </td>
                           <td className="px-4 py-4">
                             <div className="font-bold text-black text-xs">{order.customer_name || "Guest"}</div>
-                            <div className="font-mono text-[10px] text-black/60 font-bold">{order.customer_phone || "—"}</div>
+                            <div className="font-mono text-[10px] text-black/70 font-bold">{order.customer_phone || "—"}</div>
                           </td>
                           <td className="px-4 py-4 font-black text-black">
                             {formatDate(order.bill_date || order.created_at)}
@@ -842,13 +842,13 @@ export default function OutstandingCredits({
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#64B5F6]/20 text-[#0A3780]"><History className="w-4 h-4" /></span>
             <div>
               <h3 className="text-[11px] font-black text-black uppercase tracking-wider">Credit Settlement History</h3>
-              <p className="text-[10px] font-semibold text-black/50">All credit bills that have been marked as settled & paid</p>
+              <p className="text-[10px] font-semibold text-black/65">All credit bills that have been marked as settled & paid</p>
             </div>
           </div>
 
           {filteredHistory.length === 0 ? (
             <div className="p-10 text-center">
-              <p className="text-xs font-black text-gray-400">
+              <p className="text-xs font-black text-gray-500">
                 {search || searchName || searchPhone || fromDate || toDate
                   ? "No settled credit bills match your search criteria."
                   : "No credit bills have been settled yet."}
@@ -944,7 +944,7 @@ export default function OutstandingCredits({
                         </td>
                         <td className="px-4 py-4">
                           <div className="font-bold text-black text-xs">{order.customer_name || "Guest"}</div>
-                          <div className="font-mono text-[10px] text-black/60 font-bold">{order.customer_phone || "—"}</div>
+                          <div className="font-mono text-[10px] text-black/70 font-bold">{order.customer_phone || "—"}</div>
                         </td>
                         <td className="px-4 py-4 font-black text-black">
                           {formatDate(order.bill_date || order.created_at)}

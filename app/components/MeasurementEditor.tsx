@@ -138,7 +138,7 @@ export default function MeasurementEditor({ record, onClose, onSaved }: Props) {
             <h3 className="text-lg font-black text-[#000000] flex items-center gap-2">
               <Ruler className="w-5 h-5 text-[#0D47A1]" /> {editing ? "Edit Measurements" : "Add Measurements"}
             </h3>
-            {record && <p className="text-[11px] font-bold text-black/50 mt-0.5">{record.invoice_no}</p>}
+            {record && <p className="text-[11px] font-bold text-black/65 mt-0.5">{record.invoice_no}</p>}
           </div>
           <button onClick={onClose} className="p-2 rounded-full hover:bg-black/5 cursor-pointer" aria-label="Close">
             <X className="w-5 h-5" />
@@ -153,7 +153,7 @@ export default function MeasurementEditor({ record, onClose, onSaved }: Props) {
               <div className="relative">
                 <label className={label}>Phone</label>
                 <div className="relative">
-                  <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-black/40" />
+                  <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-black/65" />
                   <input
                     value={phone}
                     inputMode="tel"
@@ -184,7 +184,7 @@ export default function MeasurementEditor({ record, onClose, onSaved }: Props) {
             {(searching || matches.length > 0) && (
               <div className="border border-black/10 rounded-xl overflow-hidden">
                 {searching && matches.length === 0 ? (
-                  <div className="px-3 py-2 text-[11px] font-semibold text-black/50 flex items-center gap-2">
+                  <div className="px-3 py-2 text-[11px] font-semibold text-black/65 flex items-center gap-2">
                     <Loader2 className="w-3 h-3 animate-spin" /> Looking for existing customers…
                   </div>
                 ) : (
@@ -195,8 +195,8 @@ export default function MeasurementEditor({ record, onClose, onSaved }: Props) {
                       className="w-full text-left px-3 py-2 text-xs font-semibold hover:bg-[#0D47A1]/5 border-b last:border-b-0 border-black/5 cursor-pointer"
                     >
                       <span className="font-black">{c.name || "Unnamed"}</span>
-                      <span className="text-black/50 ml-2">{c.phone}</span>
-                      {c.address && <span className="text-black/40 ml-2 truncate">· {c.address}</span>}
+                      <span className="text-black/65 ml-2">{c.phone}</span>
+                      {c.address && <span className="text-black/65 ml-2 truncate">· {c.address}</span>}
                     </button>
                   ))
                 )}
@@ -217,7 +217,7 @@ export default function MeasurementEditor({ record, onClose, onSaved }: Props) {
           <div className="space-y-3">
             <div className="text-[11px] font-black uppercase tracking-wider text-[#0D47A1]">Items</div>
             {fromBill && (
-              <p className="text-[11px] font-semibold text-black/50">
+              <p className="text-[11px] font-semibold text-black/65">
                 Items come from the bill. You can change the measurements here; the bill itself is not changed.
               </p>
             )}
@@ -272,7 +272,7 @@ export default function MeasurementEditor({ record, onClose, onSaved }: Props) {
                     )}
                   </div>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-black/50">
+                    <span className="text-[11px] font-semibold text-black/65">
                       {has
                         ? [l.front_neck_type && `Neck: ${l.front_neck_type}`, filled ? `${filled} measurement${filled === 1 ? "" : "s"}` : ""]
                             .filter(Boolean)

@@ -90,7 +90,7 @@ export default function PackStockModal({
             </span>
             <div>
               <h3 className="text-lg font-black tracking-tight text-black">Pack From Loose</h3>
-              <p className="text-[11px] font-semibold text-black/60 truncate max-w-[16rem]">{product.name}</p>
+              <p className="text-[11px] font-semibold text-black/70 truncate max-w-[16rem]">{product.name}</p>
             </div>
           </div>
           <button onClick={onClose} aria-label="Close" className="w-9 h-9 flex items-center justify-center rounded-xl border border-black/10 bg-white hover:bg-[#0D47A1] hover:text-white transition-colors cursor-pointer">
@@ -132,21 +132,21 @@ export default function PackStockModal({
               </div>
               <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 rounded-xl border border-black/10 bg-[#F7FAFF] p-3 text-center">
                 <div>
-                  <p className="text-[9px] font-black uppercase tracking-wider text-black/50">Loose</p>
+                  <p className="text-[9px] font-black uppercase tracking-wider text-black/65">Loose</p>
                   <p className="text-xs font-black text-black">{formatBaseQty(looseBase, measure)}</p>
                   <p className={`text-[11px] font-black ${short ? "text-[#DC2626]" : "text-[#0D47A1]"}`}>
                     → {formatBaseQty(Math.max(0, looseBase - need), measure)}
                   </p>
                 </div>
-                <ArrowRight className="w-4 h-4 text-black/40" />
+                <ArrowRight className="w-4 h-4 text-black/65" />
                 <div>
-                  <p className="text-[9px] font-black uppercase tracking-wider text-black/50">{pack?.name || "Packs"}</p>
+                  <p className="text-[9px] font-black uppercase tracking-wider text-black/65">{pack?.name || "Packs"}</p>
                   <p className="text-xs font-black text-black">{Math.round(pack?.stockBase ?? 0)}</p>
                   <p className="text-[11px] font-black text-[#0D47A1]">→ {Math.round(pack?.stockBase ?? 0) + n}</p>
                 </div>
               </div>
               {n > 0 && !calcError && (
-                <p className="text-[11px] font-semibold text-black/60">
+                <p className="text-[11px] font-semibold text-black/70">
                   Uses <strong className="text-black">{formatBaseQty(need, measure)}</strong> of loose stock. Total stock stays the same.
                 </p>
               )}

@@ -141,7 +141,7 @@ export default function MeasurementOptionsManager({ onClose }: { onClose: () => 
       <div className="flex items-center justify-between">
         <div>
           <h3 className="text-sm font-black text-[#000000]">Manage Options</h3>
-          <p className="text-[11px] font-semibold text-black/60">
+          <p className="text-[11px] font-semibold text-black/70">
             Add, rename or remove any option. Changes appear in the measurement form in the Billing Panel.
           </p>
         </div>
@@ -153,7 +153,7 @@ export default function MeasurementOptionsManager({ onClose }: { onClose: () => 
       {loadError && <div className="bg-red-50 border border-red-200 text-red-700 text-xs font-semibold rounded-xl px-4 py-3">{loadError}</div>}
 
       {loading ? (
-        <div className="flex justify-center py-6 text-black/50">
+        <div className="flex justify-center py-6 text-black/65">
           <Loader2 className="w-5 h-5 animate-spin" />
         </div>
       ) : (
@@ -170,7 +170,7 @@ export default function MeasurementOptionsManager({ onClose }: { onClose: () => 
                     aria-selected={on}
                     onClick={() => switchTab(k.kind)}
                     className={`shrink-0 px-3 py-2 text-xs font-black border-b-2 -mb-px cursor-pointer ${
-                      on ? "border-[#0D47A1] text-[#0D47A1]" : "border-transparent text-black/50 hover:text-black"
+                      on ? "border-[#0D47A1] text-[#0D47A1]" : "border-transparent text-black/65 hover:text-black"
                     }`}
                   >
                     {k.title}
@@ -182,7 +182,7 @@ export default function MeasurementOptionsManager({ onClose }: { onClose: () => 
 
             <div className="flex flex-col sm:flex-row gap-2">
               <div className="relative flex-1">
-                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-black/40" />
+                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-black/65" />
                 <input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
@@ -237,7 +237,7 @@ export default function MeasurementOptionsManager({ onClose }: { onClose: () => 
               )}
 
               {shown.length === 0 && !adding && (
-                <li className="px-4 py-6 text-center text-xs font-semibold text-black/40">
+                <li className="px-4 py-6 text-center text-xs font-semibold text-black/65">
                   {list.length === 0 ? `No ${active.title.toLowerCase()} yet. Use "Add ${singular}".` : "No matches."}
                 </li>
               )}
@@ -276,7 +276,7 @@ export default function MeasurementOptionsManager({ onClose }: { onClose: () => 
                       <button onClick={() => startEdit(o)} className="flex-1 text-left text-xs font-bold text-black py-2.5 cursor-text">
                         {o.name}
                       </button>
-                      <button onClick={() => startEdit(o)} className="p-2 rounded-lg hover:bg-black/5 text-black/60 cursor-pointer" aria-label={`Rename ${o.name}`}>
+                      <button onClick={() => startEdit(o)} className="p-2 rounded-lg hover:bg-black/5 text-black/70 cursor-pointer" aria-label={`Rename ${o.name}`}>
                         <Pencil className="w-4 h-4" />
                       </button>
                       <button onClick={() => remove(o)} className="p-2 rounded-lg hover:bg-red-50 text-red-600 cursor-pointer" aria-label={`Remove ${o.name}`}>
@@ -299,7 +299,7 @@ export default function MeasurementOptionsManager({ onClose }: { onClose: () => 
                 </button>
               </div>
             )}
-            <p className="text-[11px] font-semibold text-black/50">Saved measurements that already use a removed option keep their value.</p>
+            <p className="text-[11px] font-semibold text-black/65">Saved measurements that already use a removed option keep their value.</p>
           </>
         )
       )}

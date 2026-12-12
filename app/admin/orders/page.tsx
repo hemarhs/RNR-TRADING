@@ -364,7 +364,7 @@ export default function AdminOrdersPage() {
                   <p className="text-xl font-black text-shop mt-1 font-mono">
                     ₹{formatINR(totalRevenue)}
                   </p>
-                  <p className="text-[10px] text-gray-400 mt-0.5">
+                  <p className="text-[10px] text-gray-500 mt-0.5">
                     Across {totalOrdersCount} completed bills
                   </p>
                 </div>
@@ -381,7 +381,7 @@ export default function AdminOrdersPage() {
                   <p className="text-xl font-black text-gray-900 mt-1">
                     {totalOrdersCount}
                   </p>
-                  <p className="text-[10px] text-gray-400 mt-0.5">
+                  <p className="text-[10px] text-gray-500 mt-0.5">
                     Standard sales + settled deposits
                   </p>
                 </div>
@@ -398,7 +398,7 @@ export default function AdminOrdersPage() {
                   <p className="text-xl font-black text-gray-900 mt-1 font-mono">
                     ₹{formatINR(totalTaxable)}
                   </p>
-                  <p className="text-[10px] text-gray-400 mt-0.5">
+                  <p className="text-[10px] text-gray-500 mt-0.5">
                     Excludes GST &amp; delivery
                   </p>
                 </div>
@@ -415,7 +415,7 @@ export default function AdminOrdersPage() {
                   <p className="text-xl font-black text-gray-900 mt-1 font-mono">
                     ₹{formatINR(avgBillValue)}
                   </p>
-                  <p className="text-[10px] text-gray-400 mt-0.5">
+                  <p className="text-[10px] text-gray-500 mt-0.5">
                     Per finalized customer sale
                   </p>
                 </div>
@@ -430,7 +430,7 @@ export default function AdminOrdersPage() {
         {/* Filters and Search Bar */}
         <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-xs flex flex-wrap items-center justify-between gap-3">
           <div className="relative flex-1 min-w-[200px] w-full md:w-80">
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 shrink-0 pointer-events-none" />
+            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 shrink-0 pointer-events-none" />
             <input
               type="text"
               placeholder="Search by invoice ID, customer name, or phone..."
@@ -557,11 +557,11 @@ export default function AdminOrdersPage() {
                         </td>
                         <td className="px-4 py-3 text-gray-600">
                           <div>{dateStr}</div>
-                          {timeStr && <div className="text-[10px] text-gray-400">{timeStr}</div>}
+                          {timeStr && <div className="text-[10px] text-gray-500">{timeStr}</div>}
                         </td>
                         <td className="px-4 py-3">
                           <div className="font-semibold text-gray-900">{custName}</div>
-                          {custPhone && <div className="text-[11px] font-mono text-gray-400">{custPhone}</div>}
+                          {custPhone && <div className="text-[11px] font-mono text-gray-500">{custPhone}</div>}
                         </td>
                         <td className="px-4 py-3">
                           <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-gray-100 text-gray-800">

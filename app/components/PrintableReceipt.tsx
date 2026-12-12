@@ -420,7 +420,7 @@ export default function PrintableReceipt({ order, paper, size }: PrintableReceip
               +91 {order.customer_phone}
             </div>
           ) : (
-            <div className="text-xs text-zinc-400 italic mt-0.5">
+            <div className="text-xs text-zinc-500 italic mt-0.5">
               Walk-in Counter Sale
             </div>
           )}
@@ -490,7 +490,7 @@ export default function PrintableReceipt({ order, paper, size }: PrintableReceip
               const name = item.snapshot_name || (item as any).name || (item as any).product_name || "Item";
               return (
                 <tr key={index} className="border-b border-zinc-100">
-                  <td className="py-2.5 px-2 text-center text-zinc-400 font-mono w-[6%]">
+                  <td className="py-2.5 px-2 text-center text-zinc-500 font-mono w-[6%]">
                     {index + 1}
                   </td>
                   <td className="py-2.5 px-2 text-left w-[44%] break-words">

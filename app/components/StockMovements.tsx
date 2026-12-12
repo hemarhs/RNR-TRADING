@@ -296,7 +296,7 @@ export default function StockMovements({ products = [] }: { products?: SnapshotP
           <h3 className="text-sm font-black uppercase tracking-wider text-black">Movement Audit Ledger ({visible.length})</h3>
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative">
-              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" />
               <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search product, bill no. or note..."
                 className="w-64 max-w-full rounded-lg border border-gray-200 bg-white py-2 pl-8 pr-3 text-xs font-semibold outline-none focus:border-[#64B5F6]" />
             </div>

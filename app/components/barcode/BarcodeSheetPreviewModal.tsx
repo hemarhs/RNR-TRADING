@@ -144,9 +144,9 @@ export const BarcodeSheetPreviewModal: React.FC<BarcodeSheetPreviewModalProps> =
                   const codeLine: L = { key: 'c', text: label.barcodeValue, size: fs(0.068, 7), cls: 'font-semibold tracking-[0.18em] text-black/80' }
                   const below: L[] = []
                   if (label.line1) below.push({ key: 'l1', text: label.line1, size: fs(0.075, 7.5), cls: 'font-bold text-black' })
-                  if (label.line2) below.push({ key: 'l2', text: label.line2, size: fs(0.066, 7), cls: 'font-semibold text-black/60' })
+                  if (label.line2) below.push({ key: 'l2', text: label.line2, size: fs(0.066, 7), cls: 'font-semibold text-black/70' })
                   if (label.line3) below.push({ key: 'l3', text: label.line3, size: fs(0.08, 8), cls: 'font-black text-black' })
-                  if (label.line4) below.push({ key: 'l4', text: label.line4, size: fs(0.062, 6.5), cls: 'font-medium text-black/55' })
+                  if (label.line4) below.push({ key: 'l4', text: label.line4, size: fs(0.062, 6.5), cls: 'font-medium text-black/65' })
                   const lineH = (l: L) => Math.ceil(l.size * 1.2)
                   const padY = Math.max(6, Math.round(cardHeightPx * 0.06))
                   const padX = Math.max(8, Math.round(cardWidthPx * 0.05))
@@ -199,7 +199,7 @@ export const BarcodeSheetPreviewModal: React.FC<BarcodeSheetPreviewModalProps> =
 
         {/* Footer Actions */}
         <div className="flex items-center justify-between px-3 py-2 sm:px-6 sm:py-3.5 border-t border-black/10 bg-white shrink-0 gap-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)]">
-          <span className="flex items-center gap-2 text-[11px] sm:text-xs font-semibold text-black/60 truncate mr-2">
+          <span className="flex items-center gap-2 text-[11px] sm:text-xs font-semibold text-black/70 truncate mr-2">
             <span className="h-2 w-2 shrink-0 rounded-full bg-[#10B981]" />
             {individualLabels.length} page{individualLabels.length === 1 ? '' : 's'} ready to print · {sizeConfig.name}
           </span>

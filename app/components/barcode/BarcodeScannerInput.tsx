@@ -336,7 +336,7 @@ export const BarcodeScannerInput: React.FC<BarcodeScannerInputProps> = ({
             value={manualCode}
             onChange={(e) => setManualCode(e.target.value)}
             disabled={disabled || loading}
-            className="min-w-0 flex-1 bg-transparent px-1 py-1 text-xs font-semibold text-black placeholder:font-medium placeholder:text-gray-400 outline-none"
+            className="min-w-0 flex-1 bg-transparent px-1 py-1 text-xs font-semibold text-black placeholder:font-medium placeholder:text-gray-500 outline-none"
           />
 
           {manualCode && (
@@ -424,7 +424,7 @@ export const BarcodeScannerInput: React.FC<BarcodeScannerInputProps> = ({
                 </div>
               )}
 
-              <p className="text-xs text-black/55 mt-3 text-center font-semibold">
+              <p className="text-xs text-black/65 mt-3 text-center font-semibold">
                 Align the red line with the barcode sticker on the product
               </p>
             </div>

@@ -158,7 +158,7 @@ export default function ExpenseCategoryManager({ open, categories, usage, saving
             </div>
             <div>
               <h3 className="text-lg font-black text-black tracking-tight leading-tight">Manage Categories</h3>
-              <p className="text-[11px] font-semibold text-black/55 mt-0.5">Add, rename or remove expense categories</p>
+              <p className="text-[11px] font-semibold text-black/65 mt-0.5">Add, rename or remove expense categories</p>
             </div>
           </div>
           <button onClick={onClose} className="w-9 h-9 shrink-0 flex items-center justify-center rounded-xl border border-black/10 bg-white text-black hover:bg-[#0D47A1] hover:border-[#0D47A1] hover:text-white transition-colors cursor-pointer" aria-label="Close">
@@ -194,7 +194,7 @@ export default function ExpenseCategoryManager({ open, categories, usage, saving
         {/* List */}
         <div className="px-5 py-4 overflow-y-auto flex-1 space-y-2">
           {rows.length === 0 && (
-            <div className="text-center text-sm font-semibold text-black/50 py-8">No categories yet. Add one above.</div>
+            <div className="text-center text-sm font-semibold text-black/65 py-8">No categories yet. Add one above.</div>
           )}
           {rows.map((r, i) => {
             const u = used(r);
@@ -219,7 +219,7 @@ export default function ExpenseCategoryManager({ open, categories, usage, saving
                     ) : (
                       <>
                         <div className="text-sm font-black text-black truncate">{r.name}</div>
-                        <div className="text-[11px] font-semibold text-black/50 truncate">
+                        <div className="text-[11px] font-semibold text-black/65 truncate">
                           {u.count > 0 ? `${u.count} expense${u.count === 1 ? "" : "s"} · ${inr(u.total)}` : r.original ? "No expenses yet" : "New category"}
                           {renamed && <span className="text-shop"> · was “{r.original}”</span>}
                         </div>
@@ -288,7 +288,7 @@ export default function ExpenseCategoryManager({ open, categories, usage, saving
 
         {/* Footer */}
         <div className="px-5 py-4 border-t border-black/10 bg-[#FAFAFA] flex items-center justify-between gap-3">
-          <button onClick={resetDefaults} className="text-[11px] font-bold text-black/60 hover:text-black flex items-center gap-1.5 cursor-pointer">
+          <button onClick={resetDefaults} className="text-[11px] font-bold text-black/70 hover:text-black flex items-center gap-1.5 cursor-pointer">
             <RotateCcw className="w-3.5 h-3.5" /> Reset to standard list
           </button>
           <div className="flex gap-2">

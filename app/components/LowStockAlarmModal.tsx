@@ -94,21 +94,21 @@ export default function LowStockAlarmModal({ items, onAcknowledge, sound = true 
                   </span>
                   <div className="min-w-0">
                     <p className="font-bold text-[13px] text-[#111111] break-words">{item.name}</p>
-                    {item.category && <p className="text-[11px] text-[#9CA3AF]">{item.category}</p>}
+                    {item.category && <p className="text-[11px] text-[#6B7280]">{item.category}</p>}
                   </div>
                 </div>
                 <div className="shrink-0 text-right">
                   <span className={`inline-block px-2.5 py-1 rounded-full text-[10px] font-black uppercase ${item.stock <= 0 ? 'bg-red-600 text-white' : 'bg-orange-100 text-orange-700'}`}>
                     {item.stock <= 0 ? 'Out of stock' : `${item.stockLabel ?? item.stock} in stock`}
                   </span>
-                  <p className="text-[10px] text-[#9CA3AF] mt-1">Alert limit: {item.alertLabel ?? item.alertLimit}</p>
+                  <p className="text-[10px] text-[#6B7280] mt-1">Alert limit: {item.alertLabel ?? item.alertLimit}</p>
                 </div>
               </div>
             ))}
           </div>
 
           <div className="mt-5 flex items-center justify-between gap-3">
-            <p className="text-[11px] text-[#9CA3AF] font-medium max-w-[45%]">
+            <p className="text-[11px] text-[#6B7280] font-medium max-w-[45%]">
               Silences sound until next low-stock alert.
             </p>
             <button

@@ -98,7 +98,7 @@ export default function StockAdjustmentModal({
       <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[110] flex items-center justify-center p-4">
         <div className="bg-white rounded-2xl p-6 max-w-sm text-center space-y-3">
           <p className="text-sm font-black text-black">{product.name}</p>
-          <p className="text-xs font-semibold text-black/60">
+          <p className="text-xs font-semibold text-black/70">
             This product has no selling options yet. Edit it and add Loose and / or a package size first.
           </p>
           <button onClick={onClose} className="px-5 py-2 rounded-xl bg-[#0D47A1] text-white text-[11px] font-black uppercase tracking-wider cursor-pointer">Close</button>
@@ -184,7 +184,7 @@ export default function StockAdjustmentModal({
             </span>
             <div>
               <h3 className="text-lg font-black tracking-tight text-black">Adjust Inventory Stock</h3>
-              <p className="text-[11px] font-semibold text-black/60">
+              <p className="text-[11px] font-semibold text-black/70">
                 Supplier delivery, returns, losses or a recount
               </p>
             </div>
@@ -320,17 +320,17 @@ export default function StockAdjustmentModal({
                 </button>
               )}
             </div>
-            {!isLoose && <p className="mt-1.5 text-[10px] font-semibold text-black/45">In {countWord}s (whole numbers).</p>}
+            {!isLoose && <p className="mt-1.5 text-[10px] font-semibold text-black/65">In {countWord}s (whole numbers).</p>}
           </div>
 
           {/* Summary */}
           <div className="px-3.5 py-2.5 bg-white border border-black/10 rounded-xl flex items-center justify-between text-xs gap-2">
             <span className="font-semibold text-gray-700">
               Current: <strong className="text-black">{fmt(currentBase)}</strong>
-              <span className="mx-1.5 text-gray-400">→</span>
+              <span className="mx-1.5 text-gray-500">→</span>
               New: <strong className={newBase < 0 ? 'text-[#DC2626]' : 'text-[#0D47A1]'}>{newBase < 0 ? 'below 0' : fmt(newBase)}</strong>
             </span>
-            <span className={`font-black whitespace-nowrap ${netChange > 0 ? 'text-emerald-600' : netChange < 0 ? 'text-[#DC2626]' : 'text-gray-400'}`}>
+            <span className={`font-black whitespace-nowrap ${netChange > 0 ? 'text-emerald-600' : netChange < 0 ? 'text-[#DC2626]' : 'text-gray-500'}`}>
               {netChange > 0 ? '+' : netChange < 0 ? '−' : ''}{fmt(Math.abs(netChange))}
             </span>
           </div>
@@ -340,7 +340,7 @@ export default function StockAdjustmentModal({
               <label className="block text-[9px] font-black text-black uppercase tracking-wider mb-1.5">{active.refLabel}</label>
               <input
                 type="text"
-                className="w-full bg-white border border-black/10 focus:border-[#64B5F6] rounded-xl px-3 py-2.5 text-xs font-semibold text-black outline-none placeholder:font-medium placeholder:text-gray-400"
+                className="w-full bg-white border border-black/10 focus:border-[#64B5F6] rounded-xl px-3 py-2.5 text-xs font-semibold text-black outline-none placeholder:font-medium placeholder:text-gray-500"
                 placeholder={active.refPlaceholder}
                 value={reference}
                 onChange={(e) => { setReference(e.target.value); setConfirming(false); }}
@@ -348,11 +348,11 @@ export default function StockAdjustmentModal({
             </div>
             <div>
               <label className="block text-[9px] font-black text-black uppercase tracking-wider mb-1.5">
-                Note <span className="normal-case tracking-normal text-gray-400">(optional)</span>
+                Note <span className="normal-case tracking-normal text-gray-500">(optional)</span>
               </label>
               <input
                 type="text"
-                className="w-full bg-white border border-black/10 focus:border-[#64B5F6] rounded-xl px-3 py-2.5 text-xs font-semibold text-black outline-none placeholder:font-medium placeholder:text-gray-400"
+                className="w-full bg-white border border-black/10 focus:border-[#64B5F6] rounded-xl px-3 py-2.5 text-xs font-semibold text-black outline-none placeholder:font-medium placeholder:text-gray-500"
                 placeholder={active.placeholder}
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}

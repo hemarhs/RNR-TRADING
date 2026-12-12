@@ -20,8 +20,8 @@ import {
 // Same look as the rest of the product form.
 const pfLabel = "block text-[9px] font-black text-black uppercase tracking-wider mb-1.5";
 const pfInput =
-  "w-full bg-white border border-black/10 focus:border-[#64B5F6] focus:ring-2 focus:ring-[#64B5F6]/15 rounded-xl px-3 py-2.5 text-xs font-semibold text-black placeholder:text-black/35 focus:outline-none transition-colors disabled:cursor-not-allowed disabled:bg-black/[0.03] disabled:text-black/45";
-const pfHint = "text-[9px] text-black/45 font-semibold mt-1";
+  "w-full bg-white border border-black/10 focus:border-[#64B5F6] focus:ring-2 focus:ring-[#64B5F6]/15 rounded-xl px-3 py-2.5 text-xs font-semibold text-black placeholder:text-black/65 focus:outline-none transition-colors disabled:cursor-not-allowed disabled:bg-black/[0.03] disabled:text-black/65";
+const pfHint = "text-[9px] text-black/65 font-semibold mt-1";
 
 export type SellMode = "LOOSE" | "PACKAGED" | "BOTH";
 
@@ -241,7 +241,7 @@ export default function SellingOptionsEditor({
               }`}
             >
               <p className={`text-[11px] font-black uppercase tracking-wider ${draft.mode === mode ? "text-[#0D47A1]" : "text-black"}`}>{title}</p>
-              <p className="text-[9px] font-semibold text-black/50 leading-snug">{sub}</p>
+              <p className="text-[9px] font-semibold text-black/65 leading-snug">{sub}</p>
             </button>
           ))}
         </div>
@@ -253,7 +253,7 @@ export default function SellingOptionsEditor({
           <div className="flex items-start justify-between gap-3">
             {section("3", "Loose Stock", "Priced per unit; the cashier enters any weight or volume")}
             <div className="flex items-center gap-2 pt-0.5">
-              <span className="text-[9px] font-black uppercase tracking-wider text-black/50">In billing</span>
+              <span className="text-[9px] font-black uppercase tracking-wider text-black/65">In billing</span>
               <Toggle on={l.showInBilling} onChange={(v) => setLoose({ showInBilling: v })} label="Show loose in billing" />
             </div>
           </div>
@@ -327,10 +327,10 @@ export default function SellingOptionsEditor({
                     <p className="text-[11px] font-black text-[#0A3780] truncate">
                       {sizeOk ? packLabel(Number(p.size), p.unit, p.packType) : "New package size"}
                       {p.label.trim() ? ` · ${p.label.trim()}` : ""}
-                      {p.barcode ? <span className="ml-2 font-mono text-[10px] text-black/45">{p.barcode}</span> : null}
+                      {p.barcode ? <span className="ml-2 font-mono text-[10px] text-black/65">{p.barcode}</span> : null}
                     </p>
                     <div className="flex items-center gap-2">
-                      <span className="text-[9px] font-black uppercase tracking-wider text-black/50">In billing</span>
+                      <span className="text-[9px] font-black uppercase tracking-wider text-black/65">In billing</span>
                       <Toggle on={p.showInBilling} onChange={(v) => setPack(p.key, { showInBilling: v })} label="Show this pack in billing" />
                       <button
                         type="button"

@@ -68,7 +68,7 @@ const buildMessage = (c: CouponItem, name?: string) => {
 };
 
 const inputCls =
-  'w-full rounded-xl border border-black/10 bg-white px-3 py-2.5 text-xs font-semibold text-black outline-none transition-colors focus:border-[#64B5F6] focus:ring-2 focus:ring-[#64B5F6]/15 placeholder:font-medium placeholder:text-gray-400';
+  'w-full rounded-xl border border-black/10 bg-white px-3 py-2.5 text-xs font-semibold text-black outline-none transition-colors focus:border-[#64B5F6] focus:ring-2 focus:ring-[#64B5F6]/15 placeholder:font-medium placeholder:text-gray-500';
 const labelCls = 'block text-[9px] font-black uppercase tracking-wider text-black mb-1.5';
 
 export default function Coupons() {
@@ -238,7 +238,7 @@ export default function Coupons() {
             <div>
               <p className="text-[10px] font-black uppercase tracking-wider text-[#0D47A1]">{c.label}</p>
               <p className={`mt-1.5 text-xl font-black ${c.color}`}>{c.value}</p>
-              <p className="text-[10px] font-semibold text-black/50">{c.sub}</p>
+              <p className="text-[10px] font-semibold text-black/65">{c.sub}</p>
             </div>
             <div className={`flex h-10 w-10 items-center justify-center rounded-lg border border-black/5 ${c.tile}`}>
               <c.Icon size={18} />
@@ -333,7 +333,7 @@ export default function Coupons() {
           >
             <span>
               <span className="block text-xs font-black text-black">Only for customers it&apos;s sent to</span>
-              <span className="mt-0.5 block text-[11px] font-medium text-black/60">Works only for the mobile numbers you send it to from this page.</span>
+              <span className="mt-0.5 block text-[11px] font-medium text-black/70">Works only for the mobile numbers you send it to from this page.</span>
             </span>
             <span className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${form.sent_only ? 'bg-[#0D47A1]' : 'bg-gray-300'}`}>
               <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${form.sent_only ? 'left-[22px]' : 'left-0.5'}`} />
@@ -371,7 +371,7 @@ export default function Coupons() {
           </div>
 
           <div className="relative mb-4">
-            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-black/50" />
+            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-black/65" />
             <input className={`${inputCls} pl-9`} placeholder="Search coupons by code..." value={search} onChange={e => setSearch(e.target.value)} />
           </div>
 
@@ -458,7 +458,7 @@ export default function Coupons() {
             })}
 
             {visible.length === 0 && !loading && (
-              <div className="py-12 text-center text-xs font-bold text-black/50">
+              <div className="py-12 text-center text-xs font-bold text-black/65">
                 {coupons.length === 0 ? 'No coupons yet. Create your first coupon using the form.' : 'No coupons match this filter.'}
               </div>
             )}
@@ -484,8 +484,8 @@ export default function Coupons() {
               </div>
               <div className="relative mt-3 flex items-center gap-2 text-[10px] font-black uppercase tracking-wider">
                 <span className="rounded-lg bg-[#64B5F6] px-2 py-1 text-black">{sendTarget.percentage}% OFF</span>
-                {sendTarget.min_order_value ? <span className="rounded-lg border border-[#64B5F6]/40 px-2 py-1 text-black/60">Min {inr(sendTarget.min_order_value)}</span> : null}
-                <span className="rounded-lg border border-[#64B5F6]/40 px-2 py-1 text-black/60">{sendTarget.expiry_date ? `Till ${fmtDate(sendTarget.expiry_date)}` : 'No expiry'}</span>
+                {sendTarget.min_order_value ? <span className="rounded-lg border border-[#64B5F6]/40 px-2 py-1 text-black/70">Min {inr(sendTarget.min_order_value)}</span> : null}
+                <span className="rounded-lg border border-[#64B5F6]/40 px-2 py-1 text-black/70">{sendTarget.expiry_date ? `Till ${fmtDate(sendTarget.expiry_date)}` : 'No expiry'}</span>
               </div>
             </div>
             <div className="space-y-4 p-5">
@@ -510,7 +510,7 @@ export default function Coupons() {
               </div>
               {sendError && <p className="-mt-2 text-xs font-bold text-red-600">{sendError}</p>}
               <div className="rounded-xl bg-[#ECE5DD] p-3">
-                <p className="mb-2 text-[9px] font-black uppercase tracking-wider text-black/60">WhatsApp Preview</p>
+                <p className="mb-2 text-[9px] font-black uppercase tracking-wider text-black/70">WhatsApp Preview</p>
                 <div className="ml-auto max-h-48 max-w-[94%] overflow-y-auto rounded-xl rounded-tr-sm bg-[#DCF8C6] px-3 py-2 shadow-sm">
                   <pre className="whitespace-pre-wrap font-sans text-[11px] leading-relaxed text-black">{buildMessage(sendTarget, sendName)}</pre>
                 </div>

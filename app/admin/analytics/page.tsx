@@ -363,7 +363,7 @@ export default function AdminAnalyticsPage() {
               <div className="text-2xl font-black text-gray-950 font-mono tracking-tight">
                 ₹{formatINR(totalRevenue)}
               </div>
-              <div className="text-[11px] text-gray-400 mt-1 font-medium">
+              <div className="text-[11px] text-gray-500 mt-1 font-medium">
                 GST: ₹{formatINR(gstRevenue)} • Non-GST: ₹{formatINR(nonGstRevenue)}
               </div>
             </div>
@@ -383,7 +383,7 @@ export default function AdminAnalyticsPage() {
               <div className="text-2xl font-black text-gray-950 tracking-tight">
                 {totalOrders}
               </div>
-              <div className="text-[11px] text-gray-400 mt-1 font-medium">
+              <div className="text-[11px] text-gray-500 mt-1 font-medium">
                 Standard POS bills + completed advance orders
               </div>
             </div>
@@ -403,7 +403,7 @@ export default function AdminAnalyticsPage() {
               <div className="text-2xl font-black text-gray-950 font-mono tracking-tight">
                 ₹{formatINR(avgBillValue)}
               </div>
-              <div className="text-[11px] text-gray-400 mt-1 font-medium">
+              <div className="text-[11px] text-gray-500 mt-1 font-medium">
                 Per realized customer transaction
               </div>
             </div>
@@ -432,12 +432,12 @@ export default function AdminAnalyticsPage() {
               </div>
               <div>
                 <div className="text-2xl font-black text-gray-950 font-mono tracking-tight">₹{formatINR(b.amount)}</div>
-                <div className="text-[11px] text-gray-400 mt-1 font-medium">{b.note}</div>
+                <div className="text-[11px] text-gray-500 mt-1 font-medium">{b.note}</div>
               </div>
             </div>
           ))}
         </div>
-        <p className="text-[11px] text-gray-400 -mt-2 px-1">
+        <p className="text-[11px] text-gray-500 -mt-2 px-1">
           Split bills are already included in the Cash and GPay boxes above (the Split box shows how much of them came from split payments).
         </p>
 
@@ -460,7 +460,7 @@ export default function AdminAnalyticsPage() {
               </span>
               <span className="font-black text-emerald-600 font-mono">₹{formatINR(pay.credit.collected)}</span>
             </div>
-            <p className="text-[10px] text-gray-400 mt-1">Collected credit is included in Cash / GPay by how it was paid.</p>
+            <p className="text-[10px] text-gray-500 mt-1">Collected credit is included in Cash / GPay by how it was paid.</p>
           </div>
 
           <div className="bg-white p-5 rounded-2xl border border-amber-200 shadow-xs">
@@ -480,7 +480,7 @@ export default function AdminAnalyticsPage() {
               </span>
               <span className="font-black text-emerald-600 font-mono">₹{formatINR(pay.advance.deposits)}</span>
             </div>
-            <p className="text-[10px] text-gray-400 mt-1">Deposits are in Cash / GPay above; not counted as revenue until the order is completed.</p>
+            <p className="text-[10px] text-gray-500 mt-1">Deposits are in Cash / GPay above; not counted as revenue until the order is completed.</p>
           </div>
         </div>
 
@@ -497,14 +497,14 @@ export default function AdminAnalyticsPage() {
                 <p className="text-base font-black text-gray-900 font-mono mt-0.5">
                   ₹{formatINR(offlineRevenue)}
                 </p>
-                <p className="text-[10px] text-gray-400 mt-0.5">{offlineSales.length} orders</p>
+                <p className="text-[10px] text-gray-500 mt-0.5">{offlineSales.length} orders</p>
               </div>
               <div className="bg-gray-50 p-3.5 rounded-xl border border-gray-100">
                 <p className="text-[10px] font-bold text-gray-500 uppercase">Online Channel</p>
                 <p className="text-base font-black text-gray-900 font-mono mt-0.5">
                   ₹{formatINR(onlineRevenue)}
                 </p>
-                <p className="text-[10px] text-gray-400 mt-0.5">{onlineSales.length} orders</p>
+                <p className="text-[10px] text-gray-500 mt-0.5">{onlineSales.length} orders</p>
               </div>
             </div>
           </div>
@@ -520,14 +520,14 @@ export default function AdminAnalyticsPage() {
                 <p className="text-base font-black text-gray-900 font-mono mt-0.5">
                   ₹{formatINR(gstRevenue)}
                 </p>
-                <p className="text-[10px] text-gray-400 mt-0.5">{gstSales.length} invoices</p>
+                <p className="text-[10px] text-gray-500 mt-0.5">{gstSales.length} invoices</p>
               </div>
               <div className="bg-gray-50 p-3.5 rounded-xl border border-gray-100">
                 <p className="text-[10px] font-bold text-gray-500 uppercase">Non-GST Bills</p>
                 <p className="text-base font-black text-gray-900 font-mono mt-0.5">
                   ₹{formatINR(nonGstRevenue)}
                 </p>
-                <p className="text-[10px] text-gray-400 mt-0.5">{nonGstSales.length} bills</p>
+                <p className="text-[10px] text-gray-500 mt-0.5">{nonGstSales.length} bills</p>
               </div>
             </div>
           </div>
@@ -564,7 +564,7 @@ export default function AdminAnalyticsPage() {
                       rev > 0 ? "bg-[#0D47A1] group-hover:brightness-90" : "bg-gray-100"
                     }`}
                   />
-                  <span className="text-[10px] font-semibold text-gray-400 group-hover:text-gray-900">
+                  <span className="text-[10px] font-semibold text-gray-500 group-hover:text-gray-900">
                     {m}
                   </span>
                 </div>

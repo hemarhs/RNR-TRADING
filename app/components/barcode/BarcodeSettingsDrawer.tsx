@@ -90,7 +90,7 @@ export const BarcodeSettingsDrawer: React.FC<BarcodeSettingsDrawerProps> = ({
         <span className="flex h-5 w-5 items-center justify-center rounded-md bg-[#64B5F6]/15 text-[9px] text-[#0A3780]">{n}</span>
         {title}
       </span>
-      {hint && <span className="text-[9px] font-bold uppercase tracking-wider text-black/35">{hint}</span>}
+      {hint && <span className="text-[9px] font-bold uppercase tracking-wider text-black/65">{hint}</span>}
     </div>
   )
 
@@ -148,12 +148,12 @@ export const BarcodeSettingsDrawer: React.FC<BarcodeSettingsDrawerProps> = ({
                           on ? 'border-[#64B5F6] bg-[#EAF3FF] shadow-sm ring-2 ring-[#64B5F6]/25' : 'border-black/10 bg-white hover:border-[#64B5F6]/60'
                         }`}
                       >
-                        <span className={`flex h-8 w-8 items-center justify-center rounded-lg ${on ? 'bg-[#0D47A1] text-white' : 'bg-black/5 text-black/60'}`}>
+                        <span className={`flex h-8 w-8 items-center justify-center rounded-lg ${on ? 'bg-[#0D47A1] text-white' : 'bg-black/5 text-black/70'}`}>
                           <Icon size={15} />
                         </span>
                         <span>
                           <span className="block text-[11px] font-black text-black">{label}</span>
-                          <span className="block text-[10px] font-semibold text-black/45">{sub}</span>
+                          <span className="block text-[10px] font-semibold text-black/65">{sub}</span>
                         </span>
                         {on && (
                           <span className="absolute right-2.5 top-2.5 flex h-4 w-4 items-center justify-center rounded-full bg-[#0D47A1] text-white">
@@ -187,7 +187,7 @@ export const BarcodeSettingsDrawer: React.FC<BarcodeSettingsDrawerProps> = ({
                           <span className={`truncate text-[11px] ${on ? 'font-black text-black' : 'font-semibold text-black/75'}`}>{size.name}</span>
                         </span>
                         <span className="flex shrink-0 items-center gap-1.5">
-                          <span className="rounded-md bg-black/5 px-1.5 py-0.5 font-mono text-[9px] font-bold text-black/55">
+                          <span className="rounded-md bg-black/5 px-1.5 py-0.5 font-mono text-[9px] font-bold text-black/65">
                             {size.widthMm}×{size.heightMm}
                           </span>
                           {size.isCustom && (
@@ -237,7 +237,7 @@ export const BarcodeSettingsDrawer: React.FC<BarcodeSettingsDrawerProps> = ({
                       >
                         <span className="min-w-0">
                           <span className="block text-[11px] font-black text-black">{t.label}</span>
-                          <span className="block truncate text-[10px] font-semibold text-black/45">{t.sub}</span>
+                          <span className="block truncate text-[10px] font-semibold text-black/65">{t.sub}</span>
                         </span>
                         <span className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${on ? 'bg-[#0D47A1]' : 'bg-black/15'}`}>
                           <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${on ? 'left-[18px]' : 'left-0.5'}`} />

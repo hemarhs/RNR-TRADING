@@ -387,7 +387,7 @@ export default function AdminAdvanceOrdersPage() {
                   <p className="text-2xl font-black text-rose-600 mt-1 font-mono">
                     ₹{formatINR(outstandingBalance)}
                   </p>
-                  <p className="text-[10px] text-gray-400 mt-0.5">
+                  <p className="text-[10px] text-gray-500 mt-0.5">
                     {countPending + countReady} pending / ready orders awaiting balance
                   </p>
                 </div>
@@ -404,7 +404,7 @@ export default function AdminAdvanceOrdersPage() {
                   <p className="text-2xl font-black text-blue-600 mt-1">
                     {countReady}
                   </p>
-                  <p className="text-[10px] text-gray-400 mt-0.5">
+                  <p className="text-[10px] text-gray-500 mt-0.5">
                     Orders prepared &amp; awaiting pickup
                   </p>
                 </div>
@@ -421,7 +421,7 @@ export default function AdminAdvanceOrdersPage() {
                   <p className="text-2xl font-black text-emerald-600 mt-1">
                     {countCompleted}
                   </p>
-                  <p className="text-[10px] text-gray-400 mt-0.5">
+                  <p className="text-[10px] text-gray-500 mt-0.5">
                     Flows into Order History &amp; Analytics
                   </p>
                 </div>
@@ -436,7 +436,7 @@ export default function AdminAdvanceOrdersPage() {
         {/* Filter and Search Bar */}
         <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-xs flex flex-wrap items-center justify-between gap-3">
           <div className="relative flex-1 min-w-[200px] w-full md:w-80">
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 shrink-0 pointer-events-none" />
+            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 shrink-0 pointer-events-none" />
             <input
               type="text"
               placeholder="Search by ID, customer name, or phone..."
@@ -523,7 +523,7 @@ export default function AdminAdvanceOrdersPage() {
                             {a.customer_name || "Counter Customer"}
                           </div>
                           {(a.phone || a.customer_phone) && (
-                            <div className="text-[11px] font-mono text-gray-400">
+                            <div className="text-[11px] font-mono text-gray-500">
                               {a.phone || a.customer_phone}
                             </div>
                           )}
@@ -602,7 +602,7 @@ export default function AdminAdvanceOrdersPage() {
               <p className="text-xs text-gray-500 mt-1">
                 {completionPopup.order?.customer_name || "Customer"} — ₹{Number(completionPopup.paid).toLocaleString("en-IN", { minimumFractionDigits: 2 })} collected
               </p>
-              <p className="text-[10px] text-gray-400 mt-0.5 font-mono">
+              <p className="text-[10px] text-gray-500 mt-0.5 font-mono">
                 {completionPopup.order?.invoice_no || completionPopup.order?.invoiceNo || completionPopup.order?.id}
               </p>
             </div>

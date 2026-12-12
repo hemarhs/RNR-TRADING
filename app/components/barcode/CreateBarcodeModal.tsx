@@ -666,7 +666,7 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
               </span>
               <div className="min-w-0">
                 <h2 className="text-lg font-black tracking-tight text-black leading-tight">Barcode Generator</h2>
-                <p className="text-[10px] font-semibold text-black/45 truncate">Design, queue and print product labels</p>
+                <p className="text-[10px] font-semibold text-black/65 truncate">Design, queue and print product labels</p>
               </div>
             </div>
             <div className="flex items-center gap-2">
@@ -754,10 +754,10 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
                       const below: { key: string; text: string; size: number; cls: string }[] = []
                       if (settings.showItemName)
                         below.push({ key: 'n', text: line1 || selectedProduct?.name || 'Item Name', size: fs(0.075, 7.5), cls: 'font-bold text-black' })
-                      if (line2) below.push({ key: 'l2', text: line2, size: fs(0.066, 7), cls: 'font-semibold text-black/60' })
+                      if (line2) below.push({ key: 'l2', text: line2, size: fs(0.066, 7), cls: 'font-semibold text-black/70' })
                       if (settings.showSalePrice)
                         below.push({ key: 'p', text: line3 || (settings.showDiscount ? 'Discount: 0%' : 'Price: ₹0'), size: fs(0.08, 8), cls: 'font-black text-black' })
-                      if (line4) below.push({ key: 'l4', text: line4, size: fs(0.062, 6.5), cls: 'font-medium text-black/55' })
+                      if (line4) below.push({ key: 'l4', text: line4, size: fs(0.062, 6.5), cls: 'font-medium text-black/65' })
                       const lineH = (l: { size: number }) => Math.ceil(l.size * 1.2)
                       const gap = Math.max(1, Math.round(previewHeightPx * 0.012))
                       const textH = [...lines, codeLine, ...below].reduce((a, l) => a + lineH(l), 0)
@@ -798,7 +798,7 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
                         </div>
                       )
                     })()}
-                    <p className="mt-3 text-center text-[10px] font-semibold text-black/45">
+                    <p className="mt-3 text-center text-[10px] font-semibold text-black/65">
                       {settings.printerType === 'label'
                         ? `Thermal roll · ${(currentSizeConfig.labelsPerRow || 1) > 1 ? `${currentSizeConfig.labelsPerRow} labels per row` : '1 label per row'}`
                         : 'Regular printer · A4 sheet layout'}
@@ -882,9 +882,9 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
                             setProductSearch(e.target.value)
                             setDropdownOpen(true)
                           }}
-                          className="w-full text-xs font-semibold text-black bg-transparent outline-none placeholder:font-medium placeholder:text-gray-400"
+                          className="w-full text-xs font-semibold text-black bg-transparent outline-none placeholder:font-medium placeholder:text-gray-500"
                         />
-                        <ChevronDown size={14} className="text-gray-400 shrink-0" />
+                        <ChevronDown size={14} className="text-gray-500 shrink-0" />
                       </div>
 
                       {/* Dropdown Menu with Visual Markers */}
@@ -893,7 +893,7 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
                           {/* Product Items List */}
                           <div className="max-h-60 overflow-y-auto divide-y divide-gray-100">
                             {filteredProducts.length === 0 ? (
-                              <div className="p-4 text-xs text-gray-400 text-center font-medium">
+                              <div className="p-4 text-xs text-gray-500 text-center font-medium">
                                 No matching products found.
                               </div>
                             ) : (
@@ -920,7 +920,7 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
                                           </span>
                                         )}
                                       </div>
-                                      <p className="text-[10px] text-gray-400 font-mono mt-0.5">
+                                      <p className="text-[10px] text-gray-500 font-mono mt-0.5">
                                         {p.category || 'General'}
                                       </p>
                                     </div>
@@ -976,7 +976,7 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
                         No of Labels <span className="text-red-500">*</span>
                       </label>
                       <div className="flex h-10 items-center rounded-xl border border-black/10 bg-white focus-within:border-[#64B5F6] focus-within:ring-2 focus-within:ring-[#64B5F6]/20">
-                        <button type="button" aria-label="Fewer labels" onClick={() => setNoOfLabels(String(Math.max(1, (parseInt(noOfLabels || '0', 10) || 0) - 1)))} className="flex h-full w-9 items-center justify-center text-black/50 hover:text-[#0D47A1] cursor-pointer"><Minus size={13} /></button>
+                        <button type="button" aria-label="Fewer labels" onClick={() => setNoOfLabels(String(Math.max(1, (parseInt(noOfLabels || '0', 10) || 0) - 1)))} className="flex h-full w-9 items-center justify-center text-black/65 hover:text-[#0D47A1] cursor-pointer"><Minus size={13} /></button>
                         <input
                           id="barcode-no-of-labels"
                           name="noOfLabels"
@@ -988,7 +988,7 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
                           onChange={(e) => setNoOfLabels(e.target.value.replace(/[^0-9]/g, ''))}
                           className="w-full min-w-0 bg-transparent text-center text-sm font-black text-black outline-none"
                         />
-                        <button type="button" aria-label="More labels" onClick={() => setNoOfLabels(String((parseInt(noOfLabels || '0', 10) || 0) + 1))} className="flex h-full w-9 items-center justify-center text-black/50 hover:text-[#0D47A1] cursor-pointer"><Plus size={13} /></button>
+                        <button type="button" aria-label="More labels" onClick={() => setNoOfLabels(String((parseInt(noOfLabels || '0', 10) || 0) + 1))} className="flex h-full w-9 items-center justify-center text-black/65 hover:text-[#0D47A1] cursor-pointer"><Plus size={13} /></button>
                       </div>
                     </div>
                     <div>
@@ -1019,7 +1019,7 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
                       <span className="rounded-full bg-[#EAF3FF] px-2 py-0.5 text-[10px] text-[#0A3780]">{queue.length}</span>
                     </h3>
                     {queue.length > 0 && (
-                      <label className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-black/60 cursor-pointer">
+                      <label className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-black/70 cursor-pointer">
                         <input
                           type="checkbox"
                           checked={queue.every((it) => it.selected)}
@@ -1037,7 +1037,7 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
                         <Sparkles size={20} />
                       </div>
                       <p className="text-xs font-black text-black">Your print queue is empty</p>
-                      <p className="mt-1 text-[11px] text-black/45">Pick a product, set the label count and tap &ldquo;Add to Print Queue&rdquo;.</p>
+                      <p className="mt-1 text-[11px] text-black/65">Pick a product, set the label count and tap &ldquo;Add to Print Queue&rdquo;.</p>
                     </div>
                   ) : (
                     <div className="divide-y divide-black/5">
@@ -1055,12 +1055,12 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
                             </span>
                             <div className="min-w-0 flex-1">
                               <p className="truncate text-xs font-black text-black">{item.productName}</p>
-                              <p className="truncate font-mono text-[10px] text-black/45">
+                              <p className="truncate font-mono text-[10px] text-black/65">
                                 {item.barcodeValue} {item.variantName ? `· ${item.variantName}` : ''}
                               </p>
                             </div>
                             <div className="flex items-center gap-1.5">
-                              <span className="hidden sm:inline text-[9px] font-black uppercase tracking-wider text-black/40">Labels</span>
+                              <span className="hidden sm:inline text-[9px] font-black uppercase tracking-wider text-black/65">Labels</span>
                               <span className="flex w-14 h-8 items-center justify-center rounded-lg border border-[#64B5F6]/50 bg-[#EAF3FF] text-xs font-black text-black">
                                 {item.noOfLabels}
                               </span>
@@ -1071,7 +1071,7 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
                               <span
                                 key={k}
                                 title={item[k] || undefined}
-                                className={`flex h-8 min-w-0 items-center rounded-lg border border-black/5 bg-black/[0.03] px-2 text-[11px] font-semibold select-none ${item[k] ? 'text-black' : 'text-black/30'}`}
+                                className={`flex h-8 min-w-0 items-center rounded-lg border border-black/5 bg-black/[0.03] px-2 text-[11px] font-semibold select-none ${item[k] ? 'text-black' : 'text-black/50'}`}
                               >
                                 <span className="truncate">{item[k] || (k === 'header' ? 'Header' : `Line ${k.slice(-1)}`)}</span>
                               </span>
