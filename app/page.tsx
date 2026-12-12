@@ -45,7 +45,7 @@ export default function Home() {
             <div className="flex items-start gap-4">
               <Scissors className="w-5 h-5 text-shop shrink-0 mt-0.5" />
               <div>
-                <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-0.5">Specializations</p>
+                <p className="text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-0.5">Specializations</p>
                 <p className="text-[#111111] leading-relaxed">
                   {BRAND_SUBTITLE || "Billing & Point of Sale"}
                 </p>
@@ -55,7 +55,7 @@ export default function Home() {
             <div className="flex items-start gap-4">
               <Store className="w-5 h-5 text-shop shrink-0 mt-0.5" />
               <div>
-                <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-0.5">Location</p>
+                <p className="text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-0.5">Location</p>
                 <p className="text-[#111111] font-bold">
                   {BRAND_ADDRESS}
                 </p>
@@ -65,7 +65,7 @@ export default function Home() {
             <div className="flex items-start gap-4">
               <MapPin className="w-5 h-5 text-shop shrink-0 mt-0.5" />
               <div>
-                <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-0.5">Shop Address</p>
+                <p className="text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-0.5">Shop Address</p>
                 <p className="text-[#111111] leading-relaxed">
                   {BRAND_ADDRESS}
                 </p>
@@ -75,7 +75,7 @@ export default function Home() {
             <div className="flex items-start gap-4">
               <Phone className="w-5 h-5 text-shop shrink-0 mt-0.5" />
               <div>
-                <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-0.5">Contact Numbers</p>
+                <p className="text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-0.5">Contact Numbers</p>
                 <p className="text-[#111111]">
                   +91 {BRAND_PHONE_DISPLAY}
                 </p>
@@ -85,7 +85,7 @@ export default function Home() {
             <div className="flex items-start gap-4">
               <Mail className="w-5 h-5 text-shop shrink-0 mt-0.5" />
               <div>
-                <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-0.5">Email</p>
+                <p className="text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-0.5">Email</p>
                 <p className="text-[#111111]">
                   {BRAND_EMAIL}
                 </p>
@@ -95,7 +95,7 @@ export default function Home() {
             <div className="flex items-start gap-4">
               <Camera className="w-5 h-5 text-shop shrink-0 mt-0.5" />
               <div>
-                <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-0.5">Instagram</p>
+                <p className="text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-0.5">Instagram</p>
                 <a
                   href={BRAND_INSTAGRAM_LINK}
                   target="_blank"
@@ -110,7 +110,7 @@ export default function Home() {
             <div className="flex items-start gap-4">
               <Clock className="w-5 h-5 text-shop shrink-0 mt-0.5" />
               <div>
-                <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-0.5">Working Hours</p>
+                <p className="text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-0.5">Working Hours</p>
                 <p className="text-[#111111]">
                   Open Daily • 10:00 AM – 8:00 PM
                 </p>

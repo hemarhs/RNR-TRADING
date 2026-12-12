@@ -428,7 +428,7 @@ export default function AdminOutstandingCreditsPage() {
               <p className="text-xl font-black text-emerald-600 mt-1 font-mono">
                 ₹{formatINR(totalReceived)}
               </p>
-              <p className="text-[10px] text-gray-400 mt-0.5">
+              <p className="text-[10px] text-gray-500 mt-0.5">
                 Settled &amp; partial receipts
               </p>
             </div>
@@ -446,7 +446,7 @@ export default function AdminOutstandingCreditsPage() {
               <p className="text-xl font-black text-rose-600 mt-1 font-mono">
                 ₹{formatINR(neededToReceive)}
               </p>
-              <p className="text-[10px] text-gray-400 mt-0.5">
+              <p className="text-[10px] text-gray-500 mt-0.5">
                 Active outstanding dues
               </p>
             </div>
@@ -464,7 +464,7 @@ export default function AdminOutstandingCreditsPage() {
               <p className="text-xl font-black text-gray-900 mt-1 font-mono">
                 ₹{formatINR(totalCreditBilled)}
               </p>
-              <p className="text-[10px] text-gray-400 mt-0.5">
+              <p className="text-[10px] text-gray-500 mt-0.5">
                 Lifetime credit sales volume
               </p>
             </div>
@@ -482,7 +482,7 @@ export default function AdminOutstandingCreditsPage() {
               <p className="text-xl font-black text-amber-600 mt-1 font-mono">
                 ₹{formatINR(overdueAmount)}
               </p>
-              <p className="text-[10px] text-gray-400 mt-0.5">
+              <p className="text-[10px] text-gray-500 mt-0.5">
                 Due date expired
               </p>
             </div>
@@ -539,7 +539,7 @@ export default function AdminOutstandingCreditsPage() {
 
           {/* Search Input */}
           <div className="relative w-full sm:w-72">
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 shrink-0 pointer-events-none" />
+            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 shrink-0 pointer-events-none" />
             <input
               type="text"
               placeholder="Search invoice, name, phone..."
@@ -568,7 +568,7 @@ export default function AdminOutstandingCreditsPage() {
               <tbody className="divide-y divide-gray-100">
                 {loading ? (
                   <tr>
-                    <td colSpan={7} className="p-12 text-center text-xs font-semibold text-gray-400">
+                    <td colSpan={7} className="p-12 text-center text-xs font-semibold text-gray-500">
                       Loading credit orders from database...
                     </td>
                   </tr>
@@ -611,7 +611,7 @@ export default function AdminOutstandingCreditsPage() {
                           {custPhone ? (
                             <div className="text-[11px] font-mono text-gray-500 mt-0.5">{custPhone}</div>
                           ) : (
-                            <div className="text-[11px] text-gray-400 italic mt-0.5">—</div>
+                            <div className="text-[11px] text-gray-500 italic mt-0.5">—</div>
                           )}
                         </td>
                         <td className="px-4 py-3">

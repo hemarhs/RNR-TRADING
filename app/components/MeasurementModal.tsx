@@ -85,7 +85,7 @@ export default function MeasurementModal({ itemName, initial, hasDraft, onClose,
                 <h3 className="text-base font-black text-[#000000]">
                   Select {neckTarget === "front" ? "Front" : "Back"} Neck Type
                 </h3>
-                {itemName && <p className="text-[11px] font-semibold text-black/60 mt-0.5">{itemName}</p>}
+                {itemName && <p className="text-[11px] font-semibold text-black/70 mt-0.5">{itemName}</p>}
               </div>
               <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-black/5 cursor-pointer" aria-label="Close">
                 <X className="w-4 h-4" />
@@ -146,7 +146,7 @@ export default function MeasurementModal({ itemName, initial, hasDraft, onClose,
                 <h3 className="text-base font-black text-[#000000] flex items-center gap-2">
                   <Ruler className="w-4 h-4 text-[#0D47A1]" /> Measurements
                 </h3>
-                {itemName && <p className="text-[11px] font-semibold text-black/60 mt-0.5 truncate">{itemName}</p>}
+                {itemName && <p className="text-[11px] font-semibold text-black/70 mt-0.5 truncate">{itemName}</p>}
               </div>
               <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-black/5 cursor-pointer" aria-label="Close">
                 <X className="w-4 h-4" />
@@ -166,11 +166,11 @@ export default function MeasurementModal({ itemName, initial, hasDraft, onClose,
                         onClick={() => openNeckPicker(t)}
                         className={`${input} flex items-center justify-between text-left cursor-pointer`}
                       >
-                        <span className={`flex items-center gap-2 ${v ? "" : "text-black/40"}`}>
+                        <span className={`flex items-center gap-2 ${v ? "" : "text-black/65"}`}>
                           {v && <NeckTypeIcon type={v} className="w-7 h-5 text-[#0D47A1]" />}
                           {v || `Select ${t} neck type`}
                         </span>
-                        <Pencil className="w-3.5 h-3.5 text-black/40" />
+                        <Pencil className="w-3.5 h-3.5 text-black/65" />
                       </button>
                     </div>
                   );
@@ -202,7 +202,7 @@ export default function MeasurementModal({ itemName, initial, hasDraft, onClose,
                           onWheel={(e) => e.currentTarget.blur()}
                           placeholder="0"
                         />
-                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-black/40">cm</span>
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-black/65">cm</span>
                       </div>
                     </div>
                   ))}
@@ -220,7 +220,7 @@ export default function MeasurementModal({ itemName, initial, hasDraft, onClose,
                     <Plus className="w-3 h-3" /> Add Remark
                   </button>
                 </div>
-                {data.remarks.length === 0 && <p className="text-[11px] text-black/50 font-semibold">No remarks added.</p>}
+                {data.remarks.length === 0 && <p className="text-[11px] text-black/65 font-semibold">No remarks added.</p>}
                 {data.remarks.map((r, i) => (
                   <div key={i} className="flex items-start gap-2">
                     <textarea

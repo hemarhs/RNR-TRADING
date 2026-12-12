@@ -293,16 +293,16 @@ export default function Birthdays() {
           <div className="flex min-w-0 items-center gap-2">
             <p className="min-w-0 truncate text-sm font-black text-black">{c.name || 'Unnamed customer'}</p>
             <span className={`shrink-0 whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider ${
-              isToday ? 'border-[#0D47A1] bg-[#0D47A1] text-white' : dLeft <= 7 ? 'border-[#F59E0B]/40 bg-[#FEF3C7] text-[#92400E]' : 'border-black/10 bg-white text-black/60'
+              isToday ? 'border-[#0D47A1] bg-[#0D47A1] text-white' : dLeft <= 7 ? 'border-[#F59E0B]/40 bg-[#FEF3C7] text-[#92400E]' : 'border-black/10 bg-white text-black/70'
             }`}>
               {isToday ? 'Today' : dLeft === 1 ? 'Tomorrow' : `In ${dLeft} days`}
             </span>
           </div>
-          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-semibold text-black/55">
+          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-semibold text-black/65">
             <span className="font-mono font-bold text-black/65">{c.phone}</span>
-            <span className="text-black/20">•</span>
+            <span className="text-black/50">•</span>
             <span className="whitespace-nowrap font-black text-black">🎂 {fmtBirthday(c.birth_date!)}</span>
-            <span className="text-black/20">•</span>
+            <span className="text-black/50">•</span>
             <span className="whitespace-nowrap">{age ? `Turns ${age}` : 'Age not known'} · {c.orders} bill{c.orders === 1 ? '' : 's'}</span>
           </p>
         </div>
@@ -350,7 +350,7 @@ export default function Birthdays() {
             <div>
               <p className="text-[10px] font-black uppercase tracking-wider text-[#0D47A1]">{c.label}</p>
               <p className="mt-1.5 text-xl font-black text-black">{c.value}</p>
-              <p className="text-[10px] font-semibold text-black/50">{c.sub}</p>
+              <p className="text-[10px] font-semibold text-black/65">{c.sub}</p>
             </div>
             <div className={`flex h-10 w-10 items-center justify-center rounded-lg border border-black/5 ${c.tile}`}><c.Icon size={18} /></div>
           </div>
@@ -390,7 +390,7 @@ export default function Birthdays() {
             </div>
             <div className="p-4">
               <div className="grid grid-cols-7 gap-1 text-center">
-                {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, i) => <span key={i} className="pb-1 text-[9px] font-black uppercase text-black/40">{d}</span>)}
+                {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, i) => <span key={i} className="pb-1 text-[9px] font-black uppercase text-black/65">{d}</span>)}
                 {Array.from({ length: firstWeekday }, (_, i) => <span key={`b${i}`} />)}
                 {Array.from({ length: daysIn(calMonth) }, (_, i) => {
                   const d = i + 1;
@@ -412,7 +412,7 @@ export default function Birthdays() {
                 })}
               </div>
               <div className="mt-4 flex items-center justify-between border-t border-black/10 pt-3">
-                <p className="flex items-center gap-1.5 text-[10px] font-semibold text-black/50"><span className="h-2 w-2 rounded-sm bg-[#64B5F6]/40" /> Has birthdays</p>
+                <p className="flex items-center gap-1.5 text-[10px] font-semibold text-black/65"><span className="h-2 w-2 rounded-sm bg-[#64B5F6]/40" /> Has birthdays</p>
                 <button onClick={() => { setCalMonth(todayMD.m); setPickedDay(todayMD); }} className="rounded-lg border border-black/10 px-2.5 py-1 text-[10px] font-black uppercase tracking-wider hover:bg-[#0D47A1] hover:text-white transition-colors cursor-pointer">Today</button>
               </div>
             </div>
@@ -423,7 +423,7 @@ export default function Birthdays() {
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/10 px-5 py-4">
               <div>
                 <h3 className="text-base font-black text-black">Birthdays <span className="ml-1 rounded-full bg-[#0D47A1] px-2 py-0.5 text-[10px] font-black text-white">{matches.length}</span></h3>
-                <p className="mt-0.5 text-[11px] font-medium text-black/60">
+                <p className="mt-0.5 text-[11px] font-medium text-black/70">
                   {pickedDay ? `Showing ${pickedDay.d} ${MONTHS[pickedDay.m - 1]}` : 'Pick a day on the calendar or a period above'}
                 </p>
               </div>
@@ -438,7 +438,7 @@ export default function Birthdays() {
                 <div className="flex flex-col items-center px-5 py-14 text-center">
                   <span className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#64B5F6]/10 text-[#0D47A1]"><Cake size={24} /></span>
                   <p className="text-sm font-black text-black">{loading ? 'Loading…' : 'No birthdays in this period'}</p>
-                  {!loading && <p className="mt-1 text-[11px] font-medium text-black/50">Try another day or period, or add a customer&apos;s birthday.</p>}
+                  {!loading && <p className="mt-1 text-[11px] font-medium text-black/65">Try another day or period, or add a customer&apos;s birthday.</p>}
                 </div>
               )}
             </div>
@@ -451,11 +451,11 @@ export default function Birthdays() {
                 <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#0D47A1] text-white"><Gift size={18} /></span>
                 <div>
                   <h3 className="text-base font-black text-black">Birthday Offer</h3>
-                  <p className="mt-0.5 text-[11px] font-medium text-black/60">Sent when you tap &quot;Wish&quot;.</p>
+                  <p className="mt-0.5 text-[11px] font-medium text-black/70">Sent when you tap &quot;Wish&quot;.</p>
                 </div>
               </div>
               <button onClick={() => void saveMsg()} disabled={message === savedMessage}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0D47A1] px-3 py-2 text-[10px] font-black uppercase tracking-wider text-white transition-colors hover:bg-[#0A3780] hover:text-white disabled:bg-gray-100 disabled:text-gray-400 cursor-pointer">
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0D47A1] px-3 py-2 text-[10px] font-black uppercase tracking-wider text-white transition-colors hover:bg-[#0A3780] hover:text-white disabled:bg-gray-100 disabled:text-gray-500 cursor-pointer">
                 <Save size={13} /> Save
               </button>
             </div>
@@ -468,7 +468,7 @@ export default function Birthdays() {
                     onChange={e => setOfferEdit({ ...offerEdit, label: e.target.value })}
                     onKeyDown={e => { if (e.key === 'Enter') void saveOffer(); }} />
                   <button onClick={() => void saveOffer()} className="rounded-xl bg-[#0D47A1] px-3 text-[10px] font-black uppercase tracking-wider text-white hover:bg-[#0A3780] hover:text-white cursor-pointer">Save</button>
-                  <button onClick={() => setOfferEdit(null)} aria-label="Cancel" className="rounded-xl border border-black/10 px-2.5 text-black/60 hover:bg-black/5 cursor-pointer"><X size={15} /></button>
+                  <button onClick={() => setOfferEdit(null)} aria-label="Cancel" className="rounded-xl border border-black/10 px-2.5 text-black/70 hover:bg-black/5 cursor-pointer"><X size={15} /></button>
                 </div>
               ) : (
                 <div className="flex gap-2">
@@ -493,13 +493,13 @@ export default function Birthdays() {
             <div>
               <p className="mb-1.5 text-[9px] font-black uppercase tracking-wider text-black">Message</p>
               <textarea rows={6} className={`${selectCls} font-medium leading-relaxed`} value={message} onChange={e => setMessage(e.target.value)} />
-              <p className="mt-1 text-[10px] font-medium text-black/50">
+              <p className="mt-1 text-[10px] font-medium text-black/65">
                 Use <b>{'{name}'}</b>, <b>{'{offer}'}</b>, <b>{'{shop}'}</b>, <b>{'{phone}'}</b>, <b>{'{instagram}'}</b>.
               </p>
             </div>
 
             <div className="rounded-xl bg-[#ECE5DD] p-3">
-              <p className="mb-2 text-[9px] font-black uppercase tracking-wider text-black/60">WhatsApp Preview</p>
+              <p className="mb-2 text-[9px] font-black uppercase tracking-wider text-black/70">WhatsApp Preview</p>
               <div className="ml-auto max-w-[92%] rounded-xl rounded-tr-sm bg-[#DCF8C6] px-3 py-2 shadow-sm">
                 <p className="whitespace-pre-wrap text-[11px] leading-relaxed text-black">{fillTemplate(message, matches[0]?.name || 'Arjun', currentOffer || '(select an offer)')}</p>
               </div>
@@ -514,10 +514,10 @@ export default function Birthdays() {
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/10 px-5 py-4">
             <div>
               <h3 className="text-base font-black text-black">Customers without a birthday</h3>
-              <p className="mt-0.5 text-[11px] font-medium text-black/60">Add their birthday so you can wish them with an offer.</p>
+              <p className="mt-0.5 text-[11px] font-medium text-black/70">Add their birthday so you can wish them with an offer.</p>
             </div>
             <div className="relative">
-              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-black/40" />
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-black/65" />
               <input value={noneSearch} onChange={e => setNoneSearch(e.target.value)} placeholder="Search name or number..."
                 className="w-60 rounded-xl border border-black/10 py-2 pl-8 pr-3 text-xs font-semibold outline-none focus:border-[#64B5F6] focus:ring-2 focus:ring-[#64B5F6]/15" />
             </div>
@@ -528,10 +528,10 @@ export default function Birthdays() {
               .map(c => (
                 <div key={c.phone} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 hover:bg-[#F8FAFD]">
                   <div className="flex min-w-0 items-center gap-3">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-black/5 text-xs font-black text-black/60">{initials(c.name)}</span>
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-black/5 text-xs font-black text-black/70">{initials(c.name)}</span>
                     <div className="min-w-0">
                       <p className="truncate text-sm font-black text-black">{c.name || 'Unnamed customer'}</p>
-                      <p className="text-[11px] font-semibold text-black/50">
+                      <p className="text-[11px] font-semibold text-black/65">
                         <span className="font-mono">{c.phone}</span> · {c.orders} bill{c.orders === 1 ? '' : 's'}
                         {c.last_purchase ? ` · last ${new Date(c.last_purchase).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}` : ''}
                       </p>
@@ -543,7 +543,7 @@ export default function Birthdays() {
                 </div>
               ))}
             {withoutBirthday.length === 0 && (
-              <p className="px-5 py-12 text-center text-xs font-bold text-black/50">{loading ? 'Loading…' : 'Every customer who has bought has a birthday saved.'}</p>
+              <p className="px-5 py-12 text-center text-xs font-bold text-black/65">{loading ? 'Loading…' : 'Every customer who has bought has a birthday saved.'}</p>
             )}
           </div>
         </div>

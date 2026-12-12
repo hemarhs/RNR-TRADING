@@ -206,11 +206,11 @@ export default function Measurements({
           <h2 className="text-3xl font-black text-[#000000] tracking-tight flex items-center gap-2">
             <Ruler className="w-6 h-6 text-[#0D47A1]" /> Measurements
           </h2>
-          <p className="text-xs font-semibold text-black/60 mt-1">Tailoring measurements for your customers</p>
+          <p className="text-xs font-semibold text-black/70 mt-1">Tailoring measurements for your customers</p>
         </div>
         <div className="flex flex-col lg:flex-row lg:items-center gap-3">
           <div className="flex flex-wrap sm:flex-nowrap items-center gap-1 bg-white border border-black/10 rounded-2xl sm:rounded-full px-3 py-1.5 shadow-sm whitespace-nowrap max-w-full self-start lg:self-auto">
-            <span className="text-[9px] font-black uppercase tracking-wider text-black/60 mr-1 shrink-0">Period:</span>
+            <span className="text-[9px] font-black uppercase tracking-wider text-black/70 mr-1 shrink-0">Period:</span>
             {PERIODS.map((p) => {
               const active = activePeriod === p.id;
               return (
@@ -255,7 +255,7 @@ export default function Measurements({
               statusFilter === c.key ? "border-[#0D47A1]" : "border-black/10 hover:border-[#0D47A1]/40"
             }`}
           >
-            <div className="text-[9px] font-black uppercase tracking-wider text-black/60">{c.label}</div>
+            <div className="text-[9px] font-black uppercase tracking-wider text-black/70">{c.label}</div>
             <div className={`text-2xl font-black ${c.cls}`}>{c.value}</div>
           </button>
         ))}
@@ -267,7 +267,7 @@ export default function Measurements({
           <div>
             <label className={fieldLabel}>Search Order ID</label>
             <div className="relative">
-              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-black/40" />
+              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-black/65" />
               <input value={searchId} onChange={(e) => setSearchId(e.target.value)} placeholder="e.g. INV-..." className={`${fieldCls} pl-9`} />
             </div>
           </div>
@@ -314,14 +314,14 @@ export default function Measurements({
       {error && <div className="bg-red-50 border border-red-200 text-red-700 text-xs font-semibold rounded-xl px-4 py-3">{error}</div>}
 
       {loading && records.length === 0 ? (
-        <div className="flex items-center justify-center py-16 text-black/50">
+        <div className="flex items-center justify-center py-16 text-black/65">
           <Loader2 className="w-5 h-5 animate-spin" />
         </div>
       ) : visible.length === 0 ? (
         <div className="bg-white border border-black/10 rounded-2xl py-16 text-center">
-          <Ruler className="w-8 h-8 mx-auto text-black/20 mb-2" />
-          <p className="text-sm font-bold text-black/60">No measurements found</p>
-          <p className="text-[11px] text-black/40 mt-1 px-4">
+          <Ruler className="w-8 h-8 mx-auto text-black/50 mb-2" />
+          <p className="text-sm font-bold text-black/70">No measurements found</p>
+          <p className="text-[11px] text-black/65 mt-1 px-4">
             Add measurements with the ruler icon on a billing item. Bill measurements appear here once the bill is completed or saved as an advance order.
           </p>
         </div>
@@ -339,13 +339,13 @@ export default function Measurements({
                         {r.invoice_no}
                       </span>
                       {r.order_kind === "ADVANCE" && (
-                        <span className="text-[9px] font-black uppercase tracking-wider text-black/60 bg-black/5 px-2 py-0.5 rounded-full">Advance</span>
+                        <span className="text-[9px] font-black uppercase tracking-wider text-black/70 bg-black/5 px-2 py-0.5 rounded-full">Advance</span>
                       )}
                       {isManualRef(r.invoice_no) && (
-                        <span className="text-[9px] font-black uppercase tracking-wider text-black/60 bg-black/5 px-2 py-0.5 rounded-full">No bill</span>
+                        <span className="text-[9px] font-black uppercase tracking-wider text-black/70 bg-black/5 px-2 py-0.5 rounded-full">No bill</span>
                       )}
                     </div>
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1 text-[11px] font-semibold text-black/60">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1 text-[11px] font-semibold text-black/70">
                       {r.phone && (
                         <span className="flex items-center gap-1">
                           <Phone className="w-3 h-3" />
@@ -388,14 +388,14 @@ export default function Measurements({
 
                 {open && (
                   <div className="border-t border-black/10 p-4 space-y-4 bg-[#FBF1F1]/40">
-                    {r.address && <div className="text-[11px] font-semibold text-black/60">Address: {r.address}</div>}
+                    {r.address && <div className="text-[11px] font-semibold text-black/70">Address: {r.address}</div>}
                     {r.items.map((it, idx) => {
                       const filled = MEASUREMENT_FIELDS.filter((f) => it.measurements?.[f.key]);
                       return (
                         <div key={idx} className="bg-white border border-black/10 rounded-xl p-4 space-y-3">
                           <div className="flex items-center justify-between gap-3">
                             <div className="text-sm font-black text-[#000000]">{it.item_name || `Item ${idx + 1}`}</div>
-                            <div className="text-[11px] font-bold text-black/60 shrink-0">
+                            <div className="text-[11px] font-bold text-black/70 shrink-0">
                               {it.qty > 1 ? `${it.qty} × ` : ""}₹{Number(it.price || 0).toLocaleString("en-IN")}
                               {it.due_date && <span className="ml-3">Due {fmtDate(it.due_date)}</span>}
                             </div>
@@ -410,7 +410,7 @@ export default function Measurements({
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                               {filled.map((f) => (
                                 <div key={f.key} className="bg-[#FBF1F1]/60 border border-black/10 rounded-lg px-3 py-2">
-                                  <div className="text-[9px] font-bold uppercase tracking-wider text-black/50">{f.label}</div>
+                                  <div className="text-[9px] font-bold uppercase tracking-wider text-black/65">{f.label}</div>
                                   <div className="text-sm font-black">{it.measurements[f.key]} cm</div>
                                 </div>
                               ))}
@@ -448,7 +448,7 @@ export default function Measurements({
               </div>
               <h3 className="text-base font-black text-[#000000]">Delete these measurements?</h3>
             </div>
-            <p className="text-xs font-semibold text-black/60 leading-relaxed">
+            <p className="text-xs font-semibold text-black/70 leading-relaxed">
               {confirmDelete.customer_name || "Guest"} · {confirmDelete.invoice_no}
               <br />
               Only this measurement record is removed. The bill, payment and customer details are not affected. This cannot be undone.
@@ -479,7 +479,7 @@ export default function Measurements({
 function Info({ label, value, icon }: { label: string; value: string; icon?: boolean }) {
   return (
     <div>
-      <div className="text-[9px] font-bold uppercase tracking-wider text-black/50">{label}</div>
+      <div className="text-[9px] font-bold uppercase tracking-wider text-black/65">{label}</div>
       <div className="font-bold flex items-center gap-1.5 text-[#000000]">
         {icon && value && <NeckTypeIcon type={value} className="w-6 h-4 text-[#0D47A1]" />}
         {value || "-"}

@@ -151,7 +151,7 @@ export default function UpiPaymentPanel({
               // eslint-disable-next-line @next/next/no-img-element
               <img src={qrDataUrl} alt={`UPI QR to pay ${money(amount)}`} className="h-36 w-36" />
             ) : (
-              <div className="flex h-36 w-36 items-center justify-center text-center text-[10px] font-bold text-gray-400">
+              <div className="flex h-36 w-36 items-center justify-center text-center text-[10px] font-bold text-gray-500">
                 {amount > 0 ? 'Making QR…' : 'Add items to show the QR'}
               </div>
             )}

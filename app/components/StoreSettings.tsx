@@ -98,7 +98,7 @@ const SectionTitle = ({ icon, title, hint }: { icon: React.ReactNode; title: str
     <span className="mt-0.5 text-shop">{icon}</span>
     <div>
       <h3 className="text-base font-black text-black">{title}</h3>
-      {hint && <p className="mt-0.5 text-[11px] font-medium text-black/60">{hint}</p>}
+      {hint && <p className="mt-0.5 text-[11px] font-medium text-black/70">{hint}</p>}
     </div>
   </div>
 );
@@ -120,7 +120,7 @@ function PasswordInput({ value, onChange, autoComplete }: { value: string; onCha
         onClick={e => { e.preventDefault(); setShow(v => !v); }}
         aria-label={show ? 'Hide passcode' : 'Show passcode'}
         title={show ? 'Hide passcode' : 'Show passcode'}
-        className="absolute right-1.5 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-lg text-black/50 transition-colors hover:bg-black/5 hover:text-black cursor-pointer"
+        className="absolute right-1.5 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-lg text-black/65 transition-colors hover:bg-black/5 hover:text-black cursor-pointer"
       >
         {show ? <EyeOff size={15} /> : <Eye size={15} />}
       </button>
@@ -190,7 +190,7 @@ function UpiQrPreview({ upiId, payee, gpay, minutes }: { upiId: string; payee: s
           // eslint-disable-next-line @next/next/no-img-element
           <img src={qr} alt="UPI QR preview" className="h-44 w-44" />
         ) : (
-          <div className="flex h-44 w-44 items-center justify-center text-[10px] font-bold text-gray-400">Making QR…</div>
+          <div className="flex h-44 w-44 items-center justify-center text-[10px] font-bold text-gray-500">Making QR…</div>
         )}
       </div>
       <p className="text-base font-black text-black">Scan to pay ₹100</p>
@@ -524,7 +524,7 @@ export default function StoreSettings({ productsCount = 221, categoriesList = []
             </Field>
             <Field label="Instagram ID">
               <div className="relative">
-                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400"><AtSign size={16} /></span>
+                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500"><AtSign size={16} /></span>
                 <input className="w-full rounded-xl border border-black/10 bg-white px-3 py-2.5 text-xs font-semibold text-black outline-none transition-colors focus:border-[#64B5F6] focus:ring-2 focus:ring-[#64B5F6]/25 pl-9" value={form.instagramId} onChange={e => set('instagramId', e.target.value)} placeholder="instagram handle" autoCapitalize="none" spellCheck={false} />
               </div>
             </Field>

@@ -150,7 +150,7 @@ export default function InvoiceModal({
 
           {error && !loading && (
             <div className="min-h-[300px] flex flex-col items-center justify-center p-6 text-center">
-              <div className="w-12 h-12 rounded-xl bg-white border border-gray-200 flex items-center justify-center mb-3 text-gray-400 shadow-xs">
+              <div className="w-12 h-12 rounded-xl bg-white border border-gray-200 flex items-center justify-center mb-3 text-gray-500 shadow-xs">
                 <FileText className="w-6 h-6 text-shop" />
               </div>
               <h4 className="text-sm font-bold text-gray-900 mb-1">Invoice Not Found</h4>

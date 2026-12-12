@@ -53,7 +53,7 @@ export default function StockAlertSettingsModal({ onClose }: { onClose: () => vo
     <div className="flex items-center justify-between gap-4 rounded-xl border border-black/10 bg-white px-4 py-3">
       <div>
         <p className="text-xs font-black text-black">{title}</p>
-        <p className="text-[11px] font-medium text-black/50">{desc}</p>
+        <p className="text-[11px] font-medium text-black/65">{desc}</p>
       </div>
       <button
         type="button"
@@ -108,7 +108,7 @@ export default function StockAlertSettingsModal({ onClose }: { onClose: () => vo
               onChange={(e) => setLimit(e.target.value)}
               className="w-full sm:max-w-[10rem] bg-white border border-black/10 rounded-xl px-3 py-2.5 text-xs font-semibold text-black focus:outline-none focus:border-[#64B5F6]"
             />
-            <span className="mt-1.5 block text-[11px] font-medium text-black/50">
+            <span className="mt-1.5 block text-[11px] font-medium text-black/65">
               Used for products and sizes without their own alert.{" "}
               {limitOk && limitNum > 0 ? `They alert at ${limitNum} or fewer.` : "0 means they alert only when out of stock."}
             </span>

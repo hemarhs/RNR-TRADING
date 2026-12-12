@@ -18,7 +18,7 @@ export default function AppFooter({ className = "" }: { className?: string }) {
           </a>{" "}
           @2026
         </p>
-        <p className="flex items-center gap-1.5 font-black italic text-black/50">
+        <p className="flex items-center gap-1.5 font-black italic text-black/65">
           <span className="h-1.5 w-1.5 rounded-full bg-[#0D47A1]" />
           {BRAND_EN}
         </p>
