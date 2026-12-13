@@ -60,7 +60,15 @@ export type ProductVariant = {
   stockBase?: number;
   lowStockBase?: number;
   showInBilling?: boolean;
+  /** LOOSE only: PER_UNIT = ₹ per kg / L for any weight; FIXED = a price for each set quantity. */
+  pricingMode?: PricingMode;
+  priceTiers?: PriceTier[];
 };
+
+export type PricingMode = 'PER_UNIT' | 'FIXED';
+
+/** One fixed quantity -> price of a loose item (quantity in base units: mg / ml). */
+export type PriceTier = { id: string; qtyBase: number; price: number };
 
 export type Customer = {
   id: string;
@@ -119,6 +127,8 @@ export type OrderItemRow = {
   unit?: string | null;
   sell_type?: SellType | null;
   stock_item_id?: string | null;
+  price_tier_id?: string | null;
+  tier_qty_base?: number | null;
 };
 
 export type OrderWithRelations = OrderRow & {
@@ -184,6 +194,8 @@ export type AdvanceOrderItemRow = {
   stock_item_id?: string | null;
   sell_type?: SellType | null;
   unit?: string | null;
+  price_tier_id?: string | null;
+  tier_qty_base?: number | null;
 };
 
 export type AdvanceOrderWithRelations = AdvanceOrderRow & {
@@ -204,6 +216,9 @@ export type CartItem = {
   unit?: string;
   stock_item_id?: string | null;
   sell_type?: SellType | null;
+  /** Fixed-price loose line: which set quantity, and its size in base units (mg / ml). qty = how many. */
+  price_tier_id?: string | null;
+  tier_qty_base?: number | null;
 };
 
 /** A selling option as the product form sends it (amounts in base units: mg / ml / packs). */
@@ -220,6 +235,8 @@ export type StockItemInput = {
   opening_qty?: number; // new options only
   show_in_billing?: boolean;
   sort_order?: number;
+  pricing_mode?: PricingMode;
+  price_tiers?: { qty_base: number; price: number }[];
 };
 
 export type StockAdjustType = 'PURCHASE' | 'CUSTOMER_RETURN' | 'SUPPLIER_RETURN' | 'DAMAGE' | 'CORRECTION';

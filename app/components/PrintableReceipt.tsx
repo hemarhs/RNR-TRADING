@@ -40,6 +40,7 @@ export interface PrintableReceiptItem {
   /** Loose lines: quantity is in this unit (0.1 kg) and the rate is per this unit. */
   unit?: string | null;
   sell_type?: string | null;
+  tier_qty_base?: number | null;
 }
 
 export interface PrintableReceiptProps {
@@ -193,8 +194,8 @@ export default function PrintableReceipt({ order, paper, size }: PrintableReceip
         qty,
         unitPrice,
         loose,
-        qtyLabel: formatLineQty(qty, item.unit, item.sell_type),
-        rateSuffix: lineRateSuffix(item.unit, item.sell_type),
+        qtyLabel: formatLineQty(qty, item.unit, item.sell_type, item.tier_qty_base),
+        rateSuffix: lineRateSuffix(item.unit, item.sell_type, item.tier_qty_base),
         total: Math.round(unitPrice * qty * 100) / 100,
       };
     });
@@ -447,8 +448,8 @@ export default function PrintableReceipt({ order, paper, size }: PrintableReceip
             const unitPrice = Number(item.snapshot_price ?? (item as any).price ?? (item as any).rate ?? 0);
             const qty = Number(item.quantity ?? (item as any).qty ?? 1);
             const itemTotal = Math.round(unitPrice * qty * 100) / 100;
-            const qtyLabel = formatLineQty(qty, item.unit, item.sell_type);
-            const rateSuffix = lineRateSuffix(item.unit, item.sell_type);
+            const qtyLabel = formatLineQty(qty, item.unit, item.sell_type, item.tier_qty_base);
+            const rateSuffix = lineRateSuffix(item.unit, item.sell_type, item.tier_qty_base);
             const name = item.snapshot_name || (item as any).name || (item as any).product_name || "Item";
             return (
               <div key={index} className="py-2.5 space-y-1.5">
@@ -485,8 +486,8 @@ export default function PrintableReceipt({ order, paper, size }: PrintableReceip
               const unitPrice = Number(item.snapshot_price ?? (item as any).price ?? (item as any).rate ?? 0);
               const qty = Number(item.quantity ?? (item as any).qty ?? 1);
               const itemTotal = Math.round(unitPrice * qty * 100) / 100;
-              const qtyLabel = formatLineQty(qty, item.unit, item.sell_type);
-              const rateSuffix = lineRateSuffix(item.unit, item.sell_type);
+              const qtyLabel = formatLineQty(qty, item.unit, item.sell_type, item.tier_qty_base);
+              const rateSuffix = lineRateSuffix(item.unit, item.sell_type, item.tier_qty_base);
               const name = item.snapshot_name || (item as any).name || (item as any).product_name || "Item";
               return (
                 <tr key={index} className="border-b border-zinc-100">

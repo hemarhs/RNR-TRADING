@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AtSign, RotateCcw, Save, Store, Sparkles, Check, Phone, Mail, MapPin, QrCode, Palette, Upload, Receipt, KeyRound, Eye, EyeOff, Bell, Volume2 } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AtSign, RotateCcw, Save, Store, Sparkles, Check, Phone, Mail, MapPin, QrCode, Upload, Receipt, KeyRound, Eye, EyeOff, Bell, Volume2 } from 'lucide-react';
 import {
   BRAND_ADDRESS,
   BRAND_EMAIL,
@@ -21,7 +21,6 @@ import { buildPayPageLink, buildUpiLink, clampQrMinutes, DEFAULT_QR_MINUTES, fil
 import QRCode from 'qrcode';
 import { changePasscode, fetchStoreSettings, saveShopPrefs, saveStoreSettings } from '@/app/pos/actions';
 import { getPrefs, prefsFromRow, savePrefsLocal, type TaxMode } from '@/lib/shopPrefs';
-import { applyShopTheme, CARD_COLOR_OPTIONS, DEFAULT_CARD_COLOR, isValidHex, normalizeHex, shadeHex } from '@/lib/shopTheme';
 
 type FormState = {
   logoUrl: string;
@@ -33,7 +32,6 @@ type FormState = {
   email: string;
   address: string;
   instagramId: string;
-  cardColor: string;
   upiId: string;
   upiPayeeName: string;
   gpayNumber: string;
@@ -57,7 +55,6 @@ const toForm = (settings: any): FormState => ({
   email: settings?.email || DEFAULT_SHOP_PROFILE.email,
   address: settings?.address || DEFAULT_SHOP_PROFILE.address,
   instagramId: settings?.instagram_id || settings?.instagramId || DEFAULT_SHOP_PROFILE.instagramId,
-  cardColor: settings?.card_color || settings?.cardColor || DEFAULT_CARD_COLOR,
   upiId: settings?.upi_id ?? DEFAULT_SHOP_PROFILE.upiId,
   upiPayeeName: settings?.upi_payee_name || DEFAULT_SHOP_PROFILE.upiPayeeName || settings?.name || DEFAULT_SHOP_PROFILE.name,
   gpayNumber: settings?.gpay_number || settings?.phone || DEFAULT_SHOP_PROFILE.gpayNumber,
@@ -234,13 +231,6 @@ export default function StoreSettings({ productsCount = 221, categoriesList = []
     return () => { isMounted = false; };
   }, []);
 
-  // Leaving the screen without saving puts the saved colour back.
-  const savedColor = useRef<string>(DEFAULT_CARD_COLOR);
-  useEffect(() => {
-    savedColor.current = normalizeHex(settings?.card_color || '') || DEFAULT_CARD_COLOR;
-  }, [settings]);
-  useEffect(() => () => applyShopTheme(savedColor.current), []);
-
   useEffect(() => {
     setForm(prev => ({ ...prev, qrMinutes: String(getQrMinutes()) }));
   }, []);
@@ -251,11 +241,6 @@ export default function StoreSettings({ productsCount = 221, categoriesList = []
     setForm(prev => ({ ...prev, [key]: value }));
     setErrors(prev => ({ ...prev, [key]: undefined }));
     setFeedback(null);
-  };
-
-  const setColor = (hex: string) => {
-    set('cardColor', hex);
-    if (isValidHex(hex)) applyShopTheme(normalizeHex(hex)); // live preview
   };
 
   const handleLogoFile = async (file?: File | null) => {
@@ -272,7 +257,6 @@ export default function StoreSettings({ productsCount = 221, categoriesList = []
   };
 
   const handleReset = () => {
-    applyShopTheme(toForm(settings).cardColor);
     setForm({ ...toForm(settings), qrMinutes: String(getQrMinutes()) });
     setErrors({});
     setFeedback(null);
@@ -294,7 +278,6 @@ export default function StoreSettings({ productsCount = 221, categoriesList = []
     }
 
     if (!form.address.trim()) errs.address = 'Shop address is required';
-    if (!isValidHex(form.cardColor)) errs.cardColor = 'Enter a valid colour, e.g. #0D47A1';
 
     if (form.upiId.trim() && !isValidUpiId(form.upiId)) errs.upiId = 'Enter a valid UPI ID, e.g. shopname@okaxis';
     const gDigits = digitsOf(form.gpayNumber);
@@ -328,7 +311,6 @@ export default function StoreSettings({ productsCount = 221, categoriesList = []
         address: form.address,
         instagramId: form.instagramId,
         logoUrl: form.logoUrl || BRAND_LOGO,
-        cardColor: normalizeHex(form.cardColor) || DEFAULT_CARD_COLOR,
         upiId: form.upiId,
         upiPayeeName: form.upiPayeeName,
         gpayNumber: form.gpayNumber,
@@ -353,9 +335,8 @@ export default function StoreSettings({ productsCount = 221, categoriesList = []
           setSaving(false);
           return;
         }
-        applyShopTheme(normalizeHex(form.cardColor));
         applyShopProfile(profileFromSettings({ ...form }));
-        setSettings((prev: any) => ({ ...(prev || {}), card_color: normalizeHex(form.cardColor), logo_url: form.logoUrl }));
+        setSettings((prev: any) => ({ ...(prev || {}), logo_url: form.logoUrl }));
         setFeedback({ type: 'success', message: 'Store profile saved successfully!' });
         setTimeout(() => setFeedback(null), 4000);
       } else {
@@ -564,72 +545,6 @@ export default function StoreSettings({ productsCount = 221, categoriesList = []
               )}
             </div>
           </div>
-
-        {/* THEME */}
-        <div className="rounded-2xl border border-black/10 bg-white p-5 shadow-sm">
-          <SectionTitle icon={<Palette size={18} />} title="Preferred Colour Theme" hint="Buttons, sidebar, headers and highlights across the app, coupons and payment pages" />
-          <div className="grid grid-cols-1 gap-6">
-            <div>
-              <div className="flex flex-wrap gap-2.5">
-                {CARD_COLOR_OPTIONS.map((o) => {
-                  const active = normalizeHex(form.cardColor) === o.hex;
-                  return (
-                    <button
-                      key={o.hex}
-                      type="button"
-                      onClick={() => setColor(o.hex)}
-                      className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-bold transition-colors ${active ? 'border-[#0D47A1] bg-[#0D47A1] text-white' : 'border-gray-200 bg-white text-gray-700 hover:border-gray-400'}`}
-                    >
-                      <span className="h-5 w-5 rounded-full border border-white/40" style={{ backgroundColor: o.hex }} />
-                      {o.name}
-                      {active && <Check size={13} />}
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="mt-5 flex flex-wrap items-center gap-3">
-                <span className="text-xs font-bold uppercase tracking-wider text-gray-800">Custom colour</span>
-                <input
-                  type="color"
-                  value={normalizeHex(form.cardColor) || DEFAULT_CARD_COLOR}
-                  onChange={(e) => setColor(e.target.value)}
-                  className="h-10 w-12 cursor-pointer rounded-lg border border-gray-200 bg-white p-1"
-                />
-                <input
-                  value={form.cardColor}
-                  onChange={(e) => setColor(e.target.value)}
-                  placeholder="#0D47A1"
-                  maxLength={7}
-                  className="w-32 rounded-xl border border-black/10 bg-white px-3 py-2 font-mono text-xs uppercase focus:border-[#64B5F6] focus:outline-none"
-                />
-                {errors.cardColor && <span className="text-xs font-bold text-red-600">{errors.cardColor}</span>}
-              </div>
-              <p className="mt-4 text-[11px] font-medium text-gray-500">
-                The app previews the colour as you pick it. Click <b>Save Settings</b> to keep it; leaving without saving goes back to the saved colour.
-              </p>
-            </div>
-
-            {(() => {
-              const c = normalizeHex(form.cardColor) || DEFAULT_CARD_COLOR;
-              return (
-                <div className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
-                  <div className="px-5 py-4 font-serif text-lg text-white" style={{ background: `linear-gradient(90deg, ${c}, ${shadeHex(c, -0.45)})` }}>
-                    {form.name || DEFAULT_SHOP_PROFILE.name}
-                  </div>
-                  <div className="space-y-3 p-4">
-                    <div className="flex gap-2">
-                      {[c, shadeHex(c, -0.2), shadeHex(c, -0.45), shadeHex(c, 0.92), shadeHex(c, 0.86)].map((x, i) => (
-                        <span key={i} className="h-9 flex-1 rounded-lg border border-black/5" style={{ backgroundColor: x }} />
-                      ))}
-                    </div>
-                    <div className="rounded-lg py-2.5 text-center text-xs font-bold text-white" style={{ backgroundColor: c }}>Primary button</div>
-                    <div className="rounded-lg px-3 py-2.5 text-xs font-bold" style={{ backgroundColor: shadeHex(c, 0.92), color: c }}>Highlight &middot; ₹2,500</div>
-                  </div>
-                </div>
-              );
-            })()}
-          </div>
-        </div>
         </div>
 
         <div className="flex flex-col gap-5">

@@ -5,8 +5,6 @@ import { dbStore } from "@/lib/dbStore";
 import type { ShopPrefs } from "@/lib/shopPrefs";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 import { validateCoupon } from "@/lib/services/couponService";
-import { measurementStore } from "@/lib/measurementStore";
-import type { ActionResult, CustomerMatch, MeasurementOption, MeasurementOrder, MeasurementOrderInput, MeasurementOrderPatch, MeasurementStatus, OptionKind } from "@/lib/measurements";
 import { Product, ProductVariant, OrderWithRelations, CartItem, Expense, PaymentMode, Category, AdvanceOrderWithRelations, AdvanceOrderStatus, StockItemInput, StockAdjustType } from "@/lib/types";
 
 // Helper to serialize Date objects from Postgres to strings
@@ -366,8 +364,75 @@ export async function submitOrder(payload: {
   }
 }
 
-export async function removeOrder(id: string): Promise<void> {
-  return await dbStore.deleteOrder(id);
+export async function removeOrder(id: string, actor?: string | null): Promise<{ error?: string }> {
+  try {
+    await dbStore.deleteOrder(id, actor);
+    return {};
+  } catch (e) {
+    return { error: (e as Error)?.message || 'The database rejected the delete.' };
+  }
+}
+
+/** One loose sale (or return) as the Loose Product Tracking page shows it. */
+export type LooseTrackingRow = {
+  id: string;
+  created_at: string;
+  kind: 'SALE' | 'RETURN';
+  invoice_no: string | null;
+  product_id: string | null;
+  stock_item_id: string | null;
+  product_name: string | null;
+  unit: string;
+  qty_base: number;
+  pricing_mode: string | null;
+  tier_qty_base: number | null;
+  units_sold: number | null;
+  unit_price: number | null;
+  revenue: number;
+  cost_per_unit: number;
+  cost_amount: number;
+  gross_profit: number;
+  stock_after: number | null;
+  actor: string | null;
+  reversed_at: string | null;
+  reversed_by: string | null;
+  reverse_reason: string | null;
+};
+
+export async function fetchLooseTracking(range: { from?: string | null; to?: string | null }): Promise<{ rows: LooseTrackingRow[]; error?: string }> {
+  try {
+    const { rows, error } = await dbStore.listLooseTracking(range);
+    const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+    return {
+      error,
+      rows: rows.map((r: any) => ({
+        id: String(r.id),
+        created_at: r.created_at,
+        kind: r.kind === 'RETURN' ? 'RETURN' : 'SALE',
+        invoice_no: r.invoice_no || null,
+        product_id: r.product_id ? String(r.product_id) : null,
+        stock_item_id: r.stock_item_id ? String(r.stock_item_id) : null,
+        product_name: r.product_name || null,
+        unit: String(r.unit || 'kg'),
+        qty_base: Number(r.qty_base) || 0,
+        pricing_mode: r.pricing_mode || null,
+        tier_qty_base: num(r.tier_qty_base),
+        units_sold: num(r.units_sold),
+        unit_price: num(r.unit_price),
+        revenue: Number(r.revenue) || 0,
+        cost_per_unit: Number(r.cost_per_unit) || 0,
+        cost_amount: Number(r.cost_amount) || 0,
+        gross_profit: Number(r.gross_profit) || 0,
+        stock_after: num(r.stock_after),
+        actor: r.actor || null,
+        reversed_at: r.reversed_at || null,
+        reversed_by: r.reversed_by || null,
+        reverse_reason: r.reverse_reason || null,
+      })),
+    };
+  } catch (e) {
+    return { rows: [], error: (e as Error)?.message || 'Could not load loose sales.' };
+  }
 }
 
 export async function markCreditOrderPaid(orderId: string): Promise<void> {
@@ -449,6 +514,8 @@ export async function createAdvanceOrder(payload: {
     stock_item_id?: string | null;
     sell_type?: 'LOOSE' | 'PACKAGED' | null;
     unit?: string | null;
+    price_tier_id?: string | null;
+    tier_qty_base?: number | null;
   }[];
 }): Promise<{ advanceOrderId: string }> {
   const result = await dbStore.createAdvanceOrder(payload);
@@ -668,7 +735,6 @@ export async function saveStoreSettings(settings: {
   address: string;
   instagramId: string;
   logoUrl?: string;
-  cardColor?: string;
   upiId?: string;
   upiPayeeName?: string;
   gpayNumber?: string;
@@ -686,7 +752,7 @@ export async function saveStoreSettings(settings: {
       address: settings.address,
       instagram_id: settings.instagramId,
       logo_url: settings.logoUrl || '/logo.png',
-      card_color: settings.cardColor || '#0D47A1',
+      card_color: '#0D47A1', // the app is always RNR blue
       upi_id: (settings.upiId || '').trim(),
       upi_payee_name: (settings.upiPayeeName || '').trim(),
       gpay_number: (settings.gpayNumber || '').trim(),
@@ -700,69 +766,4 @@ export async function saveStoreSettings(settings: {
   } catch (err: any) {
     return { success: false, error: err?.message || 'Failed to save settings' };
   }
-}
-
-
-
-// ---------------------------------------------------------------------------
-// Measurements (tailoring). Errors are returned, not thrown, so production
-// shows the real message. These never change bills, payments or customers'
-// existing details.
-// ---------------------------------------------------------------------------
-async function guard<T>(fn: () => Promise<T>): Promise<ActionResult<T>> {
-  try {
-    return { success: true, data: await fn() };
-  } catch (e) {
-    return { success: false, error: (e as Error)?.message || "Something went wrong" };
-  }
-}
-
-export async function fetchMeasurements(): Promise<ActionResult<MeasurementOrder[]>> {
-  return guard(() => measurementStore.list());
-}
-
-export async function createMeasurementOrder(input: MeasurementOrderInput): Promise<ActionResult<MeasurementOrder>> {
-  return guard(async () => {
-    const created = await measurementStore.create(input);
-    // Make a brand-new customer findable next time; existing profiles are left untouched.
-    await measurementStore.rememberCustomer(input.customer_name, input.phone).catch(() => {});
-    return created;
-  });
-}
-
-export async function updateMeasurementOrder(id: string, patch: MeasurementOrderPatch): Promise<ActionResult<MeasurementOrder>> {
-  return guard(async () => {
-    const updated = await measurementStore.update(id, patch);
-    if (patch.phone) await measurementStore.rememberCustomer(updated.customer_name, updated.phone).catch(() => {});
-    return updated;
-  });
-}
-
-export async function findMeasurementCustomers(query: string): Promise<ActionResult<CustomerMatch[]>> {
-  return guard(() => measurementStore.findCustomers(query));
-}
-
-export async function updateMeasurementStatus(id: string, status: MeasurementStatus): Promise<ActionResult<void>> {
-  return guard(() => measurementStore.setStatus(id, status));
-}
-
-/** Deletes only the measurement record. The bill and the customer are not affected. */
-export async function removeMeasurement(id: string): Promise<ActionResult<void>> {
-  return guard(() => measurementStore.remove(id));
-}
-
-export async function fetchMeasurementOptions(): Promise<ActionResult<MeasurementOption[]>> {
-  return guard(() => measurementStore.listOptions());
-}
-
-export async function createMeasurementOption(kind: OptionKind, name: string): Promise<ActionResult<MeasurementOption>> {
-  return guard(() => measurementStore.addOption(kind, name));
-}
-
-export async function renameMeasurementOption(id: string, name: string): Promise<ActionResult<MeasurementOption>> {
-  return guard(() => measurementStore.renameOption(id, name));
-}
-
-export async function removeMeasurementOption(id: string): Promise<ActionResult<void>> {
-  return guard(() => measurementStore.removeOption(id));
 }
