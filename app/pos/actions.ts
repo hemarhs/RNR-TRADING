@@ -399,12 +399,13 @@ export type LooseTrackingRow = {
   reverse_reason: string | null;
 };
 
-export async function fetchLooseTracking(range: { from?: string | null; to?: string | null; stockItemId?: string | null }): Promise<{ rows: LooseTrackingRow[]; error?: string }> {
+export async function fetchLooseTracking(range: { from?: string | null; to?: string | null; stockItemId?: string | null }): Promise<{ rows: LooseTrackingRow[]; error?: string; opening?: number | null }> {
   try {
-    const { rows, error } = await dbStore.listLooseTracking(range);
+    const { rows, error, opening } = await dbStore.listLooseTracking(range);
     const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
     return {
       error,
+      opening: opening ?? null,
       rows: rows.map((r: any) => ({
         id: String(r.id),
         created_at: r.created_at,
