@@ -33,7 +33,8 @@ OK=$(grep -c '^t$' /tmp/conc_A.txt /tmp/conc_B.txt | awk -F: '{s+=$2} END {print
 REFUSED=$(grep -l 'INSUFFICIENT_STOCK' /tmp/conc_A.txt /tmp/conc_B.txt | wc -l)
 
 # Clean up the test rows (logs, lines, bills, option, product).
-Q "DELETE FROM inventory_logs WHERE stock_item_id = '$ITEM';
+Q "DELETE FROM loose_sale_tracking WHERE stock_item_id = '$ITEM';
+   DELETE FROM inventory_logs WHERE stock_item_id = '$ITEM';
    DELETE FROM order_items WHERE stock_item_id = '$ITEM';
    DELETE FROM orders WHERE invoice_no IN ('CONC-A', 'CONC-B');
    DELETE FROM product_stock_items WHERE id = '$ITEM';

@@ -31,7 +31,6 @@ import {
   Menu,
   Printer,
   History,
-  Ruler,
   ChevronLeft,
   ChevronRight,
   Percent,
@@ -71,7 +70,7 @@ import {
   Bell,
   BarChart3,
   CheckCircle2,
-  PackageOpen,
+  Scale,
 } from "lucide-react";
 import {
   verifyPasscode,
@@ -100,7 +99,7 @@ import {
   setAdvanceOrderStatus,
 } from "@/app/pos/actions";
 import { toast } from "@/lib/toast";
-import { Product, ProductVariant, Expense, Category, AdvanceOrderWithRelations, AdvanceOrderStatus } from "@/lib/types";
+import { Product, ProductVariant, Expense, Category, AdvanceOrderWithRelations, AdvanceOrderStatus, PricingMode, PriceTier } from "@/lib/types";
 import StoreSettings from "@/app/components/StoreSettings";
 import { DEFAULT_PREFS, getPrefs, PREFS_EVENT, type ShopPrefs } from "@/lib/shopPrefs";
 import Coupons from "@/app/components/Coupons";
@@ -113,7 +112,7 @@ import UpiPaymentPanel from "@/app/components/UpiPaymentPanel";
 import type { UpiVia } from "@/lib/upi";
 import { CreateBarcodeModal } from "@/app/components/barcode/CreateBarcodeModal";
 import SellingOptionsEditor, { draftFromVariants, draftToStockItems, emptyOptionsDraft, type OptionsDraft } from "@/app/components/inventory/SellingOptionsEditor";
-import PackStockModal from "@/app/components/inventory/PackStockModal";
+import LooseTracking from "@/app/components/inventory/LooseTracking";
 import {
   cartRequirements,
   convert,
@@ -121,6 +120,7 @@ import {
   formatItemPrice,
   formatItemStock,
   formatLineQty,
+  fixedPriceSummary,
   isItemLow,
   soldQtyCaption,
   looseAmount,
@@ -137,10 +137,7 @@ import { useHardwareBarcodeScanner } from "@/lib/useHardwareBarcodeScanner";
 import { getCustomerProfile, saveCustomerBirthday } from "@/app/pos/birthdayActions";
 import InvoiceModal from "@/app/components/InvoiceModal";
 import PrintSettingsModal from "@/app/components/PrintSettingsModal";
-import { checkCoupon, adjustProductStock, createMeasurementOrder } from "@/app/pos/actions";
-import Measurements from "@/app/components/Measurements";
-import MeasurementModal from "@/app/components/MeasurementModal";
-import { emptyItemMeasurement, hasMeasurementData, unwrap, type ItemMeasurement, type MeasurementLine } from "@/lib/measurements";
+import { checkCoupon, adjustProductStock } from "@/app/pos/actions";
 import { BRAND_EN, BRAND_ADDRESS, BRAND_PHONE_DISPLAY, BRAND_LOGO, DEFAULT_SHOP_PROFILE } from "@/lib/brand";
 import { calculateTaxAndTotals, formatINR } from "@/lib/money";
 import { buildCustomerMessage } from "@/lib/invoiceMessage";
@@ -239,6 +236,7 @@ type CatalogItem = {
   variants?: ProductVariant[];
   showInBilling?: boolean;
   createdAt?: string; // products.created_at — inventory lists products in the order they were added
+  imageUrl?: string; // product photo, when one was saved
   variantName?: string; // set on billing-only entries expanded from a selling option
   baseId?: string; // billing-only entries: the catalog id of the parent product
   // Billing-only entries: the exact selling option (Loose or one package size)
@@ -249,6 +247,8 @@ type CatalogItem = {
   stockBase?: number; // mg / ml for loose, packs for packaged
   stockLabel?: string; // "9.9 kg" / "18 packets"
   priceLabel?: string; // "₹700.00 / kg" / "₹80.00 / packet"
+  pricingMode?: PricingMode; // LOOSE: FIXED = sold only in set quantities, each with its own price
+  priceTiers?: PriceTier[]; // FIXED loose: the set quantities and their prices
 };
 
 // Shared classes for the product form.
@@ -270,6 +270,9 @@ type OrderItem = {
   unit?: string | null; // LOOSE: price unit. PACKAGED: pack type ("packet")
   entry_value?: string; // LOOSE: what the cashier typed (e.g. "100")
   entry_unit?: Unit; // LOOSE: the unit they typed it in (e.g. "g")
+  price_tier_id?: string | null; // FIXED loose: the chosen set quantity (qty is then a count of it)
+  tier_qty_base?: number | null; // FIXED loose: that quantity in mg / ml
+  fixed_tiers?: PriceTier[]; // FIXED loose: the quantities the cashier can pick from (billing screen only)
 };
 
 type CompletedOrder = {
@@ -518,13 +521,9 @@ export default function POSBilling() {
 
   const [activeCategory, setActiveCategory] = useState<string>("ALL");
   const [activeTab, setActiveTab] = useState<
-    "billing" | "orders" | "analytics" | "inventory" | "expenses" | "advance" | "coupons" | "birthdays" | "outstanding_credits" | "store_settings" | "measurements"
+    "billing" | "orders" | "analytics" | "inventory" | "expenses" | "advance" | "coupons" | "birthdays" | "outstanding_credits" | "store_settings"
   >("billing");
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
-  // Measurements are drafted per billing line and only saved (with the bill) when the sale / advance order completes.
-  const [measureItemId, setMeasureItemId] = useState<string | null>(null);
-  const [itemMeasurements, setItemMeasurements] = useState<Record<string, ItemMeasurement>>({});
-  const [measurementsRefresh, setMeasurementsRefresh] = useState(0);
   const [adjustProduct, setAdjustProduct] = useState<CatalogItem | null>(null);
   const [adjustVariantId, setAdjustVariantId] = useState<string | null>(null);
   const [showStockAlertSettings, setShowStockAlertSettings] = useState(false);
@@ -630,7 +629,7 @@ export default function POSBilling() {
   const [printPrefs, setPrintPrefs] = useState<{ paper: "thermal" | "a4", size: "58" | "80" | "a4" | "a5" }>({ paper: "thermal", size: "80" });
 
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
-  const [inventoryView, setInventoryView] = useState<"products" | "movements">("products");
+  const [inventoryView, setInventoryView] = useState<"products" | "movements" | "loose">("products");
   const [showBarcodeModal, setShowBarcodeModal] = useState(false);
   const [barcodeForProductId, setBarcodeForProductId] = useState<string | null>(null);
   const [pendingBarcode, setPendingBarcode] = useState<string | null>(null);
@@ -852,6 +851,7 @@ export default function POSBilling() {
       variants: p.variants && p.variants.length ? p.variants : undefined,
       showInBilling: p.show_in_billing !== false,
       createdAt: p.created_at ? String(p.created_at) : undefined,
+      imageUrl: p.image_url || undefined,
     };
   };
 
@@ -1085,11 +1085,6 @@ export default function POSBilling() {
     if (ord) return normalizeOrder(ord);
     return normalizeOrder({ id: printModalData.id });
   }, [printModalData, advanceReceipt, selectedAdvance, advanceOrders, completedBillData, orders]);
-  // Inventory rows show their selling options by default; the admin can fold a product away.
-  const [collapsedProductIds, setCollapsedProductIds] = useState<Set<string>>(() => new Set());
-  // Packing (loose -> packs) dialog
-  const [packProduct, setPackProduct] = useState<CatalogItem | null>(null);
-  const [packInitialId, setPackInitialId] = useState<string | null>(null);
 
   const [activeCatalogRowId, setActiveCatalogRowId] = useState<string | null>(
     null,
@@ -1188,32 +1183,6 @@ export default function POSBilling() {
 
   const removeItem = (id: string) => {
     setItems(items.filter((item) => item.id !== id));
-    setItemMeasurements(({ [id]: _dropped, ...rest }) => rest); // eslint-disable-line @typescript-eslint/no-unused-vars
-  };
-
-  // Saves the drafted measurements of the billed lines against the bill. Never blocks or fails the bill itself.
-  const saveBillMeasurements = async (invoiceNo: string, kind: "INVOICE" | "ADVANCE", billedItems: OrderItem[]) => {
-    const lines: MeasurementLine[] = billedItems.flatMap((it) => {
-      const m = itemMeasurements[it.id];
-      return m && hasMeasurementData(m) ? [{ ...m, item_name: it.name, price: Number(it.price) || 0, qty: Number(it.qty) || 1 }] : [];
-    });
-    if (lines.length === 0) return;
-    try {
-      unwrap(
-        await createMeasurementOrder({
-          invoice_no: invoiceNo,
-          order_kind: kind,
-          customer_name: customerName.trim() || "Guest",
-          phone: customerPhone,
-          address: customerAddress.trim(),
-          items: lines,
-        }),
-      );
-      setMeasurementsRefresh((n) => n + 1);
-    } catch (e) {
-      console.error("Saving measurements failed:", e);
-      toast.error(`Bill saved, but its measurements could not be saved: ${(e as Error)?.message || "unknown error"}`);
-    }
   };
 
   const updateItem = (id: string, field: keyof OrderItem, value: any) => {
@@ -1333,6 +1302,7 @@ export default function POSBilling() {
   const billingEntryFor = (c: CatalogItem, v: ProductVariant): CatalogItem => {
     const sellType: SellType = v.sellType === "LOOSE" ? "LOOSE" : "PACKAGED";
     const view = { sellType, unit: (v.unit || (sellType === "LOOSE" ? "kg" : "piece")) as Unit, packType: v.packType ?? null, stockBase: v.stockBase ?? v.stock, price: Number(v.price ?? c.price ?? 0) };
+    const fixed = sellType === "LOOSE" && v.pricingMode === "FIXED" && (v.priceTiers?.length ?? 0) > 0;
     return {
       ...c,
       id: `${c.id}::${v.id}`,
@@ -1351,7 +1321,13 @@ export default function POSBilling() {
       packType: view.packType,
       stockBase: view.stockBase,
       stockLabel: v.sellType ? formatItemStock(view) : undefined,
-      priceLabel: v.sellType ? formatItemPrice(view) : undefined,
+      priceLabel: !v.sellType
+        ? undefined
+        : fixed
+          ? fixedPriceSummary(v.priceTiers || [], view.unit)
+          : formatItemPrice(view),
+      pricingMode: fixed ? "FIXED" : sellType === "LOOSE" ? "PER_UNIT" : undefined,
+      priceTiers: fixed ? v.priceTiers : undefined,
     };
   };
 
@@ -1362,7 +1338,32 @@ export default function POSBilling() {
   /** A catalog pick on a bill line. Loose lines start empty so the cashier types the weight / volume. */
   const applyCatalogPick = (rowId: string, c: CatalogItem) => {
     const loose = c.sellType === "LOOSE";
+    const tiers = loose && c.pricingMode === "FIXED" ? [...(c.priceTiers || [])].sort((a, b) => a.qtyBase - b.qtyBase) : [];
+    if (tiers.length > 0) {
+      // Fixed-price loose item: pick a set quantity (smallest first) and a count of it.
+      const first = tiers[0];
+      patchItem(rowId, {
+        name: c.name,
+        desc: c.desc || "",
+        product_id: c.productId || c.baseId || c.id,
+        stock_item_id: c.stockItemId || null,
+        sell_type: "LOOSE",
+        unit: c.unit || "kg",
+        price: Number(first.price) || 0,
+        qty: 1,
+        entry_value: undefined,
+        entry_unit: undefined,
+        price_tier_id: first.id,
+        tier_qty_base: first.qtyBase,
+        fixed_tiers: tiers,
+      });
+      setTimeout(() => document.getElementById(`fixed-tier-${rowId}`)?.focus(), 50);
+      return;
+    }
     patchItem(rowId, {
+      price_tier_id: null,
+      tier_qty_base: null,
+      fixed_tiers: undefined,
       name: c.name,
       desc: c.desc || "",
       product_id: c.productId || c.baseId || c.id,
@@ -1377,6 +1378,18 @@ export default function POSBilling() {
     if (loose) {
       setTimeout(() => document.getElementById(`loose-qty-${rowId}`)?.focus(), 50);
     }
+  };
+
+  /** Fixed-price loose line: the cashier picked another set quantity; its price comes with it. */
+  const setFixedTier = (rowId: string, tierId: string) => {
+    setItems((prev) =>
+      prev.map((item) => {
+        if (item.id !== rowId) return item;
+        const tier = item.fixed_tiers?.find((t) => t.id === tierId);
+        if (!tier) return item;
+        return { ...item, price_tier_id: tier.id, tier_qty_base: tier.qtyBase, price: Number(tier.price) || 0 };
+      }),
+    );
   };
 
   /** Loose line: the cashier typed a weight / volume in some unit; keep qty in the price unit. */
@@ -1430,7 +1443,6 @@ export default function POSBilling() {
   useHardwareBarcodeScanner({ enabled: activeTab !== "billing", onScan: handleOffTabScan });
 
   const clearOrder = () => {
-    setItemMeasurements({});
     setItems([
       { id: Math.random().toString(), name: "", desc: "", price: 0, qty: 1 },
     ]);
@@ -1684,6 +1696,38 @@ export default function POSBilling() {
     p.variants && p.variants.length > 0
       ? p.variants.reduce((n, v) => n + Math.max(0, v.stock) * variantPrice(p, v), 0)
       : Math.max(0, Number(p.stockQuantity ?? 0)) * Number(p.price ?? 0);
+  /** What one inventory product shows: its selling types, stock per option, prices and status. */
+  const inventoryRowView = (p: CatalogItem) => {
+    const options = p.variants || [];
+    const hasOptions = options.length > 0;
+    const packOptions = options.filter((v) => v.sellType === "PACKAGED");
+    const stock = Number(p.stockQuantity ?? 0);
+    const limit = stockLimitOf(p);
+    const low = hasOptions ? variantIsLow(p) : p.itemType !== "service" && stock <= limit;
+    const isService = p.itemType === "service";
+    const status = isService
+      ? { label: "Service", cls: "bg-[#F4F4F5] text-[#52525B] border-black/10" }
+      : stock <= 0
+        ? { label: "Out of Stock", cls: "bg-[#FEE2E2] text-[#B91C1C] border-[#DC2626]/30" }
+        : low
+          ? { label: "Low Stock", cls: "bg-[#FEF3C7] text-[#92400E] border-[#F59E0B]/40" }
+          : { label: "In Stock", cls: "bg-[#DCFCE7] text-[#166534] border-[#16A34A]/40" };
+    const sellTypes = [
+      options.some((v) => v.sellType === "LOOSE") ? "Loose" : "",
+      packOptions.length > 0 ? "Packaged" : "",
+    ].filter(Boolean);
+    // Product ID: the product's own code (BB-123456); long auto codes are shortened.
+    const productCode = (p.sku || "").startsWith("SKU-") ? `SKU-${(p.sku || "").slice(4, 12).toUpperCase()}` : p.sku || "";
+    const optionPrice = (v: ProductVariant) => {
+      const unit = (v.unit || (v.sellType === "LOOSE" ? "kg" : "piece")) as Unit;
+      if (v.sellType === "LOOSE" && v.pricingMode === "FIXED" && v.priceTiers?.length) return fixedPriceSummary(v.priceTiers, unit);
+      if (v.sellType) return formatItemPrice({ sellType: v.sellType, unit, packType: v.packType ?? null, price: Number(v.price ?? p.price ?? 0) });
+      return `₹${Number(v.price ?? p.price ?? 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}`;
+    };
+    const optionName = (v: ProductVariant) => (v.sellType === "LOOSE" ? "Loose" : v.name);
+    return { options, hasOptions, packOptions, stock, low, isService, status, sellTypes, productCode, optionPrice, optionName };
+  };
+
   const productRange = (p: CatalogItem, kind: "price" | "cost") => {
     if (!p.variants || p.variants.length === 0) {
       const n = Number(kind === "price" ? p.price ?? 0 : p.purchasePrice ?? 0);
@@ -1854,10 +1898,11 @@ export default function POSBilling() {
           stock_item_id: i.stock_item_id || null,
           sell_type: i.sell_type || null,
           unit: i.unit || null,
+          price_tier_id: i.price_tier_id || null,
+          tier_qty_base: i.tier_qty_base ?? null,
         })),
       });
 
-      await saveBillMeasurements(advId, "ADVANCE", items);
 
       // Capture receipt details before clearing the form.
       const receiptCustomerName = customerName || "Guest";
@@ -1868,6 +1913,7 @@ export default function POSBilling() {
         quantity: i.qty,
         unit: i.unit || null,
         sell_type: i.sell_type || null,
+        tier_qty_base: i.tier_qty_base ?? null,
       }));
       const receiptSubtotal = subtotal;
       const receiptDiscount = calculatedDiscount;
@@ -1879,7 +1925,6 @@ export default function POSBilling() {
       const receiptGstAmount = applyGST ? Number(gstAmount) || 0 : 0;
 
       // Reset billing form.
-      setItemMeasurements({});
       setItems([{ id: "1", name: "", desc: "", price: 0, qty: 1 }]);
       setCustomerName("");
       setCustomerPhone("");
@@ -2136,7 +2181,9 @@ export default function POSBilling() {
   const cartProblem = (lines: OrderItem[], checkStock: boolean): string | null => {
     for (const l of lines) {
       if (!l.name.trim()) continue;
-      if (l.sell_type === "LOOSE") {
+      if (l.sell_type === "LOOSE" && l.price_tier_id) {
+        if (!(Number(l.qty) > 0) || !Number.isInteger(Number(l.qty))) return `"${l.name}" needs a whole number of the chosen quantity.`;
+      } else if (l.sell_type === "LOOSE") {
         if (!(Number(l.qty) > 0)) return `Enter the weight / volume for "${l.name}".`;
       } else if (!(Number(l.qty) > 0) || (l.sell_type === "PACKAGED" && !Number.isInteger(Number(l.qty)))) {
         return `"${l.name}" needs a whole number of packs.`;
@@ -2275,7 +2322,7 @@ export default function POSBilling() {
       if (customerPhone.length === 10 && customerBirthday) {
         void saveCustomerBirthday({ phone: customerPhone, name: customerName, birthDate: customerBirthday });
       }
-      const cartKey = JSON.stringify(itemsToSave.map((i) => [i.stock_item_id || i.name, i.qty, i.price]));
+      const cartKey = JSON.stringify(itemsToSave.map((i) => [i.stock_item_id || i.name, i.qty, i.price, i.price_tier_id || null]));
       if (!pendingInvoiceRef.current || pendingInvoiceRef.current.cartKey !== cartKey) {
         pendingInvoiceRef.current = {
           id: newInvoiceId(),
@@ -2301,6 +2348,8 @@ export default function POSBilling() {
           stock_item_id: i.stock_item_id || null,
           sell_type: i.sell_type || null,
           unit: i.unit || undefined,
+          price_tier_id: i.price_tier_id || null,
+          tier_qty_base: i.tier_qty_base ?? null,
         })),
         discountType: discountType === "percent" ? "PERCENT" : "FIXED",
         discountValue: discountValue,
@@ -2328,7 +2377,6 @@ export default function POSBilling() {
       pendingInvoiceRef.current = null;
       const { orderId: newOrderId, id: dbUuid } = saleResult;
 
-      await saveBillMeasurements(newOrderId, "INVOICE", itemsToSave);
 
       // Construct mappedOrder directly in memory to respond with ZERO blocking delay
       const mappedOrder: any = normalizeOrder({
@@ -2357,6 +2405,8 @@ export default function POSBilling() {
           unit: i.unit || null,
           sell_type: i.sell_type || null,
           stock_item_id: i.stock_item_id || null,
+          price_tier_id: i.price_tier_id || null,
+          tier_qty_base: i.tier_qty_base ?? null,
         })),
         subtotal: Number(localSubtotal) || 0,
         discount: Number(localCalculatedDiscount) || 0,
@@ -2415,7 +2465,6 @@ export default function POSBilling() {
       setUpiVia("Counter QR");
       setCreditDueDate("");
       setCustomOrderDate(new Date().toISOString().split("T")[0]);
-      setItemMeasurements({});
       setItems([{ id: "1", name: "", desc: "", price: 0, qty: 1 }]);
       setDiscountValue(0);
       setDeliveryFee(0);
@@ -2555,17 +2604,22 @@ export default function POSBilling() {
   const handleDeleteOrder = async (orderId: string) => {
     if (
       !window.confirm(
-        "Are you sure you want to delete this invoice? This action cannot be undone.",
+        "Are you sure you want to delete this invoice? The stock it took will be put back. This action cannot be undone.",
       )
     )
       return;
     try {
-      await removeOrder(orderId);
+      const res = await removeOrder(orderId, role);
+      if (res?.error) {
+        alert(`Failed to delete invoice: ${res.error}`);
+        return;
+      }
     } catch (err: any) {
       console.error("Failed to delete order:", err);
       alert(`Failed to delete invoice: ${err?.message || "database rejected the delete"}`);
       return;
     }
+    void fetchData(); // stock levels changed
     setOrders((prev) => prev.filter((o) => o.id !== orderId));
     if (selectedOrder?.id === orderId) setSelectedOrder(null);
     if (completedBillData?.id === orderId) setCompletedBillData(null);
@@ -4423,22 +4477,6 @@ export default function POSBilling() {
               <History className="w-5 h-5 shrink-0" />
               Order History
             </button>
-            <button
-              onClick={() => {
-                setActiveTab("measurements");
-                setCompletedBillData(null);
-                if (mainScrollRef.current) mainScrollRef.current.scrollTop = 0;
-                window.scrollTo({ top: 0, behavior: "instant" });
-              }}
-              className={`w-full flex items-center gap-3.5 px-3.5 py-3 rounded-xl font-bold text-xs uppercase tracking-wider transition-colors cursor-pointer ${
-                activeTab === "measurements"
-                  ? "bg-white text-[#0A3780] shadow-md"
-                  : "text-white/90 hover:bg-white/20 hover:text-white"
-              }`}
-            >
-              <Ruler className="w-5 h-5 shrink-0" />
-              Measurements
-            </button>
             {role === "admin" && (
               <button
                 onClick={() => {
@@ -4845,7 +4883,7 @@ export default function POSBilling() {
                       <span className="font-semibold text-black">
                         {item.name}{" "}
                         <span className="text-gray-500 font-bold text-[10px] ml-1">
-                          {soldQtyCaption(item.qty, item.unit, item.sell_type, item.price)}
+                          {soldQtyCaption(item.qty, item.unit, item.sell_type, item.price, item.tier_qty_base)}
                         </span>
                       </span>
                       <span className="font-bold text-black">
@@ -5355,16 +5393,32 @@ export default function POSBilling() {
                                   }
                                   onWheel={(e) => e.currentTarget.blur()}
                                   placeholder="0"
-                                  aria-label={item.sell_type === "LOOSE" ? `Price per ${unitLabel(item.unit as Unit)}` : "Price"}
+                                  aria-label={item.sell_type === "LOOSE" && item.price_tier_id ? `Price for ${formatBaseQty(Number(item.tier_qty_base) || 0, measureOf((item.unit as Unit) || "kg"))}` : item.sell_type === "LOOSE" ? `Price per ${unitLabel(item.unit as Unit)}` : "Price"}
                                 />
-                                {item.sell_type === "LOOSE" && (
+                                {item.sell_type === "LOOSE" && item.price_tier_id && item.fixed_tiers?.length ? (
+                                  <select
+                                    id={`fixed-tier-${item.id}`}
+                                    aria-label="Fixed quantity"
+                                    value={item.price_tier_id}
+                                    onChange={(e) => setFixedTier(item.id, e.target.value)}
+                                    className="mt-1 w-full bg-[#EAF3FF] border border-[#64B5F6]/60 rounded-md px-1 py-1 text-[10px] font-black text-[#0A3780] focus:outline-none cursor-pointer"
+                                  >
+                                    {item.fixed_tiers.map((t) => (
+                                      <option key={t.id} value={t.id}>
+                                        {formatBaseQty(t.qtyBase, measureOf((item.unit as Unit) || "kg"))} · ₹{Number(t.price).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                      </option>
+                                    ))}
+                                  </select>
+                                ) : item.sell_type === "LOOSE" && item.price_tier_id ? (
+                                  <p className="mt-0.5 text-center text-[9px] font-black uppercase tracking-wider text-black/65">per {formatBaseQty(Number(item.tier_qty_base) || 0, measureOf((item.unit as Unit) || "kg"))}</p>
+                                ) : item.sell_type === "LOOSE" ? (
                                   <p className="mt-0.5 text-center text-[9px] font-black uppercase tracking-wider text-black/65">per {unitLabel(item.unit as Unit)}</p>
-                                )}
+                                ) : null}
                                 </div>
                               </div>
 
                               {/* Quantity: weight / volume entry for loose lines, a counter otherwise */}
-                              {item.sell_type === "LOOSE" ? (
+                              {item.sell_type === "LOOSE" && !item.price_tier_id ? (
                                 <div className="flex flex-col items-end gap-0.5 shrink-0 sm:block">
                                   <div className="flex items-center border border-[#64B5F6]/60 bg-white rounded-lg overflow-hidden h-[36px] max-w-[110px] sm:max-w-[90px] shrink-0">
                                     <input
@@ -5423,28 +5477,16 @@ export default function POSBilling() {
                                     +
                                   </button>
                                 </div>
+                                {item.sell_type === "LOOSE" && item.price_tier_id && (
+                                  <p className="text-[9px] font-black text-right sm:text-center text-[#0D47A1] mt-0.5">
+                                    {formatBaseQty((Number(item.qty) || 0) * (Number(item.tier_qty_base) || 0), measureOf((item.unit as Unit) || "kg"))}
+                                  </p>
+                                )}
                               </div>
                               )}
 
                               {/* Trash Button */}
                               <div className="flex justify-end gap-1.5 shrink-0">
-                                <button
-                                  onClick={() => setMeasureItemId(item.id)}
-                                  className={`relative p-2 rounded-lg border transition-colors flex items-center justify-center cursor-pointer ${
-                                    itemMeasurements[item.id]
-                                      ? "text-[#0D47A1] border-[#0D47A1]/40 bg-[#0D47A1]/5"
-                                      : "text-[#000000] border-black/10 hover:text-[#0D47A1] hover:border-[#0D47A1]/40"
-                                  }`}
-                                  title={itemMeasurements[item.id] ? "Measurements added - click to edit" : "Add Measurements"}
-                                  aria-label={itemMeasurements[item.id] ? "Edit item measurements" : "Add item measurements"}
-                                >
-                                  <Ruler className="w-4 h-4" />
-                                  {itemMeasurements[item.id] && (
-                                    <span className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-[#0D47A1] text-white flex items-center justify-center">
-                                      <Check className="w-2.5 h-2.5" />
-                                    </span>
-                                  )}
-                                </button>
                                 <button
                                   onClick={() => removeItem(item.id)}
                                   className="text-[#000000] hover:text-[#0A3780] hover:bg-[#F4F4F5] p-2 rounded-lg border border-black/10 hover:border-transparent transition-colors flex items-center justify-center cursor-pointer"
@@ -5524,7 +5566,7 @@ export default function POSBilling() {
                                 >
                                   <span className="text-[#000000] font-semibold">
                                     {item.sell_type === "LOOSE"
-                                      ? `${formatLineQty(item.qty, item.unit, item.sell_type)} `
+                                      ? `${formatLineQty(item.qty, item.unit, item.sell_type, item.tier_qty_base)} `
                                       : `${item.qty}x `}
                                     {item.name}
                                   </span>
@@ -6718,32 +6760,6 @@ export default function POSBilling() {
               )}
             </div>
           </div>
-        )}
-
-        {/* MEASUREMENTS TAB */}
-        {activeTab === "measurements" && (
-          <div className="max-w-7xl mx-auto w-full pb-8">
-            <Measurements canDelete={role === "admin"} refreshKey={measurementsRefresh} />
-          </div>
-        )}
-
-        {measureItemId && (
-          <MeasurementModal
-            itemName={items.find((i) => i.id === measureItemId)?.name || ""}
-            initial={itemMeasurements[measureItemId] ?? emptyItemMeasurement()}
-            hasDraft={Boolean(itemMeasurements[measureItemId])}
-            onClose={() => setMeasureItemId(null)}
-            onSave={(m) => {
-              const id = measureItemId;
-              setItemMeasurements((prev) => ({ ...prev, [id]: m }));
-              setMeasureItemId(null);
-            }}
-            onRemove={() => {
-              const id = measureItemId;
-              setItemMeasurements(({ [id]: _dropped, ...rest }) => rest); // eslint-disable-line @typescript-eslint/no-unused-vars
-              setMeasureItemId(null);
-            }}
-          />
         )}
 
         {activeTab === "orders" && (
@@ -9088,6 +9104,7 @@ export default function POSBilling() {
                     {([
                       ["products", "Products & Stock", Boxes],
                       ["movements", "Stock Movements", History],
+                      ["loose", "Loose Product Tracking", Scale],
                     ] as const).map(([key, label, Icon]) => (
                       <button
                         key={key}
@@ -9166,6 +9183,16 @@ export default function POSBilling() {
             </div>
           );
         })()}
+
+        {role === "admin" && activeTab === "inventory" && inventoryView === "loose" && (
+          <div className="flex-1 max-w-[1400px] mx-auto w-full pb-8 pr-2">
+            <LooseTracking
+              products={catalog
+                .filter((p) => !p.id.startsWith("default-"))
+                .map((p) => ({ id: p.id, name: p.name, code: p.sku || p.productId || undefined }))}
+            />
+          </div>
+        )}
 
         {role === "admin" && activeTab === "inventory" && inventoryView === "movements" && (
           <div className="flex-1 max-w-[1400px] mx-auto w-full pb-8 pr-2">
@@ -9337,7 +9364,86 @@ export default function POSBilling() {
                 </div>
               </div>
             ) : (
-              <div className="bg-white border border-black/10 rounded-2xl overflow-hidden shadow-sm">
+              <>
+              {/* Phones: one card per product */}
+              <div className="md:hidden space-y-3">
+                {filteredInventory.map((p) => {
+                  const { options, hasOptions, packOptions, stock, isService, status, sellTypes, productCode, optionPrice, optionName } = inventoryRowView(p);
+                  return (
+                    <div key={p.id} className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm">
+                      <div className="flex items-start gap-3">
+                        {p.imageUrl && (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={p.imageUrl} alt="" className="h-11 w-11 shrink-0 rounded-lg border border-black/10 object-cover" />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="text-sm font-black text-black">{p.name}</p>
+                            <span className={`shrink-0 whitespace-nowrap rounded-lg border px-2 py-0.5 text-[9px] font-black uppercase tracking-wider ${status.cls}`}>{status.label}</span>
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                            {productCode && <span className="font-mono text-[10px] font-bold text-black/65">ID: {productCode}</span>}
+                            {sellTypes.map((t) => (
+                              <span key={t} className="rounded px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider bg-[#EAF3FF] text-[#0A3780]">{t}</span>
+                            ))}
+                            {p.showInBilling === false && (
+                              <span className="rounded px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider bg-black/5 text-black/65">Hidden in billing</span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                      {!isService && (
+                        <div className="mt-3 divide-y divide-black/5 rounded-xl border border-black/5 bg-[#F7FAFF]">
+                          {hasOptions ? (
+                            options.map((v) => (
+                              <div key={v.id} className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
+                                <span className="font-bold text-black">{optionName(v)}</span>
+                                <span className="text-right">
+                                  <span className={`block font-black ${(v.stockBase ?? v.stock) <= 0 ? "text-[#DC2626]" : optionIsLow(p, v) ? "text-[#B45309]" : "text-black"}`}>{optionStockLabel(v)}</span>
+                                  <span className="block text-[11px] font-black text-[#0D47A1]">{optionPrice(v)}</span>
+                                </span>
+                              </div>
+                            ))
+                          ) : (
+                            <div className="flex items-center justify-between px-3 py-2 text-xs">
+                              <span className="font-bold text-black">Stock</span>
+                              <span className="font-black text-black">{stock}</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      <div className="mt-3 flex justify-end gap-1.5">
+                        <button onClick={() => { setAdjustVariantId(null); setAdjustProduct(p); }} title="Adjust stock" className="flex items-center justify-center w-9 h-9 rounded-lg cursor-pointer bg-[#64B5F6]/15 text-[#0A3780]">
+                          <SlidersHorizontal className="w-4 h-4" />
+                        </button>
+                        {packOptions.length > 0 && (
+                          <button
+                            onClick={() => { setBarcodeForProductId(packOptions.length === 1 ? `${p.id}::${packOptions[0].id}` : null); setShowBarcodeModal(true); }}
+                            title="Barcodes and labels for the packs"
+                            className="flex items-center justify-center w-9 h-9 rounded-lg cursor-pointer bg-black/5 text-black"
+                          >
+                            <ScanBarcode className="w-4 h-4" />
+                          </button>
+                        )}
+                        <button onClick={() => openEditCatalog(p)} title="Edit product" className="flex items-center justify-center w-9 h-9 rounded-lg cursor-pointer bg-black/5 text-black">
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => { if (window.confirm(`Delete "${p.name}" from inventory? This cannot be undone.`)) deleteFromCatalog(p.id); }}
+                          title="Delete product"
+                          className="flex items-center justify-center w-9 h-9 rounded-lg cursor-pointer bg-[#FEE2E2] text-[#DC2626]"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+                {filteredInventory.length === 0 && (
+                  <p className="rounded-2xl border border-black/10 bg-white p-8 text-center text-xs font-semibold text-black/70">No products match &quot;{inventorySearch}&quot;.</p>
+                )}
+              </div>
+              <div className="hidden md:block bg-white border border-black/10 rounded-2xl overflow-hidden shadow-sm">
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse min-w-[1000px]">
                     <thead className="border-b border-black/10 select-none">
@@ -9350,323 +9456,121 @@ export default function POSBilling() {
                     </thead>
                     <tbody className="divide-y divide-black/5">
                       {filteredInventory.map((p) => {
-                        const isExpanded = !collapsedProductIds.has(p.id);
-                        const toggleExpanded = () =>
-                          setCollapsedProductIds((prev) => {
-                            const next = new Set(prev);
-                            if (next.has(p.id)) next.delete(p.id);
-                            else next.add(p.id);
-                            return next;
-                          });
-                        const hasLoose = (p.variants || []).some((v) => v.sellType === "LOOSE");
-                        const packOptions = (p.variants || []).filter((v) => v.sellType === "PACKAGED");
+                        const { options, hasOptions, packOptions, stock, low, isService, status, sellTypes, productCode, optionPrice, optionName } = inventoryRowView(p);
                         return (
-                          <React.Fragment key={p.id}>
-                            {(() => {
-                              const stock = Number(p.stockQuantity ?? 0);
-                              const limit = stockLimitOf(p);
-                              const low = p.variants && p.variants.length > 0 ? variantIsLow(p) : p.itemType !== "service" && stock <= limit;
-                              const isService = p.itemType === "service";
-                              const status = isService
-                                ? { label: "Service", cls: "bg-[#F4F4F5] text-[#52525B] border-black/10" }
-                                : stock <= 0
-                                  ? { label: "Out of Stock", cls: "bg-[#FEE2E2] text-[#B91C1C] border-[#DC2626]/30" }
-                                  : low
-                                    ? { label: "Low Stock", cls: "bg-[#FEF3C7] text-[#92400E] border-[#F59E0B]/40" }
-                                    : { label: "In Stock", cls: "bg-[#DCFCE7] text-[#166534] border-[#16A34A]/40" };
-                              const barCls = stock <= 0 ? "bg-[#DC2626]" : low ? "bg-[#F59E0B]" : "bg-[#16A34A]";
-                              const code = p.barcode || p.sku || "";
-                              return (
-                            <tr className="hover:bg-[#F8FAFD] transition-colors">
-                              <td className="px-4 py-3.5">
-                                <div className="flex items-center">
-                                  <div className="min-w-0">
-                                    <p className="truncate text-sm font-black text-black">{p.name}</p>
-                                    {(() => {
-                                      const hasVariants = !!(p.variants && p.variants.length > 0);
-                                      const missing = hasVariants ? p.variants!.filter((v) => !(v.barcode || "").trim()).length : 0;
-                                      const noCodePill = (text: string) => (
-                                        <span className="mt-0.5 inline-flex items-center gap-1 rounded-md border border-[#F59E0B]/40 bg-[#FEF3C7] px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-[#92400E]">
-                                          <ScanBarcode className="w-3 h-3" /> {text}
-                                        </span>
-                                      );
-                                      if (hasVariants) {
-                                        const looseCount = p.variants!.filter((v) => v.sellType === "LOOSE").length;
-                                        const packCount = p.variants!.length - looseCount;
-                                        const packsNoCode = p.variants!.filter((v) => v.sellType !== "LOOSE" && !(v.barcode || "").trim()).length;
-                                        return (
-                                          <div className="flex flex-wrap items-center gap-1.5">
-                                            <span className="text-[10px] font-bold text-black/65">
-                                              {[looseCount ? "Loose" : "", packCount ? `${packCount} pack size${packCount === 1 ? "" : "s"}` : ""].filter(Boolean).join(" + ")}
-                                            </span>
-                                            {packsNoCode > 0 && packsNoCode === packCount && missing >= 0 && noCodePill(packCount === 1 ? "No barcode yet" : "No barcodes yet")}
-                                            {packsNoCode > 0 && packsNoCode < packCount && noCodePill(`${packsNoCode} pack${packsNoCode === 1 ? "" : "s"} without barcode`)}
-                                          </div>
-                                        );
-                                      }
-                                      return (p.barcode || "").trim() ? (
-                                        <p className="truncate font-mono text-[10px] font-bold text-black/65">{p.barcode}</p>
-                                      ) : (
-                                        noCodePill("Barcode not generated")
-                                      );
-                                    })()}
-                                    {p.variants && p.variants.length > 0 && (
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          toggleExpanded();
-                                        }}
-                                        className="mt-1 inline-flex items-center gap-1 rounded-md border border-[#64B5F6]/40 bg-[#EAF3FF] px-2 py-0.5 text-[9px] font-black uppercase tracking-wider text-[#0A3780] hover:bg-[#DCEBFF] transition-colors cursor-pointer"
-                                      >
-                                        {isExpanded ? "Hide selling options" : "Show selling options"}
-                                        <ChevronDown className={`w-3 h-3 transition-transform ${isExpanded ? "rotate-180" : ""}`} />
-                                      </button>
+                          <tr key={p.id} className="hover:bg-[#F8FAFD] transition-colors align-top">
+                            <td className="px-4 py-3.5">
+                              <div className="flex items-center gap-3 min-w-0">
+                                {p.imageUrl && (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img src={p.imageUrl} alt="" className="h-10 w-10 shrink-0 rounded-lg border border-black/10 object-cover" />
+                                )}
+                                <div className="min-w-0">
+                                  <p className="truncate text-sm font-black text-black">{p.name}</p>
+                                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                                    {productCode && <span className="font-mono text-[10px] font-bold text-black/65">ID: {productCode}</span>}
+                                    {sellTypes.map((t) => (
+                                      <span key={t} className="rounded px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider bg-[#EAF3FF] text-[#0A3780]">{t}</span>
+                                    ))}
+                                    {p.showInBilling === false && (
+                                      <span className="rounded px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider bg-black/5 text-black/65">Hidden in billing</span>
                                     )}
                                   </div>
                                 </div>
-                              </td>
-                              <td className="px-4 py-3.5">
-                                <span className="inline-block rounded-lg border border-[#64B5F6]/40 bg-[#64B5F6]/10 px-2 py-1 text-[10px] font-black uppercase tracking-wider text-[#0A3780]">
-                                  {p.category || "General"}
-                                </span>
-                              </td>
-                              <td className="px-4 py-3.5 text-right">
-                                {isService ? (
-                                  <span className="text-xs font-bold text-black/65">—</span>
-                                ) : p.variants && p.variants.length > 0 ? (
-                                  <div className="flex flex-col items-end gap-0.5">
-                                    {p.variants.slice(0, 3).map((v) => (
-                                      <span key={v.id} className={`whitespace-nowrap text-[11px] font-black ${(v.stockBase ?? v.stock) <= 0 ? "text-[#DC2626]" : optionIsLow(p, v) ? "text-[#B45309]" : "text-black"}`}>
-                                        <span className="font-semibold text-black/65">{v.name}:</span> {optionStockLabel(v)}
-                                      </span>
-                                    ))}
-                                    {p.variants.length > 3 && <span className="text-[9px] font-semibold text-black/65">+{p.variants.length - 3} more below</span>}
-                                  </div>
-                                ) : (
-                                  <div className="flex flex-col items-end">
-                                    <span className={`inline-flex items-center gap-1.5 text-base font-black ${stock <= 0 ? "text-[#DC2626]" : low ? "text-[#B45309]" : "text-black"}`}>
-                                      <span className={`h-2 w-2 rounded-full ${barCls}`} />
-                                      {stock}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3.5">
+                              <span className="text-xs font-bold text-black">{p.category || "General"}</span>
+                            </td>
+                            <td className="px-4 py-3.5 text-right">
+                              {isService ? (
+                                <span className="text-xs font-bold text-black/65">—</span>
+                              ) : hasOptions ? (
+                                <div className="flex flex-col items-end gap-0.5">
+                                  {options.map((v) => (
+                                    <span key={v.id} className={`whitespace-nowrap text-xs font-black ${(v.stockBase ?? v.stock) <= 0 ? "text-[#DC2626]" : optionIsLow(p, v) ? "text-[#B45309]" : "text-black"}`}>
+                                      {options.length > 1 && <span className="font-semibold text-black/65">{optionName(v)}: </span>}
+                                      {optionStockLabel(v)}
                                     </span>
-                                    {limit > 0 && !(p.variants && p.variants.length > 0) && <span className="text-[9px] font-semibold text-black/65">Alert at {limit}</span>}
-                                  </div>
-                                )}
-                              </td>
-                              <td className="px-4 py-3.5 text-right">
-                                {(() => {
-                                  const fmt = (n: number) => n.toLocaleString("en-IN", { minimumFractionDigits: 2 });
-                                  const short = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
-                                  const pr = productRange(p, "price");
-                                  if (p.variants && p.variants.length > 0) {
-                                    return (
-                                      <span
-                                        title="Each selling option has its own price: see the rows below"
-                                        className="inline-block rounded-lg border border-[#64B5F6]/40 bg-[#EAF3FF] px-2 py-1 text-[10px] font-black uppercase tracking-wider text-[#0A3780]"
-                                      >
-                                        {p.variants.length === 1 ? formatItemPrice({ sellType: p.variants[0].sellType || "PACKAGED", unit: (p.variants[0].unit || "piece") as Unit, packType: p.variants[0].packType ?? null, price: Number(p.variants[0].price) || 0 }) : "Per option"}
-                                      </span>
-                                    );
-                                  }
-                                  return (
-                                    <p className="text-sm font-black text-[#0D47A1] whitespace-nowrap">
-                                      {pr.min === pr.max ? `₹${fmt(pr.min)}` : `₹${short(pr.min)} – ₹${short(pr.max)}`}
-                                    </p>
-                                  );
-                                })()}
-                              </td>
-                              <td className="px-4 py-3.5 text-right text-sm font-black text-black">
-                                {`₹${productStockValue(p).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`}
-                              </td>
-                              <td className="px-4 py-3.5">
-                                <div className="flex flex-col items-start gap-1">
-                                  <span className={`rounded-lg border px-2.5 py-1 text-[10px] font-black uppercase tracking-wider ${status.cls}`}>{status.label}</span>
-                                  {p.showInBilling === false && (
-                                    <span className="rounded-md bg-black/5 px-1.5 py-0.5 text-[8px] font-black uppercase tracking-wider text-black/65">Hidden in billing</span>
-                                  )}
+                                  ))}
                                 </div>
-                              </td>
-                              <td className="px-4 py-4 text-right">
-                                <div
-                                  className="flex justify-end gap-1.5"
-                                  onClick={(e) => e.stopPropagation()}
+                              ) : (
+                                <span className={`text-sm font-black ${stock <= 0 ? "text-[#DC2626]" : low ? "text-[#B45309]" : "text-black"}`}>{stock}</span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3.5 text-right">
+                              {hasOptions ? (
+                                <div className="flex flex-col items-end gap-0.5">
+                                  {options.map((v) => (
+                                    <span key={v.id} className="whitespace-nowrap text-xs font-black text-[#0D47A1]">
+                                      {options.length > 1 && <span className="font-semibold text-black/65">{optionName(v)}: </span>}
+                                      {optionPrice(v)}
+                                    </span>
+                                  ))}
+                                </div>
+                              ) : (
+                                (() => {
+                                  const pr = productRange(p, "price");
+                                  const short = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
+                                  return (
+                                    <span className="text-sm font-black text-[#0D47A1] whitespace-nowrap">
+                                      {pr.min === pr.max ? `₹${pr.min.toLocaleString("en-IN", { minimumFractionDigits: 2 })}` : `₹${short(pr.min)} – ₹${short(pr.max)}`}
+                                    </span>
+                                  );
+                                })()
+                              )}
+                            </td>
+                            <td className="px-4 py-3.5 text-right text-sm font-black text-black">
+                              {`₹${productStockValue(p).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`}
+                            </td>
+                            <td className="px-4 py-3.5">
+                              <span className={`whitespace-nowrap rounded-lg border px-2.5 py-1 text-[10px] font-black uppercase tracking-wider ${status.cls}`}>{status.label}</span>
+                            </td>
+                            <td className="px-4 py-3.5 text-right">
+                              <div className="flex justify-end gap-1.5">
+                                <button
+                                  onClick={() => {
+                                    setAdjustVariantId(null);
+                                    setAdjustProduct(p);
+                                  }}
+                                  title="Adjust stock"
+                                  className="flex items-center justify-center w-8 h-8 rounded-lg transition-colors cursor-pointer bg-[#64B5F6]/15 hover:bg-[#64B5F6]/30 text-[#0A3780]"
                                 >
+                                  <SlidersHorizontal className="w-4 h-4" />
+                                </button>
+                                {packOptions.length > 0 && (
                                   <button
                                     onClick={() => {
-                                      setAdjustVariantId(null);
-                                      setAdjustProduct(p);
+                                      setBarcodeForProductId(packOptions.length === 1 ? `${p.id}::${packOptions[0].id}` : null);
+                                      setShowBarcodeModal(true);
                                     }}
-                                    title="Adjust stock"
-                                    className="flex items-center justify-center w-8 h-8 rounded-lg transition-colors cursor-pointer bg-[#64B5F6]/15 hover:bg-[#64B5F6]/30 text-[#0A3780]"
-                                  >
-                                    <SlidersHorizontal className="w-4 h-4" />
-                                  </button>
-                                  {hasLoose && packOptions.length > 0 && (
-                                    <button
-                                      onClick={() => {
-                                        setPackProduct(p);
-                                        setPackInitialId(null);
-                                      }}
-                                      title="Pack from loose stock"
-                                      className="flex items-center justify-center w-8 h-8 rounded-lg transition-colors cursor-pointer bg-[#DCFCE7] hover:bg-[#BBF7D0] text-[#166534]"
-                                    >
-                                      <PackageOpen className="w-4 h-4" />
-                                    </button>
-                                  )}
-                                  {packOptions.length > 0 && (
-                                    <button
-                                      onClick={() => {
-                                        if (packOptions.length === 1) {
-                                          setBarcodeForProductId(`${p.id}::${packOptions[0].id}`);
-                                          setShowBarcodeModal(true);
-                                          return;
-                                        }
-                                        setCollapsedProductIds((prev) => {
-                                          const next = new Set(prev);
-                                          next.delete(p.id);
-                                          return next;
-                                        });
-                                      }}
-                                      title={packOptions.length === 1 ? "Barcode for this pack" : "Each package size has its own barcode: see the rows below"}
-                                      className="flex items-center justify-center w-8 h-8 rounded-lg transition-colors cursor-pointer bg-black/5 hover:bg-black/10 text-black"
-                                    >
-                                      <ScanBarcode className="w-4 h-4" />
-                                    </button>
-                                  )}
-                                  <button
-                                    onClick={() => openEditCatalog(p)}
-                                    title="Edit product"
+                                    title="Barcodes and labels for the packs"
                                     className="flex items-center justify-center w-8 h-8 rounded-lg transition-colors cursor-pointer bg-black/5 hover:bg-black/10 text-black"
                                   >
-                                    <Pencil className="w-4 h-4" />
+                                    <ScanBarcode className="w-4 h-4" />
                                   </button>
-                                  <button
-                                    onClick={() => {
-                                      if (
-                                        window.confirm(
-                                          `Delete "${p.name}" from inventory? This cannot be undone.`,
-                                        )
-                                      ) {
-                                        deleteFromCatalog(p.id);
-                                      }
-                                    }}
-                                    title="Delete product"
-                                    className="flex items-center justify-center w-8 h-8 rounded-lg transition-colors cursor-pointer bg-[#FEE2E2] hover:bg-[#FECACA] text-[#DC2626]"
-                                  >
-                                    <Trash2 className="w-4 h-4" />
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                              );
-                            })()}
-                            {isExpanded && p.variants && p.variants.length > 0 &&
-                              p.variants.map((v, vi) => {
-                                const vPrice = Number(v.price ?? p.price ?? 0);
-                                const vOut = (v.stockBase ?? v.stock) <= 0;
-                                const vLow = !vOut && optionIsLow(p, v);
-                                const vAlert = optionAlertLabel(p, v);
-                                const vStatus = vOut
-                                  ? { label: "Out of Stock", cls: "bg-[#FEE2E2] text-[#B91C1C] border-[#DC2626]/30" }
-                                  : vLow
-                                    ? { label: "Low Stock", cls: "bg-[#FEF3C7] text-[#92400E] border-[#F59E0B]/40" }
-                                    : { label: "In Stock", cls: "bg-[#DCFCE7] text-[#166534] border-[#16A34A]/40" };
-                                const dot = vOut ? "bg-[#DC2626]" : vLow ? "bg-[#F59E0B]" : "bg-[#16A34A]";
-                                const last = vi === p.variants!.length - 1;
-                                const isLooseOpt = v.sellType === "LOOSE";
-                                const canPack = hasLoose && v.sellType === "PACKAGED" && packOptions.length > 0;
-                                return (
-                                  <tr key={v.id} className="bg-[#F7FAFF]">
-                                    <td className={`px-4 py-2.5 ${last ? "pb-3.5" : ""}`}>
-                                      <div className="flex items-center gap-2.5 pl-3 border-l-2 border-[#64B5F6]/60">
-                                        <div className="min-w-0">
-                                          <p className="truncate text-xs font-black text-black">{v.name}</p>
-                                          {isLooseOpt ? (
-                                            <p className="text-[10px] font-semibold text-black/65">Sold by {measureOf((v.unit || "kg") as Unit) === "VOLUME" ? "volume" : "weight"} · no barcode</p>
-                                          ) : v.barcode ? (
-                                            <p className="truncate font-mono text-[10px] font-bold text-black/65">{v.barcode}</p>
-                                          ) : (
-                                            <span className="mt-0.5 inline-flex items-center gap-1 rounded-md border border-[#F59E0B]/40 bg-[#FEF3C7] px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-[#92400E]">
-                                              <ScanBarcode className="w-3 h-3" /> No barcode yet
-                                            </span>
-                                          )}
-                                        </div>
-                                      </div>
-                                    </td>
-                                    <td className="px-4 py-2.5">
-                                      <span className={`rounded px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider ${isLooseOpt ? "bg-[#DCFCE7] text-[#166534]" : v.sellType ? "bg-[#EAF3FF] text-[#0A3780]" : "text-black/65"}`}>
-                                        {isLooseOpt ? "Loose" : v.sellType ? "Packaged" : "Variant"}
-                                      </span>
-                                    </td>
-                                    <td className="px-4 py-2.5 text-right">
-                                      <div className="flex flex-col items-end">
-                                        <span className={`inline-flex items-center gap-1.5 text-sm font-black whitespace-nowrap ${vOut ? "text-[#DC2626]" : vLow ? "text-[#B45309]" : "text-black"}`}>
-                                          <span className={`h-2 w-2 rounded-full ${dot}`} />
-                                          {optionStockLabel(v)}
-                                        </span>
-                                        {vAlert && <span className="text-[9px] font-semibold text-black/65">Alert at {vAlert}</span>}
-                                      </div>
-                                    </td>
-                                    <td className="px-4 py-2.5 text-right">
-                                      <p className="text-xs font-black text-[#0D47A1] whitespace-nowrap">
-                                        {v.sellType
-                                          ? formatItemPrice({ sellType: v.sellType, unit: (v.unit || "piece") as Unit, packType: v.packType ?? null, price: vPrice })
-                                          : `₹${vPrice.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`}
-                                      </p>
-                                    </td>
-                                    <td className="px-4 py-2.5 text-right text-xs font-black text-black">
-                                      ₹{(Math.max(0, v.stock) * vPrice).toLocaleString("en-IN", { maximumFractionDigits: 0 })}
-                                    </td>
-                                    <td className="px-4 py-2.5">
-                                      <div className="flex flex-col items-start gap-1">
-                                        <span className={`rounded-lg border px-2 py-0.5 text-[9px] font-black uppercase tracking-wider ${vStatus.cls}`}>{vStatus.label}</span>
-                                        {v.showInBilling === false && (
-                                          <span className="rounded-md bg-black/5 px-1.5 py-0.5 text-[8px] font-black uppercase tracking-wider text-black/65">Hidden in billing</span>
-                                        )}
-                                      </div>
-                                    </td>
-                                    <td className="px-4 py-2.5 text-right">
-                                      <div className="flex justify-end items-center gap-1.5">
-                                      <button
-                                        onClick={() => {
-                                          setAdjustVariantId(v.id);
-                                          setAdjustProduct(p);
-                                        }}
-                                        title={`Adjust stock for ${v.name}`}
-                                        className="flex items-center justify-center w-8 h-8 rounded-lg transition-colors cursor-pointer bg-[#64B5F6]/15 hover:bg-[#64B5F6]/30 text-[#0A3780]"
-                                      >
-                                        <SlidersHorizontal className="w-4 h-4" />
-                                      </button>
-                                      {canPack && (
-                                        <button
-                                          onClick={() => {
-                                            setPackInitialId(v.id);
-                                            setPackProduct(p);
-                                          }}
-                                          title={`Pack ${v.name} from loose stock`}
-                                          className="flex items-center justify-center w-8 h-8 rounded-lg transition-colors cursor-pointer bg-[#DCFCE7] hover:bg-[#BBF7D0] text-[#166534]"
-                                        >
-                                          <PackageOpen className="w-4 h-4" />
-                                        </button>
-                                      )}
-                                      {!isLooseOpt && (
-                                        <button
-                                          onClick={() => {
-                                            setBarcodeForProductId(`${p.id}::${v.id}`);
-                                            setShowBarcodeModal(true);
-                                          }}
-                                          title={v.barcode ? `Print labels for the ${v.stock} in stock` : "Create a barcode and print labels"}
-                                          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-black/5 hover:bg-black/10 px-2.5 text-[10px] font-black uppercase tracking-wider text-black transition-colors cursor-pointer"
-                                        >
-                                          <ScanBarcode className="w-3.5 h-3.5" /> {v.barcode ? "Print" : "Create"}
-                                        </button>
-                                      )}
-                                      </div>
-                                    </td>
-                                  </tr>
-                                );
-                              })}
-                          </React.Fragment>
+                                )}
+                                <button
+                                  onClick={() => openEditCatalog(p)}
+                                  title="Edit product"
+                                  className="flex items-center justify-center w-8 h-8 rounded-lg transition-colors cursor-pointer bg-black/5 hover:bg-black/10 text-black"
+                                >
+                                  <Pencil className="w-4 h-4" />
+                                </button>
+                                <button
+                                  onClick={() => {
+                                    if (window.confirm(`Delete "${p.name}" from inventory? This cannot be undone.`)) {
+                                      deleteFromCatalog(p.id);
+                                    }
+                                  }}
+                                  title="Delete product"
+                                  className="flex items-center justify-center w-8 h-8 rounded-lg transition-colors cursor-pointer bg-[#FEE2E2] hover:bg-[#FECACA] text-[#DC2626]"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
                         );
                       })}
                       {filteredInventory.length === 0 && (
@@ -9683,6 +9587,7 @@ export default function POSBilling() {
                   </table>
                 </div>
               </div>
+              </>
             )}
           </div>
         )}
@@ -10004,19 +9909,6 @@ export default function POSBilling() {
           }}
           onSuccess={() => void fetchData()}
         />
-        )}
-        {packProduct && (
-          <PackStockModal
-            key={`${packProduct.id}::${packInitialId ?? ""}`}
-            product={packProduct}
-            initialPackId={packInitialId}
-            actor={role}
-            onClose={() => {
-              setPackProduct(null);
-              setPackInitialId(null);
-            }}
-            onSuccess={() => void fetchData()}
-          />
         )}
         {showStockAlertSettings && <StockAlertSettingsModal onClose={() => setShowStockAlertSettings(false)} />}
         {/* The low-stock alarm (pop-up and sound) only runs on the Inventory page. */}

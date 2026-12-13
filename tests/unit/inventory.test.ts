@@ -17,6 +17,10 @@ import {
   formatLineQty,
   lineRateSuffix,
   cartRequirements,
+  soldQtyCaption,
+  defaultFixedStep,
+  generateFixedQuantities,
+  fixedPriceSummary,
   parsePositive,
   normalizeUnit,
 } from '../../lib/inventory.ts';
@@ -102,4 +106,35 @@ test('input parsing refuses blank, zero and negative quantities', () => {
   assert.equal(parsePositive('0.375'), 0.375);
   assert.equal(normalizeUnit('KG'), 'kg');
   assert.equal(normalizeUnit('Litre'), 'l');
+});
+
+test('fixed loose prices: quantities follow the unit and never pass the stock', () => {
+  // 100 g opening in g -> 10 g steps -> 10 g ... 100 g
+  assert.equal(defaultFixedStep('g'), 10_000);
+  assert.deepEqual(generateFixedQuantities(toBase(100, 'g'), defaultFixedStep('g')), [10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map((g) => g * 1000));
+  // 2 kg in kg -> 100 g steps -> 100 g ... 2 kg (20 rows)
+  const kg = generateFixedQuantities(toBase(2, 'kg'), defaultFixedStep('kg'));
+  assert.equal(kg.length, 20);
+  assert.equal(kg[0], 100_000);
+  assert.equal(kg[kg.length - 1], 2_000_000);
+  // 95 g in 10 g steps stops at 90 g (never above the stock)
+  assert.deepEqual(generateFixedQuantities(95_000, 10_000).slice(-1), [90_000]);
+  // decimal stock: 0.25 L in 100 ml steps -> 100, 200 ml
+  assert.deepEqual(generateFixedQuantities(toBase(0.25, 'l'), defaultFixedStep('l')), [100, 200]);
+  // capped at the row limit and empty for no stock
+  assert.equal(generateFixedQuantities(1_000_000_000, 1_000, 50).length, 50);
+  assert.deepEqual(generateFixedQuantities(0, 10_000), []);
+});
+
+test('fixed loose prices: bill line text and stock needed', () => {
+  assert.equal(formatLineQty(1, 'kg', 'LOOSE', 200_000), '200 g');
+  assert.equal(formatLineQty(2, 'kg', 'LOOSE', 200_000), '2 × 200 g');
+  assert.equal(lineRateSuffix('kg', 'LOOSE', 200_000), '/200 g');
+  assert.equal(soldQtyCaption(2, 'kg', 'LOOSE', 15, 200_000), '2 × 200 g @ ₹15.00/200 g');
+  const need = cartRequirements([
+    { stock_item_id: 'rice', sell_type: 'LOOSE', unit: 'kg', qty: 2, tier_qty_base: 200_000 },
+    { stock_item_id: 'rice', sell_type: 'LOOSE', unit: 'kg', qty: 0.1 },
+  ]);
+  assert.equal(need.get('rice'), 500_000);
+  assert.equal(fixedPriceSummary([{ qtyBase: 500_000, price: 35 }, { qtyBase: 200_000, price: 15 }], 'kg'), '₹15.00 / 200 g · 2 sizes');
 });

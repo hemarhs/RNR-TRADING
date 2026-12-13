@@ -20,6 +20,7 @@ import {
   ProductVariant,
   StockItemInput,
   StockAdjustType,
+  PriceTier,
 } from './types';
 import { displayStock, fromBase, itemLabel, normalizeUnit, type SellType, type Unit } from './inventory';
 
@@ -82,6 +83,13 @@ export const stockItemToVariant = (row: any): ProductVariant => {
     stockBase,
     lowStockBase,
     showInBilling: row.show_in_billing !== false,
+    pricingMode: sellType === 'LOOSE' && String(row.pricing_mode).toUpperCase() === 'FIXED' ? 'FIXED' : 'PER_UNIT',
+    priceTiers: Array.isArray(row.product_price_tiers)
+      ? row.product_price_tiers
+          .filter((t: any) => t && t.is_active !== false)
+          .map((t: any) => ({ id: String(t.id), qtyBase: Number(t.qty_base) || 0, price: Number(t.price) || 0 }))
+          .sort((a: PriceTier, b: PriceTier) => a.qtyBase - b.qtyBase)
+      : [],
   };
 };
 
@@ -142,7 +150,20 @@ export const friendlyStockError = (error: any): string => {
   return m[1] === 'INSUFFICIENT_STOCK' ? `Not enough stock: ${m[2]}` : m[2];
 };
 
+const PRODUCT_SELECT_WITH_TIERS = '*, product_stock_items(*, product_price_tiers(*))';
 const PRODUCT_SELECT_WITH_OPTIONS = '*, product_stock_items(*)';
+
+/** True when the fixed-price / loose tracking update has not been run yet. */
+const isMissingPricingSchema = (error: any): boolean => {
+  const msg = String(error?.message || '');
+  return (
+    error?.code === 'PGRST200' || error?.code === '42P01' || error?.code === '42883' ||
+    /product_price_tiers|loose_sale_tracking|rnr_void_sale|pricing_mode|price_tier_id|tier_qty_base/i.test(msg)
+  );
+};
+
+export const PRICING_MIGRATION_HINT =
+  'The database needs the fixed-price update. Run supabase_migrations/2026-12-13_fixed_loose_pricing_tracking.sql in the Supabase SQL Editor, then try again.';
 
 /** A sale that must stop (not enough stock, invalid line...). Never retried through the old fallback. */
 export class SaleError extends Error {}
@@ -432,9 +453,16 @@ export const dbStore = {
       try {
         let { data, error } = await supabase
           .from('products')
-          .select(PRODUCT_SELECT_WITH_OPTIONS)
+          .select(PRODUCT_SELECT_WITH_TIERS)
           .eq('is_active', true)
           .order('name', { ascending: true });
+        if (error && isMissingPricingSchema(error)) {
+          ({ data, error } = await supabase
+            .from('products')
+            .select(PRODUCT_SELECT_WITH_OPTIONS)
+            .eq('is_active', true)
+            .order('name', { ascending: true }));
+        }
         if (error && isMissingInventorySchema(error)) {
           console.warn(INVENTORY_MIGRATION_HINT);
           ({ data, error } = await supabase
@@ -661,9 +689,12 @@ export const dbStore = {
       try {
         let { data, error } = await supabase
           .from('products')
-          .select(PRODUCT_SELECT_WITH_OPTIONS)
+          .select(PRODUCT_SELECT_WITH_TIERS)
           .eq('id', id)
           .single();
+        if (error && isMissingPricingSchema(error)) {
+          ({ data, error } = await supabase.from('products').select(PRODUCT_SELECT_WITH_OPTIONS).eq('id', id).single());
+        }
         if (error && isMissingInventorySchema(error)) {
           ({ data, error } = await supabase.from('products').select('*').eq('id', id).single());
         }
@@ -965,11 +996,21 @@ export const dbStore = {
       created = true;
     }
 
-    const { error: optErr } = await supabase.rpc('rnr_save_stock_items', {
+    const { data: savedItems, error: optErr } = await supabase.rpc('rnr_save_stock_items', {
       p_product_id: productId,
       p_items: input.stock_items,
       p_actor: input.actor || null,
     });
+    // An older database ignores the pricing fields; never let fixed prices disappear silently.
+    if (
+      !optErr &&
+      input.stock_items.some((i) => i.pricing_mode === 'FIXED') &&
+      Array.isArray(savedItems) &&
+      savedItems.length > 0 &&
+      !('pricing_mode' in (savedItems[0] as object))
+    ) {
+      throw new Error(PRICING_MIGRATION_HINT);
+    }
     if (optErr) {
       if (created) {
         // Nothing references the new row yet (the options call rolled back): remove it again.
@@ -980,6 +1021,17 @@ export const dbStore = {
     const saved = await this.getProduct(productId);
     if (!saved) throw new Error('Saved, but the product could not be reloaded. Refresh the page.');
     return saved;
+  },
+
+  /** Loose product tracking rows (newest first) between two dates (inclusive, ISO yyyy-mm-dd). */
+  async listLooseTracking(range: { from?: string | null; to?: string | null }): Promise<{ rows: any[]; error?: string }> {
+    if (!isSupabaseConfigured) return { rows: [], error: 'Database is not connected.' };
+    let q = supabase.from('loose_sale_tracking').select('*').order('created_at', { ascending: false }).order('idempotency_key', { ascending: false }).limit(5000);
+    if (range.from) q = q.gte('created_at', `${range.from}T00:00:00+05:30`);
+    if (range.to) q = q.lte('created_at', `${range.to}T23:59:59.999+05:30`);
+    const { data, error } = await q;
+    if (error) return { rows: [], error: isMissingPricingSchema(error) ? PRICING_MIGRATION_HINT : error.message };
+    return { rows: data || [] };
   },
 
   /** Supplier receipt, customer / supplier return, damage or recount on one selling option. */
@@ -1191,6 +1243,8 @@ export const dbStore = {
               snapshot_price: Number(it.price || it.base_price || it.line_total || 0),
               quantity: Number(it.quantity || it.qty || 1),
               stock_item_id: it.stock_item_id ? String(it.stock_item_id) : null,
+              price_tier_id: it.price_tier_id ? String(it.price_tier_id) : null,
+              tier_qty_base: it.tier_qty_base != null ? Number(it.tier_qty_base) : null,
               sell_type: it.sell_type === 'LOOSE' || it.sell_type === 'PACKAGED' ? it.sell_type : null,
               unit: it.unit || null,
             }));
@@ -1443,6 +1497,8 @@ export const dbStore = {
             snapshot_price: Number(it.price || it.base_price || it.selling_price || it.line_total || it.snapshot_price || 0),
             quantity: Number(it.quantity || it.qty || 1),
             stock_item_id: it.stock_item_id ? String(it.stock_item_id) : null,
+            price_tier_id: it.price_tier_id ? String(it.price_tier_id) : null,
+            tier_qty_base: it.tier_qty_base != null ? Number(it.tier_qty_base) : null,
             sell_type: it.sell_type === 'LOOSE' || it.sell_type === 'PACKAGED' ? it.sell_type : null,
             unit: it.unit || null,
           }));
@@ -1533,7 +1589,7 @@ export const dbStore = {
     }
   },
 
-  async deleteOrder(id: string): Promise<void> {
+  async deleteOrder(id: string, actor?: string | null): Promise<void> {
     if (!id || typeof id !== 'string' || !id.trim()) {
       throw new Error('Invalid order ID provided for deletion.');
     }
@@ -1549,6 +1605,18 @@ export const dbStore = {
         throw new Error(findErr.message);
       }
       const ids = (found || []).map((r: any) => r.id).filter(Boolean);
+      // Cancelling a bill puts back the stock it took (once) and reverses its loose tracking rows.
+      for (const r of found || []) {
+        if (!r.invoice_no) continue;
+        const { error: voidErr } = await supabase.rpc('rnr_void_sale', {
+          p_invoice: r.invoice_no,
+          p_actor: actor || null,
+          p_reason: 'Bill deleted',
+        });
+        if (voidErr && !isMissingPricingSchema(voidErr)) {
+          throw new Error(`The bill was not deleted: its stock could not be put back (${friendlyStockError(voidErr)}).`);
+        }
+      }
       if (ids.length > 0) {
         // Cascade manually in case FKs lack ON DELETE CASCADE
         for (const table of ['order_items', 'order_payments', 'payments']) {
@@ -1648,6 +1716,8 @@ export const dbStore = {
       base_price: it.price,
       line_total: round2(it.price * it.qty),
       sku: it.sku || null,
+      price_tier_id: it.price_tier_id || null,
+      tier_qty_base: it.tier_qty_base ?? null,
     }));
 
     if (isSupabaseConfigured) {
@@ -2195,6 +2265,8 @@ export const dbStore = {
                   snapshot_price: Number(it.price || it.snapshot_price || 0),
                   quantity: Number(it.qty || it.quantity || 1),
                   stock_item_id: it.stock_item_id ? String(it.stock_item_id) : null,
+                  price_tier_id: it.price_tier_id ? String(it.price_tier_id) : null,
+                  tier_qty_base: it.tier_qty_base != null ? Number(it.tier_qty_base) : null,
                   sell_type: it.sell_type === 'LOOSE' || it.sell_type === 'PACKAGED' ? it.sell_type : null,
                   unit: it.unit || null,
                 }))
@@ -2299,6 +2371,8 @@ export const dbStore = {
           snapshot_price: Number(it.price || it.base_price || 0),
           quantity: Number(it.quantity || it.qty || 1),
           stock_item_id: it.stock_item_id ? String(it.stock_item_id) : null,
+          price_tier_id: it.price_tier_id ? String(it.price_tier_id) : null,
+          tier_qty_base: it.tier_qty_base != null ? Number(it.tier_qty_base) : null,
           sell_type: it.sell_type === 'LOOSE' || it.sell_type === 'PACKAGED' ? it.sell_type : null,
           unit: it.unit || null,
         }));
@@ -2436,6 +2510,8 @@ export const dbStore = {
             snapshot_price: Number(it.price || it.base_price || 0),
             quantity: Number(it.quantity || it.qty || 1),
             stock_item_id: it.stock_item_id ? String(it.stock_item_id) : null,
+            price_tier_id: it.price_tier_id ? String(it.price_tier_id) : null,
+            tier_qty_base: it.tier_qty_base != null ? Number(it.tier_qty_base) : null,
             sell_type: it.sell_type === 'LOOSE' || it.sell_type === 'PACKAGED' ? it.sell_type : null,
             unit: it.unit || null,
           }));
@@ -2547,6 +2623,8 @@ export const dbStore = {
       stock_item_id?: string | null;
       sell_type?: SellType | null;
       unit?: string | null;
+      price_tier_id?: string | null;
+      tier_qty_base?: number | null;
     }[];
   }): Promise<{ advanceOrderId: string }> {
     if (isSupabaseConfigured) {
@@ -2561,6 +2639,8 @@ export const dbStore = {
           stock_item_id: i.stock_item_id || null,
           sell_type: i.sell_type || null,
           unit: i.unit || null,
+          price_tier_id: i.price_tier_id || null,
+          tier_qty_base: i.tier_qty_base ?? null,
         }));
 
         // Calculate a safe expected delivery date (advance_orders has NOT NULL constraint on expected_delivery_date)

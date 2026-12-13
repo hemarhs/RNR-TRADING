@@ -32,7 +32,8 @@ type MoveType =
   | 'PACK_IN'
   | 'RESTOCK'
   | 'RETURN'
-  | 'EDIT';
+  | 'EDIT'
+  | 'VOID';
 type Range = 'all' | 'today' | 'week' | 'month' | 'custom';
 
 const TYPE_META: Record<MoveType, { label: string; cls: string }> = {
@@ -48,6 +49,7 @@ const TYPE_META: Record<MoveType, { label: string; cls: string }> = {
   RESTOCK: { label: 'Restock', cls: 'border-emerald-200 bg-emerald-50 text-emerald-700' },
   RETURN: { label: 'Return', cls: 'border-blue-200 bg-blue-50 text-blue-700' },
   EDIT: { label: 'Edited', cls: 'border-gray-200 bg-gray-100 text-gray-700' },
+  VOID: { label: 'Bill Cancelled', cls: 'border-slate-300 bg-slate-50 text-slate-700' },
 };
 
 /**

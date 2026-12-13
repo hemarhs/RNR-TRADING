@@ -224,24 +224,33 @@ export function isItemLow(item: Pick<StockItemView, 'stockBase' | 'lowStockBase'
   return limit > 0 && item.stockBase <= limit;
 }
 
-/** Quantity shown on a bill line: "100 g", "2" (packs) — loose lines carry their price unit. */
-export function formatLineQty(qty: number, unit: unknown, sellType?: unknown): string {
+/** Quantity shown on a bill line: "100 g", "2" (packs), "2 × 200 g" (fixed-price loose). */
+export function formatLineQty(qty: number, unit: unknown, sellType?: unknown, tierQtyBase?: number | null): string {
   const u = normalizeUnit(unit);
-  if (String(sellType || '').toUpperCase() === 'LOOSE' && u && measureOf(u) !== 'COUNT') return formatQty(qty, u);
+  if (String(sellType || '').toUpperCase() === 'LOOSE' && u && measureOf(u) !== 'COUNT') {
+    if (tierQtyBase && tierQtyBase > 0) {
+      const size = formatBaseQty(tierQtyBase, measureOf(u));
+      const n = Number(qty) || 0;
+      return n === 1 ? size : `${trimNum(n)} × ${size}`;
+    }
+    return formatQty(qty, u);
+  }
   const n = Number(qty) || 0;
   return Number.isInteger(n) ? String(n) : trimNum(n);
 }
 
-/** Rate shown on a bill line: "700.00/kg" for loose lines, plain price otherwise. */
-export function lineRateSuffix(unit: unknown, sellType?: unknown): string {
+/** Rate shown on a bill line: "700.00/kg" for loose lines, "15.00/200 g" for fixed ones, plain price otherwise. */
+export function lineRateSuffix(unit: unknown, sellType?: unknown, tierQtyBase?: number | null): string {
   const u = normalizeUnit(unit);
-  return String(sellType || '').toUpperCase() === 'LOOSE' && u ? `/${unitLabel(u)}` : '';
+  if (String(sellType || '').toUpperCase() !== 'LOOSE' || !u) return '';
+  if (tierQtyBase && tierQtyBase > 0 && measureOf(u) !== 'COUNT') return `/${formatBaseQty(tierQtyBase, measureOf(u))}`;
+  return `/${unitLabel(u)}`;
 }
 
 /** Small caption beside a sold line: "100 g @ ₹700.00/kg" for loose, "× 2 pieces" otherwise. */
-export function soldQtyCaption(qty: number, unit: unknown, sellType: unknown, price: number): string {
+export function soldQtyCaption(qty: number, unit: unknown, sellType: unknown, price: number, tierQtyBase?: number | null): string {
   if (String(sellType || '').toUpperCase() === 'LOOSE' && normalizeUnit(unit)) {
-    return `${formatLineQty(qty, unit, sellType)} @ ₹${(Number(price) || 0).toFixed(2)}${lineRateSuffix(unit, sellType)}`;
+    return `${formatLineQty(qty, unit, sellType, tierQtyBase)} @ ₹${(Number(price) || 0).toFixed(2)}${lineRateSuffix(unit, sellType, tierQtyBase)}`;
   }
   const n = Number(qty) || 0;
   return `× ${n} ${n === 1 ? 'piece' : 'pieces'}`;
@@ -249,13 +258,15 @@ export function soldQtyCaption(qty: number, unit: unknown, sellType: unknown, pr
 
 /** Total stock each selling option needs for a cart (base units), keyed by stock item id. */
 export function cartRequirements(
-  lines: { stock_item_id?: string | null; sell_type?: string | null; unit?: string | null; qty: number }[],
+  lines: { stock_item_id?: string | null; sell_type?: string | null; unit?: string | null; qty: number; tier_qty_base?: number | null }[],
 ): Map<string, number> {
   const need = new Map<string, number>();
   for (const l of lines) {
     if (!l.stock_item_id) continue;
     let base: number;
-    if (String(l.sell_type).toUpperCase() === 'LOOSE') {
+    if (String(l.sell_type).toUpperCase() === 'LOOSE' && l.tier_qty_base && l.tier_qty_base > 0) {
+      base = (Number(l.qty) || 0) * l.tier_qty_base;
+    } else if (String(l.sell_type).toUpperCase() === 'LOOSE') {
       const u = normalizeUnit(l.unit);
       if (!u) continue;
       base = toBase(Number(l.qty) || 0, u);
@@ -265,4 +276,57 @@ export function cartRequirements(
     need.set(l.stock_item_id, roundBase((need.get(l.stock_item_id) || 0) + base));
   }
   return need;
+}
+
+
+// ---------------------------------------------------------------------------
+// Fixed loose prices: a list of set quantities (10 g, 20 g, ...) each with its own price.
+// ---------------------------------------------------------------------------
+
+/** Step sizes offered for the fixed-price list, in base units (mg / ml). */
+export const FIXED_STEPS: Record<'WEIGHT' | 'VOLUME', number[]> = {
+  WEIGHT: [100, 1_000, 5_000, 10_000, 25_000, 50_000, 100_000, 250_000, 500_000, 1_000_000],
+  VOLUME: [1, 5, 10, 25, 50, 100, 250, 500, 1_000],
+};
+
+/** Most rows the fixed-price list generates at once (a bigger step covers more stock). */
+export const MAX_FIXED_ROWS = 50;
+
+/** Default step for a unit: g -> 10 g, kg -> 100 g, mg -> 100 mg, ml -> 10 ml, L -> 100 ml. */
+export function defaultFixedStep(unit: Unit): number {
+  switch (unit) {
+    case 'mg': return 100;
+    case 'g': return 10_000;
+    case 'kg': return 100_000;
+    case 'ml': return 10;
+    case 'l': return 100;
+    default: return 1;
+  }
+}
+
+/**
+ * Quantities for the fixed-price list: step, 2 × step, ... never above the available stock,
+ * at most MAX_FIXED_ROWS of them. 100 g in steps of 10 g -> 10 g ... 100 g.
+ */
+export function generateFixedQuantities(availableBase: number, stepBase: number, maxRows = MAX_FIXED_ROWS): number[] {
+  const avail = Number(availableBase) || 0;
+  const step = Number(stepBase) || 0;
+  if (avail <= 0 || step <= 0) return [];
+  const out: number[] = [];
+  for (let i = 1; i <= maxRows; i++) {
+    const q = roundBase(step * i);
+    if (q > avail + 1e-9) break;
+    out.push(q);
+  }
+  return out;
+}
+
+/** "₹15.00 / 200 g" for the smallest fixed quantity, "+N more" when there are more. */
+export function fixedPriceSummary(tiers: { qtyBase: number; price: number }[], unit: Unit): string {
+  if (!tiers.length) return 'No fixed prices';
+  const sorted = [...tiers].sort((a, b) => a.qtyBase - b.qtyBase);
+  const first = sorted[0];
+  const money = `₹${Number(first.price).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const more = sorted.length > 1 ? ` · ${sorted.length} sizes` : '';
+  return `${money} / ${formatBaseQty(first.qtyBase, measureOf(unit))}${more}`;
 }

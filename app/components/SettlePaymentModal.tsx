@@ -205,7 +205,7 @@ export default function SettlePaymentModal({ open, title, balance, order, busy, 
                   <span className="font-semibold text-black">
                     {item.name}{" "}
                     <span className="text-gray-500 font-bold text-[10px] ml-1">
-                      {soldQtyCaption(Number(item.qty) || 1, (item as { unit?: string | null }).unit, (item as { sell_type?: string | null }).sell_type, Number(item.price) || 0)}
+                      {soldQtyCaption(Number(item.qty) || 1, (item as { unit?: string | null }).unit, (item as { sell_type?: string | null }).sell_type, Number(item.price) || 0, (item as { tier_qty_base?: number | null }).tier_qty_base)}
                     </span>
                   </span>
                   <span className="font-bold text-black">{money((Number(item.price) || 0) * (Number(item.qty) || 1))}</span>
