@@ -19,6 +19,7 @@ import {
   cartRequirements,
   soldQtyCaption,
   defaultFixedStep,
+  fitFixedStep,
   generateFixedQuantities,
   fixedPriceSummary,
   parsePositive,
@@ -112,15 +113,19 @@ test('fixed loose prices: quantities follow the unit and never pass the stock', 
   // 100 g opening in g -> 10 g steps -> 10 g ... 100 g
   assert.equal(defaultFixedStep('g'), 10_000);
   assert.deepEqual(generateFixedQuantities(toBase(100, 'g'), defaultFixedStep('g')), [10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map((g) => g * 1000));
-  // 2 kg in kg -> 100 g steps -> 100 g ... 2 kg (20 rows)
-  const kg = generateFixedQuantities(toBase(2, 'kg'), defaultFixedStep('kg'));
-  assert.equal(kg.length, 20);
-  assert.equal(kg[0], 100_000);
-  assert.equal(kg[kg.length - 1], 2_000_000);
+  // 10 kg in kg -> 1 kg steps -> 1 kg ... 10 kg; 20 kg -> 20 rows
+  assert.equal(defaultFixedStep('kg'), 1_000_000);
+  const kg = generateFixedQuantities(toBase(10, 'kg'), defaultFixedStep('kg'));
+  assert.deepEqual(kg, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((k) => k * 1_000_000));
+  assert.equal(generateFixedQuantities(toBase(20, 'kg'), defaultFixedStep('kg')).length, 20);
+  // 5 L in L -> 1 L ... 5 L
+  assert.deepEqual(generateFixedQuantities(toBase(5, 'l'), defaultFixedStep('l')), [1000, 2000, 3000, 4000, 5000]);
   // 95 g in 10 g steps stops at 90 g (never above the stock)
   assert.deepEqual(generateFixedQuantities(95_000, 10_000).slice(-1), [90_000]);
-  // decimal stock: 0.25 L in 100 ml steps -> 100, 200 ml
-  assert.deepEqual(generateFixedQuantities(toBase(0.25, 'l'), defaultFixedStep('l')), [100, 200]);
+  // stock smaller than the step: 0.5 kg falls back to 100 g steps, 0.25 L to 50 ml
+  assert.equal(fitFixedStep(toBase(0.5, 'kg'), defaultFixedStep('kg'), 'WEIGHT'), 100_000);
+  assert.equal(fitFixedStep(toBase(0.25, 'l'), defaultFixedStep('l'), 'VOLUME'), 50);
+  assert.equal(fitFixedStep(toBase(10, 'kg'), defaultFixedStep('kg'), 'WEIGHT'), 1_000_000);
   // capped at the row limit and empty for no stock
   assert.equal(generateFixedQuantities(1_000_000_000, 1_000, 50).length, 50);
   assert.deepEqual(generateFixedQuantities(0, 10_000), []);

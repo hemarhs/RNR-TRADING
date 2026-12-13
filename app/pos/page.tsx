@@ -70,7 +70,6 @@ import {
   Bell,
   BarChart3,
   CheckCircle2,
-  Scale,
 } from "lucide-react";
 import {
   verifyPasscode,
@@ -112,7 +111,6 @@ import UpiPaymentPanel from "@/app/components/UpiPaymentPanel";
 import type { UpiVia } from "@/lib/upi";
 import { CreateBarcodeModal } from "@/app/components/barcode/CreateBarcodeModal";
 import SellingOptionsEditor, { draftFromVariants, draftToStockItems, emptyOptionsDraft, type OptionsDraft } from "@/app/components/inventory/SellingOptionsEditor";
-import LooseTracking from "@/app/components/inventory/LooseTracking";
 import {
   cartRequirements,
   convert,
@@ -629,7 +627,7 @@ export default function POSBilling() {
   const [printPrefs, setPrintPrefs] = useState<{ paper: "thermal" | "a4", size: "58" | "80" | "a4" | "a5" }>({ paper: "thermal", size: "80" });
 
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
-  const [inventoryView, setInventoryView] = useState<"products" | "movements" | "loose">("products");
+  const [inventoryView, setInventoryView] = useState<"products" | "movements">("products");
   const [showBarcodeModal, setShowBarcodeModal] = useState(false);
   const [barcodeForProductId, setBarcodeForProductId] = useState<string | null>(null);
   const [pendingBarcode, setPendingBarcode] = useState<string | null>(null);
@@ -4342,7 +4340,7 @@ export default function POSBilling() {
 
               {/* Visibility */}
               <section className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm flex items-center justify-between gap-3">
-                {section(optionsDraft.mode === "BOTH" ? "5" : "4", "Show In Billing Panel", "Turn off to hide the whole product from billing (it stays in Inventory)")}
+                {section(optionsDraft.mode === "BOTH" ? "7" : optionsDraft.mode === "LOOSE" ? "6" : "4", "Show In Billing Panel", "Turn off to hide the whole product from billing (it stays in Inventory)")}
                 <button
                   type="button"
                   role="switch"
@@ -9104,7 +9102,6 @@ export default function POSBilling() {
                     {([
                       ["products", "Products & Stock", Boxes],
                       ["movements", "Stock Movements", History],
-                      ["loose", "Loose Product Tracking", Scale],
                     ] as const).map(([key, label, Icon]) => (
                       <button
                         key={key}
@@ -9183,16 +9180,6 @@ export default function POSBilling() {
             </div>
           );
         })()}
-
-        {role === "admin" && activeTab === "inventory" && inventoryView === "loose" && (
-          <div className="flex-1 max-w-[1400px] mx-auto w-full pb-8 pr-2">
-            <LooseTracking
-              products={catalog
-                .filter((p) => !p.id.startsWith("default-"))
-                .map((p) => ({ id: p.id, name: p.name, code: p.sku || p.productId || undefined }))}
-            />
-          </div>
-        )}
 
         {role === "admin" && activeTab === "inventory" && inventoryView === "movements" && (
           <div className="flex-1 max-w-[1400px] mx-auto w-full pb-8 pr-2">

@@ -290,18 +290,32 @@ export const FIXED_STEPS: Record<'WEIGHT' | 'VOLUME', number[]> = {
 };
 
 /** Most rows the fixed-price list generates at once (a bigger step covers more stock). */
-export const MAX_FIXED_ROWS = 50;
+export const MAX_FIXED_ROWS = 100;
 
-/** Default step for a unit: g -> 10 g, kg -> 100 g, mg -> 100 mg, ml -> 10 ml, L -> 100 ml. */
+/** Default step for a unit: kg -> 1 kg, g -> 10 g, mg -> 100 mg, L -> 1 L, ml -> 10 ml. */
 export function defaultFixedStep(unit: Unit): number {
   switch (unit) {
     case 'mg': return 100;
     case 'g': return 10_000;
-    case 'kg': return 100_000;
+    case 'kg': return 1_000_000;
     case 'ml': return 10;
-    case 'l': return 100;
+    case 'l': return 1_000;
     default: return 1;
   }
+}
+
+/**
+ * The step actually used for a stock level: the chosen step, or, when the stock is smaller than
+ * that step (0.5 kg with 1 kg steps), a smaller offered step that lists at least 5 sizes.
+ */
+export function fitFixedStep(availableBase: number, stepBase: number, measure: 'WEIGHT' | 'VOLUME'): number {
+  const avail = Number(availableBase) || 0;
+  if (avail <= 0 || stepBase <= avail + 1e-9) return stepBase;
+  const fits = FIXED_STEPS[measure].filter((st) => st <= avail + 1e-9);
+  if (!fits.length) return stepBase;
+  // Prefer a step that still lists a few sizes (0.5 kg -> 100 g steps: 100 g ... 500 g).
+  const several = fits.filter((st) => avail / st >= 5 - 1e-9);
+  return several.length ? several[several.length - 1] : fits[fits.length - 1];
 }
 
 /**
