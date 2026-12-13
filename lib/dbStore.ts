@@ -1024,11 +1024,12 @@ export const dbStore = {
   },
 
   /** Loose product tracking rows (newest first) between two dates (inclusive, ISO yyyy-mm-dd). */
-  async listLooseTracking(range: { from?: string | null; to?: string | null }): Promise<{ rows: any[]; error?: string }> {
+  async listLooseTracking(range: { from?: string | null; to?: string | null; stockItemId?: string | null }): Promise<{ rows: any[]; error?: string }> {
     if (!isSupabaseConfigured) return { rows: [], error: 'Database is not connected.' };
     let q = supabase.from('loose_sale_tracking').select('*').order('created_at', { ascending: false }).order('idempotency_key', { ascending: false }).limit(5000);
     if (range.from) q = q.gte('created_at', `${range.from}T00:00:00+05:30`);
     if (range.to) q = q.lte('created_at', `${range.to}T23:59:59.999+05:30`);
+    if (range.stockItemId) q = q.eq('stock_item_id', range.stockItemId);
     const { data, error } = await q;
     if (error) return { rows: [], error: isMissingPricingSchema(error) ? PRICING_MIGRATION_HINT : error.message };
     return { rows: data || [] };

@@ -399,7 +399,7 @@ export type LooseTrackingRow = {
   reverse_reason: string | null;
 };
 
-export async function fetchLooseTracking(range: { from?: string | null; to?: string | null }): Promise<{ rows: LooseTrackingRow[]; error?: string }> {
+export async function fetchLooseTracking(range: { from?: string | null; to?: string | null; stockItemId?: string | null }): Promise<{ rows: LooseTrackingRow[]; error?: string }> {
   try {
     const { rows, error } = await dbStore.listLooseTracking(range);
     const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
