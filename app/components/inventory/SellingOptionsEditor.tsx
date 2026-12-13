@@ -1,7 +1,7 @@
 "use client";
 
-import React from "react";
-import { Plus, Trash2, Info } from "lucide-react";
+import React, { useState } from "react";
+import { Plus, Trash2, Info, ChevronDown } from "lucide-react";
 import type { ProductVariant, StockItemInput } from "@/lib/types";
 import LooseTrackingSection from "@/app/components/inventory/LooseTracking";
 import {
@@ -13,6 +13,7 @@ import {
   LOOSE_UNITS,
   PACK_SIZE_UNITS,
   PACK_TYPES,
+  fixedPriceSummary,
   formatBaseQty,
   measureOf,
   packLabel,
@@ -403,6 +404,10 @@ export default function SellingOptionsEditor({
 
   const l = draft.loose;
   const lu = unitLabel(l.unit);
+  const [priceOpen, setPriceOpen] = useState(false);
+  const pricedTiers = Object.entries(l.fixedPrices)
+    .map(([q, p]) => ({ qtyBase: Number(q), price: parseNonNegative(p) ?? 0 }))
+    .filter((t) => t.qtyBase > 0 && t.price > 0);
 
   // A new unit re-lists the fixed quantities. Prices stay with their quantity within weight or volume;
   // moving between weight and volume would mislabel them, so that asks first.
@@ -458,7 +463,7 @@ export default function SellingOptionsEditor({
               <Toggle on={l.showInBilling} onChange={(v) => setLoose({ showInBilling: v })} label="Show loose in billing" />
             </div>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
             <div>
               <label className={pfLabel}>Measurement Unit</label>
               <select
@@ -495,11 +500,46 @@ export default function SellingOptionsEditor({
                 onWheel={(e) => e.currentTarget.blur()} onChange={(e) => setLoose({ cost: e.target.value })} />
             </div>
             <div>
+              <label className={pfLabel}>
+                Selling Price <span className="text-[#DC2626]">*</span>
+              </label>
+              <button
+                type="button"
+                onClick={() => setPriceOpen((o) => !o)}
+                aria-expanded={priceOpen}
+                title={pricedTiers.length ? fixedPriceSummary(pricedTiers, l.unit) : "Set a price for each quantity"}
+                className={`${pfInput} flex items-center justify-between gap-1 text-left cursor-pointer ${priceOpen ? "border-[#64B5F6] ring-2 ring-[#64B5F6]/15" : ""}`}
+              >
+                <span className={`truncate font-bold ${pricedTiers.length ? "text-black" : "text-black/65"}`}>
+                  {pricedTiers.length
+                    ? `${pricedTiers.length} price${pricedTiers.length === 1 ? "" : "s"} set`
+                    : l.pricingMode === "PER_UNIT" && l.id
+                      ? `₹${l.price || "0"} / ${lu}`
+                      : "Set prices"}
+                </span>
+                <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-[#0D47A1] transition-transform ${priceOpen ? "rotate-180" : ""}`} />
+              </button>
+            </div>
+            <div>
               <label className={pfLabel}>Low Stock ({lu})</label>
               <input type="number" min="0" step="any" placeholder="0" className={pfInput} value={l.alert}
                 onWheel={(e) => e.currentTarget.blur()} onChange={(e) => setLoose({ alert: e.target.value })} />
             </div>
           </div>
+
+          {/* Selling Price (Fixed): opens under the row when the Selling Price field is clicked */}
+          {priceOpen && (
+            <div className="mt-3 rounded-xl border border-[#64B5F6]/40 bg-[#F7FAFF] p-3">
+              <p className={`${pfLabel} mb-0 text-[#0A3780]`}>Selling Price · Fixed</p>
+              {l.pricingMode === "PER_UNIT" && l.id && (
+                <p className="mt-2 flex items-start gap-1.5 rounded-lg border border-[#64B5F6]/40 bg-white px-3 py-2 text-[11px] font-semibold text-[#0A3780]">
+                  <Info className="w-3.5 h-3.5 mt-px shrink-0" />
+                  {`This product is still sold at ₹${l.price || "0"} per ${lu} (the old way). Enter fixed prices below to switch it; until then billing keeps using the old rate.`}
+                </p>
+              )}
+              <FixedPriceTable l={l} setLoose={setLoose} />
+            </div>
+          )}
 
           <p className={pfHint}>
             {l.id
@@ -517,24 +557,10 @@ export default function SellingOptionsEditor({
         </section>
       )}
 
-      {/* 5. Selling price: a fixed price for each quantity */}
-      {draft.mode !== "PACKAGED" && (
-        <section className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm">
-          {section("5", "Selling Price (Fixed)", "Enter a price for each quantity you sell")}
-          {l.pricingMode === "PER_UNIT" && l.id && (
-            <p className="mb-1 flex items-start gap-1.5 rounded-xl border border-[#64B5F6]/40 bg-[#EAF3FF] px-3 py-2 text-[11px] font-semibold text-[#0A3780]">
-              <Info className="w-3.5 h-3.5 mt-px shrink-0" />
-              {`This product is still sold at ₹${l.price || "0"} per ${lu} (the old way). Enter fixed prices below to switch it; until then billing keeps using the old rate.`}
-            </p>
-          )}
-          <FixedPriceTable l={l} setLoose={setLoose} />
-        </section>
-      )}
-
       {/* 3b. Packages */}
       {draft.mode !== "LOOSE" && (
         <section className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm">
-          {section(draft.mode === "BOTH" ? "6" : "3", "Package Sizes", "Each size is its own sellable item with its own pack count")}
+          {section(draft.mode === "BOTH" ? "5" : "3", "Package Sizes", "Each size is its own sellable item with its own pack count")}
           <div className="space-y-2.5">
             {draft.packs.map((p) => {
               const sizeOk = parsePositive(p.size) !== null;

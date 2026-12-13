@@ -4340,7 +4340,7 @@ export default function POSBilling() {
 
               {/* Visibility */}
               <section className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm flex items-center justify-between gap-3">
-                {section(optionsDraft.mode === "BOTH" ? "7" : optionsDraft.mode === "LOOSE" ? "6" : "4", "Show In Billing Panel", "Turn off to hide the whole product from billing (it stays in Inventory)")}
+                {section(optionsDraft.mode === "BOTH" ? "6" : optionsDraft.mode === "LOOSE" ? "5" : "4", "Show In Billing Panel", "Turn off to hide the whole product from billing (it stays in Inventory)")}
                 <button
                   type="button"
                   role="switch"
