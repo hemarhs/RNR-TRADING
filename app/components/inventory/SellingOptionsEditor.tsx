@@ -1,24 +1,21 @@
 "use client";
 
 import React, { useState } from "react";
-import { Plus, Trash2, Info, ChevronDown } from "lucide-react";
+import { flushSync } from "react-dom";
+import { Plus, Trash2, Info, ChevronDown, CornerDownLeft } from "lucide-react";
 import type { ProductVariant, StockItemInput } from "@/lib/types";
-import LooseTrackingSection from "@/app/components/inventory/LooseTracking";
 import {
-  FIXED_STEPS,
-  MAX_FIXED_ROWS,
-  defaultFixedStep,
-  fitFixedStep,
-  generateFixedQuantities,
   LOOSE_UNITS,
   PACK_SIZE_UNITS,
   PACK_TYPES,
   fixedPriceSummary,
   formatBaseQty,
+  fromBase,
   measureOf,
   packLabel,
   parseNonNegative,
   parsePositive,
+  priceRowsToTiers,
   toBase,
   unitLabel,
   type Unit,
@@ -43,9 +40,11 @@ export type LooseDraft = {
   showInBilling: boolean;
   stockBase?: number; // existing option: current stock (read-only here)
   pricingMode: "PER_UNIT" | "FIXED"; // PER_UNIT only on loose items saved before fixed prices became the only option
-  step: number; // fixed list step, base units (mg / ml)
-  fixedPrices: Record<string, string>; // qty in base units -> typed price
+  priceRows: PriceRow[]; // fixed prices: quantity (in `unit`) + its own selling price
 };
+
+/** One quantity + price row of a loose item (quantity typed in the item's unit). */
+export type PriceRow = { key: string; qty: string; price: string };
 
 export type PackDraft = {
   key: string;
@@ -65,7 +64,7 @@ export type PackDraft = {
 
 export type OptionsDraft = { mode: SellMode; loose: LooseDraft; packs: PackDraft[] };
 
-const newKey = () => `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+export const newKey = () => `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 export const emptyLoose = (): LooseDraft => ({
   unit: "kg",
@@ -75,9 +74,9 @@ export const emptyLoose = (): LooseDraft => ({
   alert: "",
   showInBilling: true,
   pricingMode: "FIXED",
-  step: defaultFixedStep("kg"),
-  fixedPrices: {},
+  priceRows: [emptyPriceRow()],
 });
+export const emptyPriceRow = (): PriceRow => ({ key: newKey(), qty: "", price: "" });
 export const emptyPack = (): PackDraft => ({
   key: newKey(),
   size: "",
@@ -93,43 +92,6 @@ export const emptyPack = (): PackDraft => ({
 export const emptyOptionsDraft = (): OptionsDraft => ({ mode: "LOOSE", loose: emptyLoose(), packs: [emptyPack()] });
 
 const str = (n: number | null | undefined) => (n === null || n === undefined || !Number.isFinite(Number(n)) ? "" : String(Number(n)));
-
-/** Picks the step that lists a saved price table: the smallest step all saved quantities are multiples of. */
-function stepFromTiers(tiers: { qtyBase: number }[], unit: Unit): number {
-  const m = measureOf(unit);
-  if (!tiers.length || m === "COUNT") return defaultFixedStep(unit);
-  const steps = FIXED_STEPS[m];
-  const fits = (st: number) => tiers.every((t) => Math.abs(t.qtyBase / st - Math.round(t.qtyBase / st)) < 1e-9);
-  const smallest = Math.min(...tiers.map((t) => t.qtyBase));
-  const candidate = [...steps].reverse().find((st) => st <= smallest && fits(st));
-  return candidate ?? defaultFixedStep(unit);
-}
-
-/** Quantity used to build the fixed price list: opening quantity for a new item, current stock for a saved one. */
-export function fixedAvailableBase(l: LooseDraft): number {
-  if (l.id) return Number(l.stockBase) || 0;
-  const n = parseNonNegative(l.opening);
-  return n === null ? 0 : toBase(n, l.unit);
-}
-
-/** The quantity step in use: the chosen one, or a smaller one when the stock is below it. */
-export function fixedStep(l: LooseDraft): number {
-  return fitFixedStep(fixedAvailableBase(l), l.step, measureOf(l.unit) === "VOLUME" ? "VOLUME" : "WEIGHT");
-}
-
-/** Rows of the fixed price list: generated quantities plus any priced quantity outside them (never dropped silently). */
-export function fixedRows(l: LooseDraft): { qtyBase: number; extra: boolean }[] {
-  const generated = generateFixedQuantities(fixedAvailableBase(l), fixedStep(l));
-  const gen = new Set(generated.map(String));
-  const extras = Object.entries(l.fixedPrices)
-    .filter(([q, p]) => p.trim() !== "" && !gen.has(q))
-    .map(([q]) => Number(q))
-    .filter((q) => q > 0);
-  return [
-    ...generated.map((q) => ({ qtyBase: q, extra: false })),
-    ...extras.map((q) => ({ qtyBase: q, extra: true })),
-  ].sort((a, b) => a.qtyBase - b.qtyBase);
-}
 
 /** Builds the form draft from a product's saved selling options. */
 export function draftFromVariants(variants: ProductVariant[] | undefined): OptionsDraft {
@@ -148,8 +110,12 @@ export function draftFromVariants(variants: ProductVariant[] | undefined): Optio
         showInBilling: looseV.showInBilling !== false,
         stockBase: looseV.stockBase ?? 0,
         pricingMode: looseV.pricingMode === "FIXED" ? "FIXED" : "PER_UNIT",
-        step: stepFromTiers(looseV.priceTiers || [], (looseV.unit || "kg") as Unit),
-        fixedPrices: Object.fromEntries((looseV.priceTiers || []).map((t) => [String(t.qtyBase), str(t.price)])),
+        priceRows: [
+          ...[...(looseV.priceTiers || [])]
+            .sort((a, b) => a.qtyBase - b.qtyBase)
+            .map((t) => ({ key: newKey(), qty: str(Math.round(fromBase(t.qtyBase, (looseV.unit || "kg") as Unit) * 1000) / 1000), price: str(t.price) })),
+          emptyPriceRow(),
+        ],
       }
     : emptyLoose();
   const packs: PackDraft[] = packsV.length
@@ -189,24 +155,14 @@ export function draftToStockItems(draft: OptionsDraft): { items?: StockItemInput
     if (!LOOSE_UNITS.includes(l.unit)) return { error: "Loose stock is sold by weight or volume: pick mg, g, kg, ml or L." };
     let price: number | string = 0;
     let tiers: { qty_base: number; price: number }[] | undefined;
-    const pricedCount = Object.values(l.fixedPrices).filter((v) => v.trim() !== "").length;
+    const parsed = priceRowsToTiers(l.priceRows, l.unit);
+    if (parsed.error) return { error: `Loose selling price · ${parsed.error}` };
     // An item saved with a per-kg / per-L rate keeps it until fixed prices are entered for it.
-    const keepPerUnit = Boolean(l.id) && l.pricingMode === "PER_UNIT" && pricedCount === 0;
+    const keepPerUnit = Boolean(l.id) && l.pricingMode === "PER_UNIT" && (parsed.tiers?.length ?? 0) === 0;
     const pricingMode: "PER_UNIT" | "FIXED" = keepPerUnit ? "PER_UNIT" : "FIXED";
     if (pricingMode === "FIXED") {
-      tiers = [];
-      for (const [q, raw] of Object.entries(l.fixedPrices)) {
-        if (!raw.trim()) continue;
-        const qty = Number(q);
-        const label = formatBaseQty(qty, measureOf(l.unit));
-        const n = parseNonNegative(raw);
-        if (n === null || n <= 0) return { error: `Fixed price for ${label} must be more than 0.` };
-        if (n > 99999999.99) return { error: `Fixed price for ${label} is above the ₹99,999,999.99 limit.` };
-        if (!(qty > 0)) return { error: "A fixed quantity must be more than 0." };
-        tiers.push({ qty_base: qty, price: Math.round(n * 100) / 100 });
-      }
-      if (tiers.length === 0) return { error: "Enter a selling price for at least one fixed quantity." };
-      tiers.sort((a, b) => a.qty_base - b.qty_base);
+      tiers = parsed.tiers || [];
+      if (tiers.length === 0) return { error: "Enter at least one quantity and its selling price for the loose stock." };
       // Kept per unit as well (smallest quantity's rate) for stock value and older screens.
       price = Math.round((tiers[0].price / (tiers[0].qty_base / toBase(1, l.unit))) * 100) / 100;
     } else {
@@ -287,99 +243,137 @@ const Toggle = ({ on, onChange, label }: { on: boolean; onChange: (v: boolean) =
   </button>
 );
 
-/** Quantity -> price list for loose stock sold at fixed quantities (10 g, 20 g, ...). */
-function FixedPriceTable({ l, setLoose }: { l: LooseDraft; setLoose: (patch: Partial<LooseDraft>) => void }) {
-  const m = measureOf(l.unit);
-  const measure = m === "VOLUME" ? "VOLUME" : "WEIGHT";
-  const available = fixedAvailableBase(l);
-  const rows = fixedRows(l);
-  const step = fixedStep(l);
-  const capped = available > 0 && Math.floor(available / step + 1e-9) > MAX_FIXED_ROWS;
-  const setPrice = (q: number, v: string) => setLoose({ fixedPrices: { ...l.fixedPrices, [String(q)]: v } });
-  const dropPrice = (q: number) => {
-    const { [String(q)]: _gone, ...rest } = l.fixedPrices; // eslint-disable-line @typescript-eslint/no-unused-vars
-    setLoose({ fixedPrices: rest });
+/**
+ * Loose selling prices: one row per quantity the shop sells (1 kg = ₹700, 2 kg = ₹1,300 ...).
+ * The admin types only the number; the unit comes from the Measurement Unit. Enter on the price adds the next row.
+ */
+function PriceRowsEditor({ l, setLoose }: { l: LooseDraft; setLoose: (patch: Partial<LooseDraft>) => void }) {
+  const lu = unitLabel(l.unit);
+  const rows = l.priceRows.length ? l.priceRows : [emptyPriceRow()];
+  // Focus moves at once (no delay) so fast typing after Enter never lands in the wrong box.
+  const focusCell = (key: string, cell: "qty" | "price") => document.getElementById(`price-row-${cell}-${key}`)?.focus();
+  const addRowAndFocus = () => {
+    const fresh = emptyPriceRow();
+    flushSync(() => setLoose({ priceRows: [...rows, fresh] }));
+    focusCell(fresh.key, "qty");
   };
-  const priced = rows.filter((r) => (l.fixedPrices[String(r.qtyBase)] || "").trim() !== "").length;
+  const setRow = (key: string, patch: Partial<PriceRow>) =>
+    setLoose({ priceRows: rows.map((r) => (r.key === key ? { ...r, ...patch } : r)) });
+  const removeRow = (key: string) => {
+    const left = rows.filter((r) => r.key !== key);
+    setLoose({ priceRows: left.length ? left : [emptyPriceRow()] });
+  };
+  // Same quantity typed twice (2 kg and 2000 g count as the same), shown on the row before saving.
+  const baseOf = (r: PriceRow) => {
+    const q = parsePositive(r.qty);
+    return q === null ? null : toBase(q, l.unit);
+  };
+  const dupKeys = new Set<string>();
+  rows.forEach((r, i) => {
+    const b = baseOf(r);
+    if (b !== null && rows.some((o, j) => j < i && baseOf(o) === b)) dupKeys.add(r.key);
+  });
+  const rowProblem = (r: PriceRow): string | null => {
+    const q = r.qty.trim();
+    const p = r.price.trim();
+    if (!q && !p) return null;
+    if (q && parsePositive(q) === null) return "Quantity must be above 0";
+    if (p && parsePositive(p) === null) return "Price must be above ₹0";
+    if (dupKeys.has(r.key)) return "This quantity is already listed";
+    return null;
+  };
+  const onEnter = (e: React.KeyboardEvent<HTMLInputElement>, r: PriceRow, cell: "qty" | "price") => {
+    if (e.key !== "Enter") return;
+    e.preventDefault(); // never submit the product form
+    if (cell === "qty") {
+      focusCell(r.key, "price");
+      return;
+    }
+    if (parsePositive(r.qty) === null || parsePositive(r.price) === null || dupKeys.has(r.key)) return;
+    const idx = rows.findIndex((x) => x.key === r.key);
+    const next = rows[idx + 1];
+    if (next) {
+      focusCell(next.key, "qty");
+      return;
+    }
+    addRowAndFocus();
+  };
 
   return (
     <div className="mt-3">
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="w-40">
-          <label className={pfLabel}>Quantity steps</label>
-          <select
-            className={`${pfInput} font-bold cursor-pointer`}
-            value={step}
-            onChange={(e) => setLoose({ step: Number(e.target.value) })}
-          >
-            {FIXED_STEPS[measure].map((st) => (
-              <option key={st} value={st}>Every {formatBaseQty(st, measure)}</option>
-            ))}
-          </select>
+      <div className="overflow-hidden rounded-xl border border-black/10 bg-white">
+        <div className="grid grid-cols-[minmax(0,1fr)_3rem_minmax(0,1.3fr)_2rem] items-center gap-2 border-b border-black/10 bg-[#EAF3FF] px-3 py-2 text-[9px] font-black uppercase tracking-wider text-[#0A3780]">
+          <span>Quantity</span>
+          <span>Unit</span>
+          <span>Selling Price</span>
+          <span />
         </div>
-        <p className="pb-2 text-[10px] font-semibold text-black/70">
-          {available > 0
-            ? `Up to ${formatBaseQty(available, measure)} (${l.id ? "current stock" : "opening quantity"}). ${priced} of ${rows.length} priced.`
-            : l.id
-              ? "No stock right now, so no new quantities are listed. Saved prices stay."
-              : "Enter the opening quantity to list the quantities."}
-        </p>
-      </div>
-
-      {rows.length > 0 && (
-        <div className="mt-3 overflow-hidden rounded-xl border border-black/10 bg-white">
-          <div className="grid grid-cols-[1fr_1fr_auto] gap-2 border-b border-black/10 bg-[#EAF3FF] px-3 py-2 text-[9px] font-black uppercase tracking-wider text-[#0A3780]">
-            <span>Quantity</span>
-            <span>Selling Price</span>
-            <span className="w-7" />
-          </div>
-          <div className="max-h-72 overflow-y-auto divide-y divide-black/5">
-            {rows.map((r) => (
-              <div key={r.qtyBase} className="grid grid-cols-[1fr_1fr_auto] items-center gap-2 px-3 py-1.5">
-                <span className="text-xs font-black text-black">
-                  {formatBaseQty(r.qtyBase, measure)}
-                  {r.extra && (
-                    <span className="ml-1.5 rounded bg-amber-50 px-1.5 py-0.5 text-[9px] font-bold text-amber-800" title="Not in the current steps or above the available quantity">
-                      kept
-                    </span>
-                  )}
-                </span>
-                <div className="relative">
-                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-black text-black/65">₹</span>
+        <div className="divide-y divide-black/5">
+          {rows.map((r, i) => {
+            const problem = rowProblem(r);
+            return (
+              <div key={r.key} className="px-3 py-1.5">
+                <div className="grid grid-cols-[minmax(0,1fr)_3rem_minmax(0,1.3fr)_2rem] items-center gap-2">
                   <input
+                    id={`price-row-qty-${r.key}`}
                     type="number"
                     min="0"
                     step="any"
-                    placeholder="Enter price"
-                    aria-label={`Selling price for ${formatBaseQty(r.qtyBase, measure)}`}
-                    className={`${pfInput} py-1.5 pl-7 font-bold`}
-                    value={l.fixedPrices[String(r.qtyBase)] ?? ""}
+                    inputMode="decimal"
+                    placeholder={l.unit === "kg" || l.unit === "l" ? "1" : "100"}
+                    aria-label={`Quantity ${i + 1} in ${lu}`}
+                    className={`${pfInput} py-1.5 font-bold ${problem && (dupKeys.has(r.key) || parsePositive(r.qty) === null) && r.qty.trim() ? "border-[#DC2626]" : ""}`}
+                    value={r.qty}
                     onWheel={(e) => e.currentTarget.blur()}
-                    onChange={(e) => setPrice(r.qtyBase, e.target.value)}
+                    onKeyDown={(e) => onEnter(e, r, "qty")}
+                    onChange={(e) => setRow(r.key, { qty: e.target.value })}
                   />
-                </div>
-                {r.extra ? (
+                  <span className="rounded-lg bg-[#EAF3FF] px-2 py-1.5 text-center text-xs font-black text-[#0A3780]">{lu}</span>
+                  <div className="relative">
+                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-black text-black/65">₹</span>
+                    <input
+                      id={`price-row-price-${r.key}`}
+                      type="number"
+                      min="0"
+                      step="any"
+                      inputMode="decimal"
+                      placeholder="Enter price"
+                      aria-label={`Selling price for row ${i + 1}`}
+                      className={`${pfInput} py-1.5 pl-7 font-bold`}
+                      value={r.price}
+                      onWheel={(e) => e.currentTarget.blur()}
+                      onKeyDown={(e) => onEnter(e, r, "price")}
+                      onChange={(e) => setRow(r.key, { price: e.target.value })}
+                    />
+                  </div>
                   <button
                     type="button"
-                    onClick={() => dropPrice(r.qtyBase)}
+                    onClick={() => removeRow(r.key)}
                     className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#FEE2E2] text-[#DC2626] hover:bg-[#FECACA] cursor-pointer"
-                    title="Remove this quantity"
-                    aria-label={`Remove ${formatBaseQty(r.qtyBase, measure)}`}
+                    title="Delete this row"
+                    aria-label={`Delete row ${i + 1}`}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
-                ) : (
-                  <span className="w-7" />
-                )}
+                </div>
+                {problem && <p className="mt-1 text-[10px] font-bold text-[#DC2626]">{problem}</p>}
               </div>
-            ))}
-          </div>
+            );
+          })}
         </div>
-      )}
-      <p className={pfHint}>
-        Billing offers only the quantities that have a price; leave a quantity blank if you do not sell it.
-        {capped ? ` Showing the first ${MAX_FIXED_ROWS}; pick a bigger step to list larger quantities.` : ""}
-      </p>
+      </div>
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+        <p className="flex items-center gap-1 text-[10px] font-semibold text-black/70">
+          <CornerDownLeft className="h-3 w-3" /> Press Enter after the price to add the next quantity.
+        </p>
+        <button
+          type="button"
+          onClick={addRowAndFocus}
+          className="inline-flex items-center gap-1 rounded-lg border border-dashed border-[#64B5F6]/70 bg-white px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-[#0A3780] hover:bg-[#EAF3FF] cursor-pointer"
+        >
+          <Plus className="h-3 w-3" /> Add row
+        </button>
+      </div>
     </div>
   );
 }
@@ -405,20 +399,16 @@ export default function SellingOptionsEditor({
   const l = draft.loose;
   const lu = unitLabel(l.unit);
   const [priceOpen, setPriceOpen] = useState(false);
-  const pricedTiers = Object.entries(l.fixedPrices)
-    .map(([q, p]) => ({ qtyBase: Number(q), price: parseNonNegative(p) ?? 0 }))
+  const pricedTiers = l.priceRows
+    .map((r) => ({ qtyBase: toBase(parsePositive(r.qty) ?? 0, l.unit), price: parsePositive(r.price) ?? 0 }))
     .filter((t) => t.qtyBase > 0 && t.price > 0);
 
-  // A new unit re-lists the fixed quantities. Prices stay with their quantity within weight or volume;
-  // moving between weight and volume would mislabel them, so that asks first.
+  // Rows are typed in the unit, so they follow it: 1 kg stays "1" and now reads 1 g. Switching between
+  // weight and volume would mislabel prices, so that asks first.
   const changeUnit = (unit: Unit) => {
-    const priced = Object.values(l.fixedPrices).some((p) => p.trim() !== "");
-    if (measureOf(unit) !== measureOf(l.unit) && priced) {
-      if (!window.confirm("Switching between weight and volume clears the fixed prices you entered. Continue?")) return;
-      setLoose({ unit, step: defaultFixedStep(unit), fixedPrices: {} });
-      return;
-    }
-    setLoose({ unit, step: defaultFixedStep(unit) });
+    const priced = l.priceRows.some((r) => r.qty.trim() !== "" || r.price.trim() !== "");
+    if (priced && !window.confirm("Changing the unit changes what each quantity row means (1 kg becomes 1 g). The rows you typed will be cleared. Continue?")) return;
+    setLoose({ unit, priceRows: priced ? [emptyPriceRow()] : l.priceRows });
   };
 
   return (
@@ -530,14 +520,14 @@ export default function SellingOptionsEditor({
           {/* Selling Price (Fixed): opens under the row when the Selling Price field is clicked */}
           {priceOpen && (
             <div className="mt-3 rounded-xl border border-[#64B5F6]/40 bg-[#F7FAFF] p-3">
-              <p className={`${pfLabel} mb-0 text-[#0A3780]`}>Selling Price · Fixed</p>
+              <p className={`${pfLabel} mb-0 text-[#0A3780]`}>Selling Price · each quantity in {lu}</p>
               {l.pricingMode === "PER_UNIT" && l.id && (
                 <p className="mt-2 flex items-start gap-1.5 rounded-lg border border-[#64B5F6]/40 bg-white px-3 py-2 text-[11px] font-semibold text-[#0A3780]">
                   <Info className="w-3.5 h-3.5 mt-px shrink-0" />
-                  {`This product is still sold at ₹${l.price || "0"} per ${lu} (the old way). Enter fixed prices below to switch it; until then billing keeps using the old rate.`}
+                  {`This product is still sold at ₹${l.price || "0"} per ${lu} (the old way). Enter quantities and prices below to switch it; until then billing keeps using the old rate.`}
                 </p>
               )}
-              <FixedPriceTable l={l} setLoose={setLoose} />
+              <PriceRowsEditor l={l} setLoose={setLoose} />
             </div>
           )}
 
@@ -549,18 +539,10 @@ export default function SellingOptionsEditor({
         </section>
       )}
 
-      {/* 4. Loose Product Tracking: how each loose sale's cost, profit and stock are worked out */}
-      {draft.mode !== "PACKAGED" && (
-        <section className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm">
-          {section("4", "Loose Product Tracking", "Cost and stock are worked out automatically on every bill")}
-          <LooseTrackingSection loose={l} />
-        </section>
-      )}
-
       {/* 3b. Packages */}
       {draft.mode !== "LOOSE" && (
         <section className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm">
-          {section(draft.mode === "BOTH" ? "5" : "3", "Package Sizes", "Each size is its own sellable item with its own pack count")}
+          {section(draft.mode === "BOTH" ? "4" : "3", "Package Sizes", "Each size is its own sellable item with its own pack count")}
           <div className="space-y-2.5">
             {draft.packs.map((p) => {
               const sizeOk = parsePositive(p.size) !== null;
@@ -587,7 +569,7 @@ export default function SellingOptionsEditor({
                       </button>
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-7 gap-2">
                     <div>
                       <label className={pfLabel}>Size *</label>
                       <input type="number" min="0" step="any" placeholder="100" className={`${pfInput} font-bold`} value={p.size}
@@ -613,7 +595,7 @@ export default function SellingOptionsEditor({
                       </select>
                     </div>
                     <div>
-                      <label className={pfLabel}>{p.id ? "Stock (packs)" : "Opening Packs"}</label>
+                      <label className={pfLabel}>{p.id ? "Stock" : "Opening"} (packs)</label>
                       {p.id ? (
                         <div className="w-full rounded-xl border border-[#64B5F6]/40 bg-[#EAF3FF] px-3 py-2.5 text-xs font-black text-black">
                           {Math.round(p.stockBase ?? 0)}
@@ -624,23 +606,18 @@ export default function SellingOptionsEditor({
                       )}
                     </div>
                     <div>
-                      <label className={pfLabel}>Cost / pack (₹)</label>
+                      <label className={pfLabel}>Cost (₹)</label>
                       <input type="number" min="0" step="any" placeholder="0.00" className={pfInput} value={p.cost}
                         onWheel={(e) => e.currentTarget.blur()} onChange={(e) => setPack(p.key, { cost: e.target.value })} />
                     </div>
                     <div>
-                      <label className={pfLabel}>Selling / pack (₹) *</label>
+                      <label className={pfLabel}>Selling (₹) *</label>
                       <input type="number" min="0" step="any" placeholder="0.00" className={`${pfInput} font-bold`} value={p.price}
                         onWheel={(e) => e.currentTarget.blur()} onChange={(e) => setPack(p.key, { price: e.target.value })} />
                     </div>
-                    <div className="col-span-2 sm:col-span-3">
-                      <label className={pfLabel}>Name (optional)</label>
-                      <input type="text" placeholder="Shown instead of the size, e.g. Gift Box" className={pfInput} value={p.label}
-                        onChange={(e) => setPack(p.key, { label: e.target.value })} />
-                    </div>
-                    <div className="col-span-2 sm:col-span-3">
-                      <label className={pfLabel}>Low Stock Alert (packs)</label>
-                      <input type="number" min="0" step="1" placeholder="0" className={pfInput} value={p.alert}
+                    <div>
+                      <label className={pfLabel}>Low Stock</label>
+                      <input type="number" min="0" step="1" placeholder="0" className={`${pfInput} py-2`} value={p.alert}
                         onWheel={(e) => e.currentTarget.blur()} onChange={(e) => setPack(p.key, { alert: e.target.value })} />
                     </div>
                   </div>

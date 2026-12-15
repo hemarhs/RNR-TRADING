@@ -5,6 +5,7 @@ import { dbStore } from "@/lib/dbStore";
 import type { ShopPrefs } from "@/lib/shopPrefs";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 import { validateCoupon } from "@/lib/services/couponService";
+import { clearRoleCookie, currentRole, setRoleCookie } from "@/lib/session";
 import { Product, ProductVariant, OrderWithRelations, CartItem, Expense, PaymentMode, Category, AdvanceOrderWithRelations, AdvanceOrderStatus, StockItemInput, StockAdjustType } from "@/lib/types";
 
 // Helper to serialize Date objects from Postgres to strings
@@ -53,7 +54,13 @@ async function roleForPasscode(entered: string): Promise<"staff" | "admin" | nul
 
 export async function verifyPasscode(enteredPasscode: string): Promise<{ success: boolean; role?: 'staff' | 'admin' }> {
   const role = await roleForPasscode(enteredPasscode);
+  if (role) await setRoleCookie(role);
   return role ? { success: true, role } : { success: false };
+}
+
+/** Logging out also drops the signed role cookie. */
+export async function endSession(): Promise<void> {
+  await clearRoleCookie();
 }
 
 /** Changes the admin or staff passcode. The current ADMIN passcode must be supplied. */
@@ -365,74 +372,21 @@ export async function submitOrder(payload: {
 }
 
 export async function removeOrder(id: string, actor?: string | null): Promise<{ error?: string }> {
+  // Only admin may delete bills (including outstanding credits). Checked here on the server from the
+  // signed login cookie, so hiding the button is not the only guard.
+  const role = await currentRole();
+  if (role !== "admin") {
+    return {
+      error: role === "staff"
+        ? "Only admin can delete bills. Staff can view outstanding credits but not delete them."
+        : "Please log out and log in again as admin to delete bills.",
+    };
+  }
   try {
-    await dbStore.deleteOrder(id, actor);
+    await dbStore.deleteOrder(id, actor || role);
     return {};
   } catch (e) {
     return { error: (e as Error)?.message || 'The database rejected the delete.' };
-  }
-}
-
-/** One loose sale (or return) as the Loose Product Tracking page shows it. */
-export type LooseTrackingRow = {
-  id: string;
-  created_at: string;
-  kind: 'SALE' | 'RETURN';
-  invoice_no: string | null;
-  product_id: string | null;
-  stock_item_id: string | null;
-  product_name: string | null;
-  unit: string;
-  qty_base: number;
-  pricing_mode: string | null;
-  tier_qty_base: number | null;
-  units_sold: number | null;
-  unit_price: number | null;
-  revenue: number;
-  cost_per_unit: number;
-  cost_amount: number;
-  gross_profit: number;
-  stock_after: number | null;
-  actor: string | null;
-  reversed_at: string | null;
-  reversed_by: string | null;
-  reverse_reason: string | null;
-};
-
-export async function fetchLooseTracking(range: { from?: string | null; to?: string | null; stockItemId?: string | null }): Promise<{ rows: LooseTrackingRow[]; error?: string; opening?: number | null }> {
-  try {
-    const { rows, error, opening } = await dbStore.listLooseTracking(range);
-    const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
-    return {
-      error,
-      opening: opening ?? null,
-      rows: rows.map((r: any) => ({
-        id: String(r.id),
-        created_at: r.created_at,
-        kind: r.kind === 'RETURN' ? 'RETURN' : 'SALE',
-        invoice_no: r.invoice_no || null,
-        product_id: r.product_id ? String(r.product_id) : null,
-        stock_item_id: r.stock_item_id ? String(r.stock_item_id) : null,
-        product_name: r.product_name || null,
-        unit: String(r.unit || 'kg'),
-        qty_base: Number(r.qty_base) || 0,
-        pricing_mode: r.pricing_mode || null,
-        tier_qty_base: num(r.tier_qty_base),
-        units_sold: num(r.units_sold),
-        unit_price: num(r.unit_price),
-        revenue: Number(r.revenue) || 0,
-        cost_per_unit: Number(r.cost_per_unit) || 0,
-        cost_amount: Number(r.cost_amount) || 0,
-        gross_profit: Number(r.gross_profit) || 0,
-        stock_after: num(r.stock_after),
-        actor: r.actor || null,
-        reversed_at: r.reversed_at || null,
-        reversed_by: r.reversed_by || null,
-        reverse_reason: r.reverse_reason || null,
-      })),
-    };
-  } catch (e) {
-    return { rows: [], error: (e as Error)?.message || 'Could not load loose sales.' };
   }
 }
 

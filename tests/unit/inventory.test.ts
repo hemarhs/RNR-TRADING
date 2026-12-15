@@ -18,9 +18,7 @@ import {
   lineRateSuffix,
   cartRequirements,
   soldQtyCaption,
-  defaultFixedStep,
-  fitFixedStep,
-  generateFixedQuantities,
+  priceRowsToTiers,
   fixedPriceSummary,
   parsePositive,
   normalizeUnit,
@@ -109,26 +107,23 @@ test('input parsing refuses blank, zero and negative quantities', () => {
   assert.equal(normalizeUnit('Litre'), 'l');
 });
 
-test('fixed loose prices: quantities follow the unit and never pass the stock', () => {
-  // 100 g opening in g -> 10 g steps -> 10 g ... 100 g
-  assert.equal(defaultFixedStep('g'), 10_000);
-  assert.deepEqual(generateFixedQuantities(toBase(100, 'g'), defaultFixedStep('g')), [10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map((g) => g * 1000));
-  // 10 kg in kg -> 1 kg steps -> 1 kg ... 10 kg; 20 kg -> 20 rows
-  assert.equal(defaultFixedStep('kg'), 1_000_000);
-  const kg = generateFixedQuantities(toBase(10, 'kg'), defaultFixedStep('kg'));
-  assert.deepEqual(kg, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((k) => k * 1_000_000));
-  assert.equal(generateFixedQuantities(toBase(20, 'kg'), defaultFixedStep('kg')).length, 20);
-  // 5 L in L -> 1 L ... 5 L
-  assert.deepEqual(generateFixedQuantities(toBase(5, 'l'), defaultFixedStep('l')), [1000, 2000, 3000, 4000, 5000]);
-  // 95 g in 10 g steps stops at 90 g (never above the stock)
-  assert.deepEqual(generateFixedQuantities(95_000, 10_000).slice(-1), [90_000]);
-  // stock smaller than the step: 0.5 kg falls back to 100 g steps, 0.25 L to 50 ml
-  assert.equal(fitFixedStep(toBase(0.5, 'kg'), defaultFixedStep('kg'), 'WEIGHT'), 100_000);
-  assert.equal(fitFixedStep(toBase(0.25, 'l'), defaultFixedStep('l'), 'VOLUME'), 50);
-  assert.equal(fitFixedStep(toBase(10, 'kg'), defaultFixedStep('kg'), 'WEIGHT'), 1_000_000);
-  // capped at the row limit and empty for no stock
-  assert.equal(generateFixedQuantities(1_000_000_000, 1_000, 50).length, 50);
-  assert.deepEqual(generateFixedQuantities(0, 10_000), []);
+test('fixed loose prices: typed quantity + price rows', () => {
+  // kg rows: 1 kg = 700, 2 kg = 1300 (stored in mg), blank rows skipped, sorted
+  const kg = priceRowsToTiers([{ qty: '2', price: '1300' }, { qty: '1', price: '700' }, { qty: '', price: '' }], 'kg');
+  assert.deepEqual(kg.tiers, [{ qty_base: 1_000_000, price: 700 }, { qty_base: 2_000_000, price: 1300 }]);
+  // g rows and 0.5 kg = 500 g
+  assert.deepEqual(priceRowsToTiers([{ qty: '100', price: '80' }], 'g').tiers, [{ qty_base: 100_000, price: 80 }]);
+  assert.deepEqual(priceRowsToTiers([{ qty: '0.5', price: '360' }], 'kg').tiers, [{ qty_base: 500_000, price: 360 }]);
+  // ml / L
+  assert.deepEqual(priceRowsToTiers([{ qty: '250', price: '90' }], 'ml').tiers, [{ qty_base: 250, price: 90 }]);
+  assert.deepEqual(priceRowsToTiers([{ qty: '1', price: '300' }], 'l').tiers, [{ qty_base: 1000, price: 300 }]);
+  // invalid: duplicate, zero, negative, half-filled, text
+  assert.match(priceRowsToTiers([{ qty: '1', price: '700' }, { qty: '1', price: '650' }], 'kg').error || '', /twice/);
+  assert.match(priceRowsToTiers([{ qty: '0', price: '700' }], 'kg').error || '', /above 0/);
+  assert.match(priceRowsToTiers([{ qty: '1', price: '-5' }], 'kg').error || '', /more than/);
+  assert.match(priceRowsToTiers([{ qty: '1', price: '' }], 'kg').error || '', /selling price/);
+  assert.match(priceRowsToTiers([{ qty: 'abc', price: '10' }], 'kg').error || '', /number/);
+  assert.deepEqual(priceRowsToTiers([], 'kg').tiers, []);
 });
 
 test('fixed loose prices: bill line text and stock needed', () => {

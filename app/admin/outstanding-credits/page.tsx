@@ -28,6 +28,7 @@ import { ORDER_STATUS, CREDIT_STATUS, STATUS } from "@/lib/orderStatus";
 import { formatINR } from "@/lib/money";
 import { normalizeOrder, waLink, formatDDMMYYYY } from "@/lib/normalizeOrder";
 import { isUuid } from "@/lib/ids";
+import { removeOrder } from "@/app/pos/actions";
 import { toast } from "@/lib/toast";
 import { completeOrder, type SettlementPayment } from "@/lib/completeOrder";
 import CreditDueNotifier from "@/app/components/CreditDueNotifier";
@@ -228,18 +229,10 @@ export default function AdminOutstandingCreditsPage() {
     }
     if (!window.confirm("Are you sure you want to delete this credit invoice? This cannot be undone.")) return;
     try {
-      // 1. Delete child rows first
-      await supabase.from("order_items").delete().eq("order_id", orderId);
-
-      // 2. Delete parent order row
-      const { data, error } = await supabase
-        .from("orders")
-        .delete()
-        .eq("id", orderId)
-        .select("id");
-
-      if (error || !data || data.length === 0) {
-        toast.error(error?.message ?? "Delete blocked (0 rows affected, check RLS DELETE policy)");
+      // Same server-checked delete as the POS: admin only, and the bill's stock is put back.
+      const res = await removeOrder(orderId);
+      if (res?.error) {
+        toast.error(res.error);
         return;
       }
 

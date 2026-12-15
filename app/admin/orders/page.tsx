@@ -168,26 +168,11 @@ export default function AdminOrdersPage() {
   const handleDeleteOrder = async (orderId: string, invoiceNo?: string) => {
     if (!window.confirm("Delete this invoice permanently? This cannot be undone.")) return;
     try {
-      // 1. Delete child rows first (order_items)
-      await supabase.from("order_items").delete().eq("order_id", orderId);
-
-      // 2. Delete genuine order row targeting exact primary key
-      const { data, error } = await supabase
-        .from("orders")
-        .delete()
-        .eq("id", orderId)
-        .select("id");
-
-      if (error || !data || data.length === 0) {
-        const errorMsg = error?.message ?? "Delete blocked (0 rows affected, check RLS)";
-        console.error("Order deletion failed:", errorMsg);
-        alert(`Failed to delete invoice: ${errorMsg}`);
+      // Same server-checked delete as the POS: admin only, and the bill's stock is put back.
+      const res = await removeOrder(invoiceNo || orderId);
+      if (res?.error) {
+        alert(`Failed to delete invoice: ${res.error}`);
         return;
-      }
-
-      // Also clean up advance_orders record if linked
-      if (invoiceNo) {
-        await supabase.from("advance_orders").delete().eq("deposit_id", invoiceNo);
       }
 
       // 3. Update local state ONLY after confirmed success, then refresh router
