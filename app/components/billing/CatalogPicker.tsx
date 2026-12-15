@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { Check, ChevronDown, Plus, Search, X } from "lucide-react";
+import { Check, ChevronDown, Minus, Plus, Search, X } from "lucide-react";
 import type { PriceTier } from "@/lib/types";
 import { formatBaseQty, measureOf, type Unit } from "@/lib/inventory";
 
@@ -27,7 +27,7 @@ export type PickerEntry = {
 export type PickedItem = { entry: PickerEntry; tier?: PriceTier; qty: number };
 
 const money = (n: number) => `₹${Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const MAX_QTY_OPTIONS = 50;
+const MAX_QTY = 9999;
 
 /** How many of a choice the stock allows (null = no limit known). */
 function maxCount(e: PickerEntry, tier?: PriceTier): number | null {
@@ -36,20 +36,48 @@ function maxCount(e: PickerEntry, tier?: PriceTier): number | null {
   return null;
 }
 
-function QtySelect({ value, max, onChange, label }: { value: number; max: number | null; onChange: (n: number) => void; label: string }) {
-  const top = Math.max(1, Math.min(max ?? MAX_QTY_OPTIONS, MAX_QTY_OPTIONS));
+/** Compact [–] [n] [+] quantity counter. The number can also be typed; it never goes below 1 or above stock. */
+function QtyCounter({ value, max, onChange, label }: { value: number; max: number | null; onChange: (n: number) => void; label: string }) {
+  const top = Math.max(1, max ?? MAX_QTY);
+  const [draft, setDraft] = useState<string | null>(null); // text while the cashier is typing
+  const clamp = (n: number) => Math.min(top, Math.max(1, Math.floor(n)));
+  const commit = (text: string) => {
+    const n = Number(text);
+    if (text.trim() !== "" && Number.isFinite(n) && n >= 1) onChange(clamp(n));
+    setDraft(null); // empty, 0 or invalid: fall back to the last good quantity
+  };
+  const btn =
+    "flex h-8 w-8 items-center justify-center text-base font-black text-[#0D47A1] hover:bg-[#EAF3FF] disabled:cursor-not-allowed disabled:text-black/30 disabled:hover:bg-transparent cursor-pointer";
   return (
-    <select
-      aria-label={label}
-      value={value}
-      onChange={(e) => onChange(Number(e.target.value))}
+    <div
       onClick={(e) => e.stopPropagation()}
-      className="w-16 shrink-0 rounded-lg border border-black/15 bg-white px-1.5 py-1 text-xs font-black text-black focus:border-[#64B5F6] focus:outline-none cursor-pointer"
+      className="flex shrink-0 items-center overflow-hidden rounded-lg border border-black/15 bg-white"
     >
-      {Array.from({ length: top }, (_, i) => i + 1).map((n) => (
-        <option key={n} value={n}>{n}</option>
-      ))}
-    </select>
+      <button type="button" aria-label={`Decrease ${label}`} disabled={value <= 1} onClick={() => onChange(clamp(value - 1))} className={btn}>
+        <Minus className="h-3.5 w-3.5" />
+      </button>
+      <input
+        type="text"
+        inputMode="numeric"
+        aria-label={label}
+        value={draft ?? String(value)}
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => {
+          const text = e.target.value.replace(/[^0-9]/g, "");
+          setDraft(text);
+          const n = Number(text);
+          if (text !== "" && n >= 1) onChange(clamp(n)); // update totals as they type
+        }}
+        onBlur={(e) => commit(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+        }}
+        className="h-8 w-10 border-x border-black/15 bg-white text-center text-sm font-black text-black focus:bg-[#F7FAFF] focus:outline-none"
+      />
+      <button type="button" aria-label={`Increase ${label}`} disabled={value >= top} onClick={() => onChange(clamp(value + 1))} className={btn}>
+        <Plus className="h-3.5 w-3.5" />
+      </button>
+    </div>
   );
 }
 
@@ -233,7 +261,7 @@ export default function CatalogPicker({
                               {disabled && <span className="block text-[10px] font-semibold text-[#DC2626]">Not enough stock</span>}
                             </span>
                             <span className="shrink-0 text-xs font-black text-[#0D47A1]">{money(t.price)}</span>
-                            {!disabled && <QtySelect value={sel?.qty ?? 1} max={max} label={`Quantity of ${size}`} onChange={(n) => setQty(e, t, n)} />}
+                            {!disabled && <QtyCounter value={sel?.qty ?? 1} max={max} label={`Quantity of ${size}`} onChange={(n) => setQty(e, t, n)} />}
                           </div>
                         );
                       })}
@@ -261,8 +289,8 @@ export default function CatalogPicker({
               >
                 <Tick on={Boolean(sel)} disabled={disabled} />
                 <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-1.5">
-                    <span className="truncate text-sm font-black text-black">{e.name}</span>
+                  <span className="flex flex-wrap items-center gap-x-1.5">
+                    <span className="break-words text-sm font-black leading-tight text-black">{e.name}</span>
                     {e.sellType && (
                       <span className={`shrink-0 rounded px-1.5 py-0.5 text-[8px] font-black uppercase tracking-wider ${looseWeighed ? "bg-[#DCFCE7] text-[#166534]" : "bg-[#EAF3FF] text-[#0A3780]"}`}>
                         {looseWeighed ? "Loose" : "Pack"}
@@ -277,7 +305,7 @@ export default function CatalogPicker({
                   </span>
                   {looseWeighed && <span className="block text-[10px] font-semibold text-black/65">Weight is typed on the bill</span>}
                 </span>
-                {!disabled && !looseWeighed && <QtySelect value={sel?.qty ?? 1} max={max} label={`Quantity of ${e.name}`} onChange={(n) => setQty(e, undefined, n)} />}
+                {!disabled && !looseWeighed && <QtyCounter value={sel?.qty ?? 1} max={max} label={`Quantity of ${e.name}`} onChange={(n) => setQty(e, undefined, n)} />}
               </div>
             );
           })}
