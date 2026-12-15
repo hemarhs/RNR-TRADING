@@ -9369,6 +9369,19 @@ export default function POSBilling() {
                                   <span className="text-right">
                                     <span className="block font-black text-[#0D47A1]">{r.price}</span>
                                     {r.stock && <span className={`block text-[11px] font-black ${r.stockTone}`}>{r.stock}</span>}
+                                    {r.pack && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setAdjustVariantId(r.pack!.id);
+                                          setAdjustProduct(p);
+                                        }}
+                                        aria-label={`Adjust stock of ${r.name}`}
+                                        className="mt-1 inline-flex items-center gap-1 rounded-md bg-[#64B5F6]/15 px-2 py-1 text-[9px] font-black uppercase tracking-wider text-[#0A3780] cursor-pointer"
+                                      >
+                                        <SlidersHorizontal className="h-3 w-3" /> Adjust Stock
+                                      </button>
+                                    )}
                                   </span>
                                 </div>
                               ))}
@@ -9581,6 +9594,18 @@ export default function POSBilling() {
                                 </td>
                                 <td className="px-4 py-2.5 text-right">
                                   {r.pack && (
+                                    <div className="flex items-center justify-end gap-1.5">
+                                    <button
+                                      onClick={() => {
+                                        setAdjustVariantId(r.pack!.id);
+                                        setAdjustProduct(p);
+                                      }}
+                                      title={`Adjust stock of ${r.name} only`}
+                                      aria-label={`Adjust stock of ${r.name}`}
+                                      className="inline-flex items-center gap-1 rounded-lg bg-[#64B5F6]/15 px-2 py-1.5 text-[9px] font-black uppercase tracking-wider text-[#0A3780] hover:bg-[#64B5F6]/30 cursor-pointer"
+                                    >
+                                      <SlidersHorizontal className="h-3.5 w-3.5" /> Adjust Stock
+                                    </button>
                                     <button
                                       onClick={() => {
                                         setBarcodeForProductId(`${p.id}::${r.pack!.id}`);
@@ -9591,6 +9616,7 @@ export default function POSBilling() {
                                     >
                                       <ScanBarcode className="h-3.5 w-3.5" /> {r.pack.barcode ? "Barcode" : "Create"}
                                     </button>
+                                    </div>
                                   )}
                                 </td>
                               </tr>
@@ -9957,6 +9983,7 @@ export default function POSBilling() {
           isOpen={!!adjustProduct}
           product={adjustProduct}
           initialVariantId={adjustVariantId}
+          lockVariant={Boolean(adjustVariantId)}
           actor={role}
           onClose={() => {
             setAdjustProduct(null);
