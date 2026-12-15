@@ -1,6 +1,5 @@
-import { BRAND_EN, GOOGLE_REVIEW_LINK, INSTAGRAM_PROFILE_LINK } from './brand'
+import { BRAND_EN, INSTAGRAM_PROFILE_LINK } from './brand'
 
-const STAR = String.fromCodePoint(0x2b50) // ⭐
 const CAMERA = String.fromCodePoint(0x1f4f8) // 📸
 const RECEIPT = String.fromCodePoint(0x1f9fe) // 🧾
 
@@ -37,7 +36,6 @@ export function buildCustomerMessage(opts: {
     '',
     'We truly appreciate your purchase and would love to hear about your shopping experience.',
     '',
-    `${STAR} Google Review: ${GOOGLE_REVIEW_LINK}`,
     `${CAMERA} Follow us on Instagram: ${INSTAGRAM_PROFILE_LINK}`,
     '',
     `Thank you for choosing ${shop}!`,

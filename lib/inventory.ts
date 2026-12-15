@@ -280,59 +280,40 @@ export function cartRequirements(
 
 
 // ---------------------------------------------------------------------------
-// Fixed loose prices: a list of set quantities (10 g, 20 g, ...) each with its own price.
+// Fixed loose prices: rows the admin types (quantity in the item's unit + its own price).
 // ---------------------------------------------------------------------------
 
-/** Step sizes offered for the fixed-price list, in base units (mg / ml). */
-export const FIXED_STEPS: Record<'WEIGHT' | 'VOLUME', number[]> = {
-  WEIGHT: [100, 1_000, 5_000, 10_000, 25_000, 50_000, 100_000, 250_000, 500_000, 1_000_000],
-  VOLUME: [1, 5, 10, 25, 50, 100, 250, 500, 1_000],
-};
-
-/** Most rows the fixed-price list generates at once (a bigger step covers more stock). */
-export const MAX_FIXED_ROWS = 100;
-
-/** Default step for a unit: kg -> 1 kg, g -> 10 g, mg -> 100 mg, L -> 1 L, ml -> 10 ml. */
-export function defaultFixedStep(unit: Unit): number {
-  switch (unit) {
-    case 'mg': return 100;
-    case 'g': return 10_000;
-    case 'kg': return 1_000_000;
-    case 'ml': return 10;
-    case 'l': return 1_000;
-    default: return 1;
-  }
-}
+/** One quantity + price row as typed in the product form (quantity in the loose item's unit). */
+export type PriceRowInput = { qty: string; price: string };
 
 /**
- * The step actually used for a stock level: the chosen step, or, when the stock is smaller than
- * that step (0.5 kg with 1 kg steps), a smaller offered step that lists at least 5 sizes.
+ * Checks typed quantity + price rows and turns them into price tiers (quantity in mg / ml).
+ * Fully blank rows are skipped; a half-filled, zero, negative or repeated quantity is an error.
  */
-export function fitFixedStep(availableBase: number, stepBase: number, measure: 'WEIGHT' | 'VOLUME'): number {
-  const avail = Number(availableBase) || 0;
-  if (avail <= 0 || stepBase <= avail + 1e-9) return stepBase;
-  const fits = FIXED_STEPS[measure].filter((st) => st <= avail + 1e-9);
-  if (!fits.length) return stepBase;
-  // Prefer a step that still lists a few sizes (0.5 kg -> 100 g steps: 100 g ... 500 g).
-  const several = fits.filter((st) => avail / st >= 5 - 1e-9);
-  return several.length ? several[several.length - 1] : fits[fits.length - 1];
-}
-
-/**
- * Quantities for the fixed-price list: step, 2 × step, ... never above the available stock,
- * at most MAX_FIXED_ROWS of them. 100 g in steps of 10 g -> 10 g ... 100 g.
- */
-export function generateFixedQuantities(availableBase: number, stepBase: number, maxRows = MAX_FIXED_ROWS): number[] {
-  const avail = Number(availableBase) || 0;
-  const step = Number(stepBase) || 0;
-  if (avail <= 0 || step <= 0) return [];
-  const out: number[] = [];
-  for (let i = 1; i <= maxRows; i++) {
-    const q = roundBase(step * i);
-    if (q > avail + 1e-9) break;
-    out.push(q);
+export function priceRowsToTiers(rows: PriceRowInput[], unit: Unit): { tiers?: { qty_base: number; price: number }[]; error?: string } {
+  const tiers: { qty_base: number; price: number }[] = [];
+  const seen = new Set<number>();
+  const u = unitLabel(unit);
+  for (const [i, r] of rows.entries()) {
+    const qRaw = (r.qty || '').trim();
+    const pRaw = (r.price || '').trim();
+    if (!qRaw && !pRaw) continue;
+    const row = `Row ${i + 1}`;
+    if (!qRaw) return { error: `${row}: enter the quantity (in ${u}).` };
+    if (!pRaw) return { error: `${row}: enter the selling price for ${qRaw} ${u}.` };
+    const q = parsePositive(qRaw);
+    if (q === null) return { error: `${row}: the quantity must be a number above 0.` };
+    const price = parsePositive(pRaw);
+    if (price === null) return { error: `${row}: the selling price must be more than ₹0.` };
+    if (price > 99999999.99) return { error: `${row}: the selling price is above the ₹99,999,999.99 limit.` };
+    const base = toBase(q, unit);
+    if (!(base > 0)) return { error: `${row}: the quantity is too small.` };
+    if (seen.has(base)) return { error: `${formatBaseQty(base, measureOf(unit))} is entered twice. Each quantity can have only one price.` };
+    seen.add(base);
+    tiers.push({ qty_base: base, price: Math.round(price * 100) / 100 });
   }
-  return out;
+  tiers.sort((a, b) => a.qty_base - b.qty_base);
+  return { tiers };
 }
 
 /** "₹15.00 / 200 g" for the smallest fixed quantity, "+N more" when there are more. */

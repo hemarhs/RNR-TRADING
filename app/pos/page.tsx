@@ -80,6 +80,7 @@ import {
   fetchOrderById,
   submitOrder,
   removeOrder,
+  endSession,
   removeProduct,
   saveProductWithOptions,
   fetchExpenses,
@@ -105,11 +106,12 @@ import Coupons from "@/app/components/Coupons";
 import OutstandingCredits from "@/app/components/OutstandingCredits";
 import LowStockAlarmModal from "@/app/components/LowStockAlarmModal";
 import StockAdjustmentModal from "@/app/components/StockAdjustmentModal";
-import StockMovements, { type SnapshotProduct } from "@/app/components/StockMovements";
+import StockMovements from "@/app/components/StockMovements";
 import Birthdays from "@/app/components/Birthdays";
 import UpiPaymentPanel from "@/app/components/UpiPaymentPanel";
 import type { UpiVia } from "@/lib/upi";
 import { CreateBarcodeModal } from "@/app/components/barcode/CreateBarcodeModal";
+import AddItemsPicker, { type PickedItem } from "@/app/components/billing/AddItemsPicker";
 import SellingOptionsEditor, { draftFromVariants, draftToStockItems, emptyOptionsDraft, type OptionsDraft } from "@/app/components/inventory/SellingOptionsEditor";
 import {
   cartRequirements,
@@ -818,6 +820,7 @@ export default function POSBilling() {
   };
 
   const handleLogout = () => {
+    void endSession();
     sessionStorage.removeItem("pos_authorized");
     localStorage.removeItem("pos_authorized");
     sessionStorage.removeItem("pos_role");
@@ -977,6 +980,15 @@ export default function POSBilling() {
 
   const [isSavingCatalog, setIsSavingCatalog] = useState<boolean>(false); // guards Save Product against double-clicks
   const [inventorySearch, setInventorySearch] = useState<string>("");
+  // Inventory rows whose variants are expanded ("Show Variants").
+  const [expandedInventory, setExpandedInventory] = useState<Set<string>>(() => new Set());
+  const toggleInventoryVariants = (id: string) =>
+    setExpandedInventory((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   const [showLowStockOnly, setShowLowStockOnly] = useState<boolean>(false);
   const [inventoryCategoryFilter, setInventoryCategoryFilter] = useState<string>("ALL");
   const [inventoryStockFilter, setInventoryStockFilter] = useState<"ALL" | "IN" | "LOW" | "OUT">("ALL");
@@ -1179,6 +1191,9 @@ export default function POSBilling() {
     ]);
   };
 
+  // "Add Custom Item" picker: several products / variants added to the bill in one go.
+  const [showItemPicker, setShowItemPicker] = useState(false);
+
   const removeItem = (id: string) => {
     setItems(items.filter((item) => item.id !== id));
   };
@@ -1376,6 +1391,58 @@ export default function POSBilling() {
     if (loose) {
       setTimeout(() => document.getElementById(`loose-qty-${rowId}`)?.focus(), 50);
     }
+  };
+
+  /**
+   * Adds the variants ticked in the Add Items picker, one bill line each. Empty rows are filled first.
+   * A variant already on the bill is skipped (change its quantity there) so nothing is added twice by accident.
+   */
+  const addPickedItems = (picks: PickedItem[]) => {
+    const byId = new Map(billingCatalog.map((c) => [c.id, c]));
+    let skipped = 0;
+    {
+      const lines = [...items];
+      const onBill = (stockItemId: string | null | undefined, tierId: string | null | undefined, name: string) =>
+        lines.some((l) =>
+          stockItemId ? l.stock_item_id === stockItemId && (l.price_tier_id || null) === (tierId || null) : !l.stock_item_id && l.name === name && Boolean(name),
+        );
+      for (const { entry, tier } of picks) {
+        const c = byId.get(entry.id);
+        if (!c) continue;
+        if (onBill(c.stockItemId, tier?.id, c.name)) {
+          skipped += 1;
+          continue;
+        }
+        const loose = c.sellType === "LOOSE";
+        const tiers = loose && c.pricingMode === "FIXED" ? [...(c.priceTiers || [])].sort((a, b) => a.qtyBase - b.qtyBase) : [];
+        const base: OrderItem = {
+          id: Math.random().toString(),
+          name: c.name,
+          desc: c.desc || "",
+          product_id: c.productId || c.baseId || c.id,
+          stock_item_id: c.stockItemId || null,
+          sell_type: c.sellType || null,
+          price: Number(c.price) || 0,
+          qty: 1,
+        };
+        let line: OrderItem;
+        if (loose && tier) {
+          line = { ...base, unit: c.unit || "kg", price: Number(tier.price) || 0, qty: 1, price_tier_id: tier.id, tier_qty_base: tier.qtyBase, fixed_tiers: tiers };
+        } else if (loose) {
+          line = { ...base, unit: c.unit || "kg", qty: 0, entry_value: "", entry_unit: c.unit === "kg" ? "g" : c.unit === "l" ? "ml" : (c.unit as Unit) };
+        } else {
+          line = { ...base, unit: c.sellType ? (c.packType || "pack").toLowerCase() : null };
+        }
+        const emptyIdx = lines.findIndex((l) => !l.name.trim() && !l.product_id && !l.stock_item_id && !(Number(l.price) > 0));
+        if (emptyIdx >= 0) lines[emptyIdx] = { ...line, id: lines[emptyIdx].id };
+        else lines.push(line);
+      }
+      setItems(lines);
+    }
+    setShowItemPicker(false);
+    const added = picks.length - skipped;
+    if (skipped > 0) toast.info(`${skipped} item${skipped === 1 ? " is" : "s are"} already on the bill, so ${skipped === 1 ? "it was" : "they were"} not added again. Change the quantity on the bill instead.`);
+    else if (added > 0) toast.success(`${added} item${added === 1 ? "" : "s"} added to the bill.`);
   };
 
   /** Fixed-price loose line: the cashier picked another set quantity; its price comes with it. */
@@ -1723,7 +1790,72 @@ export default function POSBilling() {
       return `₹${Number(v.price ?? p.price ?? 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}`;
     };
     const optionName = (v: ProductVariant) => (v.sellType === "LOOSE" ? "Loose" : v.name);
-    return { options, hasOptions, packOptions, stock, low, isService, status, sellTypes, productCode, optionPrice, optionName };
+
+    // Variants shown under "Show Variants": each fixed loose quantity with its price, and each package size.
+    const money = (n: number) => `₹${Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const hasPacks = packOptions.length > 0;
+    const variantRows: {
+      key: string;
+      name: string;
+      price: string;
+      priceNum: number;
+      stock?: string;
+      stockTone?: string;
+      value?: number;
+      status?: { label: string; cls: string };
+      pack?: ProductVariant;
+    }[] = [];
+    for (const v of options) {
+      const unit = (v.unit || (v.sellType === "LOOSE" ? "kg" : "piece")) as Unit;
+      if (v.sellType === "LOOSE" && v.pricingMode === "FIXED" && v.priceTiers?.length) {
+        [...v.priceTiers]
+          .sort((a, b) => a.qtyBase - b.qtyBase)
+          .forEach((t) =>
+            variantRows.push({
+              key: `${v.id}:${t.id}`,
+              name: `${hasPacks ? "Loose · " : ""}${formatBaseQty(t.qtyBase, measureOf(unit))}`,
+              price: money(t.price),
+              priceNum: Number(t.price) || 0,
+            }),
+          );
+      } else if (v.sellType === "LOOSE") {
+        variantRows.push({ key: v.id, name: "Loose", price: optionPrice(v), priceNum: Number(v.price) || 0 });
+      } else {
+        const out = (v.stockBase ?? v.stock) <= 0;
+        const vLow = optionIsLow(p, v);
+        variantRows.push({
+          key: v.id,
+          name: optionName(v),
+          price: optionPrice(v),
+          priceNum: variantPrice(p, v),
+          stock: optionStockLabel(v),
+          stockTone: out ? "text-[#DC2626]" : vLow ? "text-[#B45309]" : "text-black",
+          value: Math.max(0, v.stock) * variantPrice(p, v),
+          status: out
+            ? { label: "Out of Stock", cls: "bg-[#FEE2E2] text-[#B91C1C] border-[#DC2626]/30" }
+            : vLow
+              ? { label: "Low Stock", cls: "bg-[#FEF3C7] text-[#92400E] border-[#F59E0B]/40" }
+              : { label: "In Stock", cls: "bg-[#DCFCE7] text-[#166534] border-[#16A34A]/40" },
+          pack: v,
+        });
+      }
+    }
+    const showVariants = variantRows.length > 1;
+    // Collapsed product row: one stock figure per kind (loose by weight / volume, packs as a count).
+    const looseOpt = options.find((v) => v.sellType === "LOOSE");
+    const packTotal = packOptions.reduce((n, v) => n + Math.max(0, Math.round(v.stockBase ?? v.stock)), 0);
+    const stockSummary = [
+      looseOpt ? `${hasPacks ? "Loose " : ""}${optionStockLabel(looseOpt)}` : "",
+      hasPacks ? `${packTotal} pack${packTotal === 1 ? "" : "s"}` : "",
+    ].filter(Boolean);
+    const prices = variantRows.map((r) => r.priceNum).filter((n) => n > 0);
+    const short = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+    const priceSummary = prices.length
+      ? Math.min(...prices) === Math.max(...prices)
+        ? money(prices[0])
+        : `${short(Math.min(...prices))} – ${short(Math.max(...prices))}`
+      : "—";
+    return { options, hasOptions, packOptions, stock, low, isService, status, sellTypes, productCode, optionPrice, optionName, variantRows, showVariants, stockSummary, priceSummary };
   };
 
   const productRange = (p: CatalogItem, kind: "price" | "cost") => {
@@ -3960,7 +4092,7 @@ export default function POSBilling() {
       alert("No advance orders to export for the current filters.");
       return;
     }
-    const headers = ["Deposit ID", "Date", "Customer", "Phone", "Total", "Paid", "Balance", "Delivery", "Status", "Items"];
+    const headers = ["Deposit ID", "Date", "Customer", "Phone", "Total", "Paid", "Balance", "Expected Due Date", "Status", "Items"];
     const rows = filteredAdvanceOrders.map((a) => {
       const t = calculateOrderTotals({ ...a, status: a.status === "COMPLETED" ? "PENDING" : a.status, credit_status: undefined } as any);
       return [
@@ -3992,7 +4124,7 @@ export default function POSBilling() {
     setAdvanceOrders((prev) => prev.map((x) => (x.id === a.id ? { ...x, delivery_date: date } : x)));
     const res = await setAdvanceDeliveryDate(a.id, date);
     if (!res.success) {
-      alert(res.error || "Could not change the delivery date.");
+      alert(res.error || "Could not change the due date.");
       void fetchData();
     }
   };
@@ -4340,7 +4472,7 @@ export default function POSBilling() {
 
               {/* Visibility */}
               <section className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm flex items-center justify-between gap-3">
-                {section(optionsDraft.mode === "BOTH" ? "6" : optionsDraft.mode === "LOOSE" ? "5" : "4", "Show In Billing Panel", "Turn off to hide the whole product from billing (it stays in Inventory)")}
+                {section(optionsDraft.mode === "BOTH" ? "5" : "4", "Show In Billing Panel", "Turn off to hide the whole product from billing (it stays in Inventory)")}
                 <button
                   type="button"
                   role="switch"
@@ -4475,7 +4607,7 @@ export default function POSBilling() {
               <History className="w-5 h-5 shrink-0" />
               Order History
             </button>
-            {role === "admin" && (
+            {(role === "admin" || role === "staff") && (
               <button
                 onClick={() => {
                   setActiveTab("outstanding_credits");
@@ -5147,7 +5279,7 @@ export default function POSBilling() {
                           Add To Catalog
                         </button>
                         <button
-                          onClick={addItem}
+                          onClick={() => setShowItemPicker(true)}
                           className="text-[10px] font-bold text-shop bg-[#64B5F6]/5 hover:bg-[#64B5F6]/10 border border-[#64B5F6]/20 px-4 py-2 rounded-lg uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
                         >
                           <Plus className="w-3.5 h-3.5" /> Add Custom Item
@@ -5308,22 +5440,6 @@ export default function POSBilling() {
                                                 )}
                                               </button>
                                               <div className="flex shrink-0">
-                                                <button
-                                                  onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    openEditCatalog(
-                                                      catalog.find(
-                                                        (c) => c.id === (catItem.baseId ?? catItem.id),
-                                                      ) ?? catItem,
-                                                      item.id,
-                                                    );
-                                                    setActiveCatalogRowId(null);
-                                                  }}
-                                                  className="px-3 py-2.5 text-[#000000] hover:text-shop transition-colors cursor-pointer"
-                                                  title="Edit item"
-                                                >
-                                                  <Pencil className="w-4 h-4" />
-                                                </button>
                                                 <button
                                                   onClick={(e) => {
                                                     e.stopPropagation();
@@ -6140,7 +6256,7 @@ export default function POSBilling() {
                 </div>
 
                 <div>
-                  <label className="block text-[10px] font-bold text-[#000000] uppercase tracking-wider mb-1.5">Expected Delivery Date</label>
+                  <label className="block text-[10px] font-bold text-[#000000] uppercase tracking-wider mb-1.5">Expected Due Date</label>
                   <DateParts
                     value={advDeliveryDate}
                     onChange={(v: string) => setAdvDeliveryDate(v)}
@@ -6458,7 +6574,7 @@ export default function POSBilling() {
                   </div>
 
                   {selectedAdvance.delivery_date && (
-                    <p className="text-[11px] font-bold text-[#546E7A]"><Calendar className="w-3 h-3 inline mr-1" />Delivery: {new Date(selectedAdvance.delivery_date).toLocaleDateString()}</p>
+                    <p className="text-[11px] font-bold text-[#546E7A]"><Calendar className="w-3 h-3 inline mr-1" />Expected Due Date: {new Date(selectedAdvance.delivery_date).toLocaleDateString()}</p>
                   )}
                   {selectedAdvance.notes && (
                     <div className="bg-[#FEF9C3] border border-[#EAB308]/30 rounded-lg p-2.5 text-[11px] text-[#78350F]">
@@ -6616,7 +6732,7 @@ export default function POSBilling() {
                 <span>Customer Name</span>
                 <span>Mobile Number</span>
                 <span>Total Due</span>
-                <span>Delivery</span>
+                <span>Due Date</span>
                 <span className="text-right">Status</span>
               </div>
               {filteredAdvanceOrders.length === 0 ? (
@@ -6649,7 +6765,7 @@ export default function POSBilling() {
                         <DateParts
                           value={a.delivery_date ? String(a.delivery_date).slice(0, 10) : ""}
                           onChange={(v: string) => changeAdvanceDeliveryDate(a, v)}
-                          title="Expected delivery date"
+                          title="Expected due date"
                           className="w-full max-w-[150px] bg-white border border-black/10 rounded-xl px-2.5 py-2 text-[11px] font-bold text-[#0D47A1] focus:outline-none focus:border-shop cursor-pointer"
                         />
                       </div>
@@ -9183,30 +9299,7 @@ export default function POSBilling() {
 
         {role === "admin" && activeTab === "inventory" && inventoryView === "movements" && (
           <div className="flex-1 max-w-[1400px] mx-auto w-full pb-8 pr-2">
-            <StockMovements
-              products={catalog
-                .filter((p) => p.itemType !== "service" && !p.id.startsWith("default-"))
-                .flatMap((p): SnapshotProduct[] =>
-                  p.variants && p.variants.length > 0
-                    ? p.variants.map((v) => ({
-                        name: p.name,
-                        sku: p.sku,
-                        category: p.category,
-                        option: v.name,
-                        stock: Number(v.stock) || 0,
-                        stockLabel: optionStockLabel(v),
-                        alertLabel: optionAlertLabel(p, v),
-                        status: (Number(v.stockBase ?? v.stock) || 0) <= 0 ? "Out of stock" : optionIsLow(p, v) ? "Low stock" : "In stock",
-                      }))
-                    : [{
-                        name: p.name,
-                        sku: p.sku,
-                        category: p.category,
-                        stock: Number(p.stockQuantity ?? 0),
-                        alertAt: p.lowStockAlert,
-                      }],
-                )}
-            />
+            <StockMovements />
           </div>
         )}
 
@@ -9355,7 +9448,8 @@ export default function POSBilling() {
               {/* Phones: one card per product */}
               <div className="md:hidden space-y-3">
                 {filteredInventory.map((p) => {
-                  const { options, hasOptions, packOptions, stock, isService, status, sellTypes, productCode, optionPrice, optionName } = inventoryRowView(p);
+                  const { options, hasOptions, packOptions, stock, isService, status, sellTypes, optionPrice, optionName, variantRows, showVariants, stockSummary, priceSummary } = inventoryRowView(p);
+                  const open = expandedInventory.has(p.id);
                   return (
                     <div key={p.id} className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm">
                       <div className="flex items-start gap-3">
@@ -9369,7 +9463,6 @@ export default function POSBilling() {
                             <span className={`shrink-0 whitespace-nowrap rounded-lg border px-2 py-0.5 text-[9px] font-black uppercase tracking-wider ${status.cls}`}>{status.label}</span>
                           </div>
                           <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                            {productCode && <span className="font-mono text-[10px] font-bold text-black/65">ID: {productCode}</span>}
                             {sellTypes.map((t) => (
                               <span key={t} className="rounded px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider bg-[#EAF3FF] text-[#0A3780]">{t}</span>
                             ))}
@@ -9380,10 +9473,15 @@ export default function POSBilling() {
                         </div>
                       </div>
                       {!isService && (
-                        <div className="mt-3 divide-y divide-black/5 rounded-xl border border-black/5 bg-[#F7FAFF]">
-                          {hasOptions ? (
+                        <div className="mt-3 rounded-xl border border-black/5 bg-[#F7FAFF] px-3 py-2 text-xs">
+                          {showVariants ? (
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="font-black text-black">{stockSummary.join(" · ")}</span>
+                              <span className="font-black text-[#0D47A1]">{priceSummary}</span>
+                            </div>
+                          ) : hasOptions ? (
                             options.map((v) => (
-                              <div key={v.id} className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
+                              <div key={v.id} className="flex items-center justify-between gap-3">
                                 <span className="font-bold text-black">{optionName(v)}</span>
                                 <span className="text-right">
                                   <span className={`block font-black ${(v.stockBase ?? v.stock) <= 0 ? "text-[#DC2626]" : optionIsLow(p, v) ? "text-[#B45309]" : "text-black"}`}>{optionStockLabel(v)}</span>
@@ -9392,12 +9490,37 @@ export default function POSBilling() {
                               </div>
                             ))
                           ) : (
-                            <div className="flex items-center justify-between px-3 py-2 text-xs">
+                            <div className="flex items-center justify-between">
                               <span className="font-bold text-black">Stock</span>
                               <span className="font-black text-black">{stock}</span>
                             </div>
                           )}
                         </div>
+                      )}
+                      {showVariants && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => toggleInventoryVariants(p.id)}
+                            aria-expanded={open}
+                            className="mt-2 inline-flex items-center gap-1 rounded-md border border-[#64B5F6]/50 bg-white px-2 py-1 text-[9px] font-black uppercase tracking-wider text-[#0A3780] cursor-pointer"
+                          >
+                            {open ? "Hide Variants" : "Show Variants"} <ChevronDown className={`h-3 w-3 transition-transform ${open ? "rotate-180" : ""}`} />
+                          </button>
+                          {open && (
+                            <div className="mt-2 divide-y divide-black/5 rounded-xl border-l-2 border-[#64B5F6] bg-[#F7FAFF]">
+                              {variantRows.map((r) => (
+                                <div key={r.key} className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
+                                  <span className="font-bold text-black">{r.name}</span>
+                                  <span className="text-right">
+                                    <span className="block font-black text-[#0D47A1]">{r.price}</span>
+                                    {r.stock && <span className={`block text-[11px] font-black ${r.stockTone}`}>{r.stock}</span>}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </>
                       )}
                       <div className="mt-3 flex justify-end gap-1.5">
                         <button onClick={() => { setAdjustVariantId(null); setAdjustProduct(p); }} title="Adjust stock" className="flex items-center justify-center w-9 h-9 rounded-lg cursor-pointer bg-[#64B5F6]/15 text-[#0A3780]">
@@ -9441,11 +9564,13 @@ export default function POSBilling() {
                         <th className="px-4 py-4 text-[11px] font-black text-black uppercase tracking-wider text-right">Actions</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-black/5">
+                    <tbody>
                       {filteredInventory.map((p) => {
-                        const { options, hasOptions, packOptions, stock, low, isService, status, sellTypes, productCode, optionPrice, optionName } = inventoryRowView(p);
+                        const { options, hasOptions, packOptions, stock, low, isService, status, sellTypes, optionPrice, variantRows, showVariants, stockSummary, priceSummary } = inventoryRowView(p);
+                        const open = expandedInventory.has(p.id);
                         return (
-                          <tr key={p.id} className="hover:bg-[#F8FAFD] transition-colors align-top">
+                          <React.Fragment key={p.id}>
+                          <tr className={`border-t border-black/5 transition-colors align-middle ${open ? "bg-[#F7FAFF]" : "hover:bg-[#F8FAFD]"}`}>
                             <td className="px-4 py-3.5">
                               <div className="flex items-center gap-3 min-w-0">
                                 {p.imageUrl && (
@@ -9455,7 +9580,9 @@ export default function POSBilling() {
                                 <div className="min-w-0">
                                   <p className="truncate text-sm font-black text-black">{p.name}</p>
                                   <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                                    {productCode && <span className="font-mono text-[10px] font-bold text-black/65">ID: {productCode}</span>}
+                                    {showVariants && (
+                                      <span className="text-[10px] font-bold text-black/65">{variantRows.length} variants</span>
+                                    )}
                                     {sellTypes.map((t) => (
                                       <span key={t} className="rounded px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider bg-[#EAF3FF] text-[#0A3780]">{t}</span>
                                     ))}
@@ -9463,6 +9590,16 @@ export default function POSBilling() {
                                       <span className="rounded px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider bg-black/5 text-black/65">Hidden in billing</span>
                                     )}
                                   </div>
+                                  {showVariants && (
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleInventoryVariants(p.id)}
+                                      aria-expanded={open}
+                                      className="mt-1.5 inline-flex items-center gap-1 rounded-md border border-[#64B5F6]/50 bg-white px-2 py-0.5 text-[9px] font-black uppercase tracking-wider text-[#0A3780] hover:bg-[#EAF3FF] cursor-pointer"
+                                    >
+                                      {open ? "Hide Variants" : "Show Variants"} <ChevronDown className={`h-3 w-3 transition-transform ${open ? "rotate-180" : ""}`} />
+                                    </button>
+                                  )}
                                 </div>
                               </div>
                             </td>
@@ -9472,11 +9609,16 @@ export default function POSBilling() {
                             <td className="px-4 py-3.5 text-right">
                               {isService ? (
                                 <span className="text-xs font-bold text-black/65">—</span>
+                              ) : showVariants ? (
+                                <div className="flex flex-col items-end gap-0.5">
+                                  {stockSummary.map((t) => (
+                                    <span key={t} className={`whitespace-nowrap text-xs font-black ${stock <= 0 ? "text-[#DC2626]" : low ? "text-[#B45309]" : "text-black"}`}>{t}</span>
+                                  ))}
+                                </div>
                               ) : hasOptions ? (
                                 <div className="flex flex-col items-end gap-0.5">
                                   {options.map((v) => (
                                     <span key={v.id} className={`whitespace-nowrap text-xs font-black ${(v.stockBase ?? v.stock) <= 0 ? "text-[#DC2626]" : optionIsLow(p, v) ? "text-[#B45309]" : "text-black"}`}>
-                                      {options.length > 1 && <span className="font-semibold text-black/65">{optionName(v)}: </span>}
                                       {optionStockLabel(v)}
                                     </span>
                                   ))}
@@ -9486,11 +9628,12 @@ export default function POSBilling() {
                               )}
                             </td>
                             <td className="px-4 py-3.5 text-right">
-                              {hasOptions ? (
+                              {showVariants ? (
+                                <span className="whitespace-nowrap text-xs font-black text-[#0D47A1]">{priceSummary}</span>
+                              ) : hasOptions ? (
                                 <div className="flex flex-col items-end gap-0.5">
                                   {options.map((v) => (
                                     <span key={v.id} className="whitespace-nowrap text-xs font-black text-[#0D47A1]">
-                                      {options.length > 1 && <span className="font-semibold text-black/65">{optionName(v)}: </span>}
                                       {optionPrice(v)}
                                     </span>
                                   ))}
@@ -9558,6 +9701,47 @@ export default function POSBilling() {
                               </div>
                             </td>
                           </tr>
+                          {showVariants && open &&
+                            variantRows.map((r) => (
+                              <tr key={r.key} className="bg-[#F7FAFF] align-middle">
+                                <td className="py-2.5 pl-8 pr-4">
+                                  <div className="border-l-2 border-[#64B5F6] pl-3">
+                                    <p className="text-xs font-black text-black">{r.name}</p>
+                                    {r.pack && (
+                                      <p className="font-mono text-[10px] font-bold text-black/65">{r.pack.barcode || "No barcode yet"}</p>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="px-4 py-2.5">
+                                  <span className="text-[9px] font-black uppercase tracking-wider text-black/65">Variant</span>
+                                </td>
+                                <td className={`px-4 py-2.5 text-right text-xs font-black ${r.stockTone || "text-black/65"}`}>{r.stock || "—"}</td>
+                                <td className="px-4 py-2.5 text-right text-xs font-black text-[#0D47A1] whitespace-nowrap">{r.price}</td>
+                                <td className="px-4 py-2.5 text-right text-xs font-black text-black">
+                                  {r.value !== undefined ? `₹${r.value.toLocaleString("en-IN", { maximumFractionDigits: 0 })}` : "—"}
+                                </td>
+                                <td className="px-4 py-2.5">
+                                  {r.status && (
+                                    <span className={`whitespace-nowrap rounded-md border px-2 py-0.5 text-[9px] font-black uppercase tracking-wider ${r.status.cls}`}>{r.status.label}</span>
+                                  )}
+                                </td>
+                                <td className="px-4 py-2.5 text-right">
+                                  {r.pack && (
+                                    <button
+                                      onClick={() => {
+                                        setBarcodeForProductId(`${p.id}::${r.pack!.id}`);
+                                        setShowBarcodeModal(true);
+                                      }}
+                                      title={r.pack.barcode ? "Barcode and labels for this pack" : "Create a barcode for this pack"}
+                                      className="inline-flex items-center gap-1 rounded-lg bg-black/5 px-2 py-1.5 text-[9px] font-black uppercase tracking-wider text-black hover:bg-black/10 cursor-pointer"
+                                    >
+                                      <ScanBarcode className="h-3.5 w-3.5" /> {r.pack.barcode ? "Barcode" : "Create"}
+                                    </button>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </React.Fragment>
                         );
                       })}
                       {filteredInventory.length === 0 && (
@@ -9794,6 +9978,33 @@ export default function POSBilling() {
         )}
 
         {/* BARCODE GENERATOR + off-tab scan prompt */}
+        {showItemPicker && (
+          <AddItemsPicker
+            entries={billingCatalog.map((c) => ({
+              id: c.id,
+              baseId: c.baseId,
+              name: c.name,
+              variantName: c.variantName,
+              productName: catalog.find((p) => p.id === (c.baseId ?? c.id))?.name ?? c.name,
+              category: c.category || "General",
+              sellType: c.sellType,
+              unit: c.unit,
+              price: c.price,
+              priceLabel: c.priceLabel,
+              stockBase: c.stockBase,
+              stockLabel: c.stockLabel,
+              pricingMode: c.pricingMode,
+              priceTiers: c.priceTiers,
+            }))}
+            categories={categories.map((c) => c.name)}
+            onAdd={addPickedItems}
+            onCustom={() => {
+              addItem();
+              setShowItemPicker(false);
+            }}
+            onClose={() => setShowItemPicker(false)}
+          />
+        )}
         {showBarcodeModal && (
           <CreateBarcodeModal
             isOpen={showBarcodeModal}
@@ -9844,7 +10055,7 @@ export default function POSBilling() {
         )}
 
         {/* OUTSTANDING CREDITS TAB */}
-        {role === "admin" && activeTab === "outstanding_credits" && (
+        {(role === "admin" || role === "staff") && activeTab === "outstanding_credits" && (
           <div className="max-w-7xl mx-auto w-full pb-8">
             <OutstandingCredits
               orders={orders as any}
@@ -9868,7 +10079,8 @@ export default function POSBilling() {
                 }
               }}
               onPrintInvoice={(invId) => setPrintModalData({ id: invId, type: "invoice" })}
-              onDeleteOrder={(orderId) => void handleDeleteOrder(orderId)}
+              // Staff can view and settle credits but never delete them (the server refuses it too).
+              onDeleteOrder={role === "admin" ? (orderId) => void handleDeleteOrder(orderId) : undefined}
               onOrdersUpdated={async () => {
                 await fetchData();
               }}
