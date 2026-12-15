@@ -40,6 +40,8 @@ interface StockAdjustmentModalProps {
   } | null;
   /** Opened from one selling option's row: start with it selected. */
   initialVariantId?: string | null;
+  /** Opened from a variant's own Adjust button: only that variant can be adjusted. */
+  lockVariant?: boolean;
   /** Who is making the change (shown in Stock Movements). */
   actor?: string | null;
 }
@@ -71,6 +73,7 @@ export default function StockAdjustmentModal({
   onSuccess,
   product,
   initialVariantId,
+  lockVariant = false,
   actor,
 }: StockAdjustmentModalProps) {
   const options = (product?.variants ?? []).filter((v) => v.sellType);
@@ -214,7 +217,7 @@ export default function StockAdjustmentModal({
             </div>
           </div>
 
-          {options.length > 1 && (
+          {options.length > 1 && !lockVariant && (
             <div>
               <label className="block text-[9px] font-black text-black uppercase tracking-wider mb-1.5">
                 Selling Option <span className="text-[#0D47A1]">*</span>
