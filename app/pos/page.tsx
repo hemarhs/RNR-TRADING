@@ -9377,9 +9377,10 @@ export default function POSBilling() {
                                           setAdjustProduct(p);
                                         }}
                                         aria-label={`Adjust stock of ${r.name}`}
-                                        className="mt-1 inline-flex items-center gap-1 rounded-md bg-[#64B5F6]/15 px-2 py-1 text-[9px] font-black uppercase tracking-wider text-[#0A3780] cursor-pointer"
+                                        title={`Adjust stock of ${r.name} only`}
+                                        className="ml-auto mt-1 flex h-8 w-8 items-center justify-center rounded-lg bg-[#64B5F6]/15 text-[#0A3780] cursor-pointer"
                                       >
-                                        <SlidersHorizontal className="h-3 w-3" /> Adjust Stock
+                                        <SlidersHorizontal className="h-4 w-4" />
                                       </button>
                                     )}
                                   </span>
@@ -9602,9 +9603,9 @@ export default function POSBilling() {
                                       }}
                                       title={`Adjust stock of ${r.name} only`}
                                       aria-label={`Adjust stock of ${r.name}`}
-                                      className="inline-flex items-center gap-1 rounded-lg bg-[#64B5F6]/15 px-2 py-1.5 text-[9px] font-black uppercase tracking-wider text-[#0A3780] hover:bg-[#64B5F6]/30 cursor-pointer"
+                                      className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#64B5F6]/15 text-[#0A3780] hover:bg-[#64B5F6]/30 cursor-pointer"
                                     >
-                                      <SlidersHorizontal className="h-3.5 w-3.5" /> Adjust Stock
+                                      <SlidersHorizontal className="h-4 w-4" />
                                     </button>
                                     <button
                                       onClick={() => {
