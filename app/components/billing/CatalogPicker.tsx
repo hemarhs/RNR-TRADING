@@ -1,0 +1,336 @@
+"use client";
+
+import React, { useMemo, useState } from "react";
+import { Check, ChevronDown, Plus, Search, X } from "lucide-react";
+import type { PriceTier } from "@/lib/types";
+import { formatBaseQty, measureOf, type Unit } from "@/lib/inventory";
+
+/** One billing entry (a product's selling option) as the billing panel lists it. */
+export type PickerEntry = {
+  id: string;
+  baseId?: string;
+  name: string; // "Papaya Powder – Loose", "Turmeric – 100 g Packet"
+  variantName?: string;
+  productName: string;
+  category?: string;
+  sellType?: "LOOSE" | "PACKAGED";
+  unit?: Unit;
+  price?: number;
+  priceLabel?: string;
+  stockBase?: number; // mg / ml for loose, packs for packaged
+  stockLabel?: string;
+  pricingMode?: "PER_UNIT" | "FIXED";
+  priceTiers?: PriceTier[];
+};
+
+/** What the cashier ticked: a selling option, the fixed loose size (if any) and how many. */
+export type PickedItem = { entry: PickerEntry; tier?: PriceTier; qty: number };
+
+const money = (n: number) => `₹${Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const MAX_QTY_OPTIONS = 50;
+
+/** How many of a choice the stock allows (null = no limit known). */
+function maxCount(e: PickerEntry, tier?: PriceTier): number | null {
+  if (tier) return Math.floor((Number(e.stockBase) || 0) / tier.qtyBase + 1e-9);
+  if (e.sellType === "PACKAGED") return Math.floor(Number(e.stockBase) || 0);
+  return null;
+}
+
+function QtySelect({ value, max, onChange, label }: { value: number; max: number | null; onChange: (n: number) => void; label: string }) {
+  const top = Math.max(1, Math.min(max ?? MAX_QTY_OPTIONS, MAX_QTY_OPTIONS));
+  return (
+    <select
+      aria-label={label}
+      value={value}
+      onChange={(e) => onChange(Number(e.target.value))}
+      onClick={(e) => e.stopPropagation()}
+      className="w-16 shrink-0 rounded-lg border border-black/15 bg-white px-1.5 py-1 text-xs font-black text-black focus:border-[#64B5F6] focus:outline-none cursor-pointer"
+    >
+      {Array.from({ length: top }, (_, i) => i + 1).map((n) => (
+        <option key={n} value={n}>{n}</option>
+      ))}
+    </select>
+  );
+}
+
+/**
+ * Billing → Catalog: tick loose sizes (expand the loose product) and packets (tick directly), set a
+ * quantity for each, then add everything to the bill at once. Selections stay while browsing.
+ */
+export default function CatalogPicker({
+  entries,
+  categories,
+  onAdd,
+  onAddToCatalog,
+  onClose,
+}: {
+  entries: PickerEntry[];
+  categories: string[];
+  onAdd: (picks: PickedItem[]) => void;
+  onAddToCatalog?: (name: string) => void;
+  onClose: () => void;
+}) {
+  const [search, setSearch] = useState("");
+  const [category, setCategory] = useState("ALL");
+  const [open, setOpen] = useState<Set<string>>(() => new Set());
+  // key -> selection; insertion order = the order lines go on the bill.
+  const [picked, setPicked] = useState<Map<string, PickedItem>>(() => new Map());
+
+  const list = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return entries.filter(
+      (e) =>
+        (category === "ALL" || (e.category || "General") === category) &&
+        (!q || [e.name, e.productName, e.category].some((f) => (f || "").toLowerCase().includes(q))),
+    );
+  }, [entries, search, category]);
+
+  const keyOf = (e: PickerEntry, tier?: PriceTier) => (tier ? `${e.id}#${tier.id}` : e.id);
+  const toggle = (e: PickerEntry, tier?: PriceTier) =>
+    setPicked((prev) => {
+      const next = new Map(prev);
+      const k = keyOf(e, tier);
+      if (next.has(k)) next.delete(k);
+      else next.set(k, { entry: e, tier, qty: 1 });
+      return next;
+    });
+  const setQty = (e: PickerEntry, tier: PriceTier | undefined, qty: number) =>
+    setPicked((prev) => {
+      const next = new Map(prev);
+      const k = keyOf(e, tier);
+      next.set(k, { entry: e, tier, qty }); // choosing a quantity also selects the line
+      return next;
+    });
+  const toggleOpen = (id: string) =>
+    setOpen((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  const lineName = (p: PickedItem) =>
+    p.tier ? `${p.entry.name} – ${formatBaseQty(p.tier.qtyBase, measureOf((p.entry.unit || "kg") as Unit))}` : p.entry.name;
+  const linePrice = (p: PickedItem) => (p.tier ? Number(p.tier.price) || 0 : Number(p.entry.price) || 0);
+  const weighed = (p: PickedItem) => p.entry.sellType === "LOOSE" && !p.tier; // old per-kg loose: weight typed on the bill
+  const selected = [...picked.values()];
+  const total = selected.reduce((n, p) => n + (weighed(p) ? 0 : linePrice(p) * p.qty), 0);
+
+  const Tick = ({ on, disabled }: { on: boolean; disabled?: boolean }) => (
+    <span
+      aria-hidden
+      className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${on ? "border-[#0D47A1] bg-[#0D47A1] text-white" : disabled ? "border-black/15 bg-black/5" : "border-black/40 bg-white"}`}
+    >
+      {on && <Check className="h-3 w-3" />}
+    </span>
+  );
+
+  return (
+    <div className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4" role="dialog" aria-modal="true" aria-label="Catalog">
+      <div className="flex max-h-[94dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl bg-white shadow-2xl">
+        <div className="flex items-start justify-between gap-3 border-b border-black/10 px-4 py-3">
+          <div>
+            <p className="text-[10px] font-black uppercase tracking-[0.2em] text-[#0D47A1]">Billing</p>
+            <h3 className="text-lg font-black text-black">Catalog</h3>
+            <p className="text-[11px] font-semibold text-black/70">Tick everything the customer is buying, then add it all to the bill.</p>
+          </div>
+          <button onClick={onClose} aria-label="Close" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-black/10 text-black hover:bg-black/5 cursor-pointer">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-[1fr_auto] gap-2 border-b border-black/10 px-3 py-2.5">
+          <label className="relative block">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-black/65" />
+            <input
+              autoFocus
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search catalog items..."
+              className="w-full rounded-lg border border-black/10 bg-white py-2 pl-8 pr-3 text-xs font-semibold text-black focus:border-[#64B5F6] focus:outline-none"
+            />
+          </label>
+          <select
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+            className="rounded-lg border border-black/10 bg-white px-2 py-2 text-xs font-bold text-black focus:border-[#64B5F6] focus:outline-none cursor-pointer"
+            aria-label="Category"
+          >
+            <option value="ALL">All categories</option>
+            {categories.map((c) => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
+        </div>
+
+        <div className="min-h-[8rem] flex-1 overflow-y-auto divide-y divide-black/5">
+          {list.length === 0 && (
+            <div className="p-6 text-center">
+              <p className="text-xs font-semibold text-black/70">No items match &quot;{search}&quot;.</p>
+              {onAddToCatalog && search.trim() && (
+                <button
+                  onClick={() => onAddToCatalog(search.trim())}
+                  className="mt-2 rounded-lg bg-[#64B5F6]/15 px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-[#0A3780] hover:bg-[#64B5F6]/25 cursor-pointer"
+                >
+                  + Add to Catalog
+                </button>
+              )}
+            </div>
+          )}
+          {list.map((e) => {
+            const unit = (e.unit || "kg") as Unit;
+            const tiers = e.sellType === "LOOSE" && e.pricingMode === "FIXED" ? [...(e.priceTiers || [])].sort((a, b) => a.qtyBase - b.qtyBase) : [];
+            const out = e.sellType ? (Number(e.stockBase) || 0) <= 0 : false;
+
+            // Loose sold in set sizes: expand to tick sizes.
+            if (tiers.length > 0) {
+              const isOpen = open.has(e.id) || (search.trim() !== "" && list.length <= 3);
+              const count = tiers.filter((t) => picked.has(keyOf(e, t))).length;
+              return (
+                <div key={e.id}>
+                  <button
+                    type="button"
+                    onClick={() => toggleOpen(e.id)}
+                    aria-expanded={isOpen}
+                    className={`flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left cursor-pointer ${isOpen ? "bg-[#F7FAFF]" : "hover:bg-[#F7FAFF]"}`}
+                  >
+                    <span className="min-w-0">
+                      <span className="flex items-center gap-1.5">
+                        <span className="truncate text-sm font-black text-black">{e.name}</span>
+                        <span className="shrink-0 rounded bg-[#DCFCE7] px-1.5 py-0.5 text-[8px] font-black uppercase tracking-wider text-[#166534]">Loose</span>
+                      </span>
+                      <span className="block text-[11px] font-bold text-[#0D47A1]">
+                        {e.priceLabel || money(e.price || 0)}
+                        <span className={`ml-2 font-semibold ${out ? "text-[#DC2626]" : "text-black/65"}`}>{out ? "Out of stock" : `Stock: ${e.stockLabel || ""}`}</span>
+                      </span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-2">
+                      {count > 0 && <span className="rounded-full bg-[#0D47A1] px-2 py-0.5 text-[10px] font-black text-white">{count}</span>}
+                      <ChevronDown className={`h-4 w-4 text-[#0D47A1] transition-transform ${isOpen ? "rotate-180" : ""}`} />
+                    </span>
+                  </button>
+                  {isOpen && (
+                    <div className="space-y-1 bg-[#F7FAFF] px-4 pb-3">
+                      {tiers.map((t) => {
+                        const k = keyOf(e, t);
+                        const sel = picked.get(k);
+                        const max = maxCount(e, t);
+                        const disabled = (max ?? 1) < 1;
+                        const size = formatBaseQty(t.qtyBase, measureOf(unit));
+                        return (
+                          <div
+                            key={k}
+                            onClick={() => !disabled && toggle(e, t)}
+                            role="checkbox"
+                            aria-checked={Boolean(sel)}
+                            aria-disabled={disabled}
+                            aria-label={`${e.name} ${size}`}
+                            className={`flex items-center gap-3 rounded-lg border px-3 py-1.5 ${disabled ? "cursor-not-allowed border-black/5 bg-white/60 opacity-60" : sel ? "cursor-pointer border-[#0D47A1] bg-[#EAF3FF]" : "cursor-pointer border-black/10 bg-white hover:border-[#64B5F6]"}`}
+                          >
+                            <Tick on={Boolean(sel)} disabled={disabled} />
+                            <span className="min-w-0 flex-1">
+                              <span className="block text-xs font-black text-black">{size}</span>
+                              {disabled && <span className="block text-[10px] font-semibold text-[#DC2626]">Not enough stock</span>}
+                            </span>
+                            <span className="shrink-0 text-xs font-black text-[#0D47A1]">{money(t.price)}</span>
+                            {!disabled && <QtySelect value={sel?.qty ?? 1} max={max} label={`Quantity of ${size}`} onChange={(n) => setQty(e, t, n)} />}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            }
+
+            // Packets (and other items): tick directly, with a quantity.
+            const k = keyOf(e);
+            const sel = picked.get(k);
+            const looseWeighed = e.sellType === "LOOSE";
+            const max = maxCount(e);
+            const disabled = out;
+            return (
+              <div
+                key={e.id}
+                onClick={() => !disabled && toggle(e)}
+                role="checkbox"
+                aria-checked={Boolean(sel)}
+                aria-disabled={disabled}
+                aria-label={e.name}
+                className={`flex items-center gap-3 px-4 py-2.5 ${disabled ? "cursor-not-allowed opacity-60" : sel ? "cursor-pointer bg-[#EAF3FF]" : "cursor-pointer hover:bg-[#F7FAFF]"}`}
+              >
+                <Tick on={Boolean(sel)} disabled={disabled} />
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-1.5">
+                    <span className="truncate text-sm font-black text-black">{e.name}</span>
+                    {e.sellType && (
+                      <span className={`shrink-0 rounded px-1.5 py-0.5 text-[8px] font-black uppercase tracking-wider ${looseWeighed ? "bg-[#DCFCE7] text-[#166534]" : "bg-[#EAF3FF] text-[#0A3780]"}`}>
+                        {looseWeighed ? "Loose" : "Pack"}
+                      </span>
+                    )}
+                  </span>
+                  <span className="block text-[11px] font-bold text-[#0D47A1]">
+                    {e.priceLabel || money(e.price || 0)}
+                    {e.sellType && (
+                      <span className={`ml-2 font-semibold ${out ? "text-[#DC2626]" : "text-black/65"}`}>{out ? "Out of stock" : `Stock: ${e.stockLabel || ""}`}</span>
+                    )}
+                  </span>
+                  {looseWeighed && <span className="block text-[10px] font-semibold text-black/65">Weight is typed on the bill</span>}
+                </span>
+                {!disabled && !looseWeighed && <QtySelect value={sel?.qty ?? 1} max={max} label={`Quantity of ${e.name}`} onChange={(n) => setQty(e, undefined, n)} />}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Selection summary */}
+        <div className="border-t border-black/10 bg-[#F7FAFF] px-4 py-3">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[11px] font-black uppercase tracking-wider text-black">Selected Items: {selected.length}</p>
+            <p className="text-sm font-black text-[#0D47A1]">{money(total)}</p>
+          </div>
+          {selected.length > 0 && (
+            <ul className="mt-1.5 max-h-24 space-y-0.5 overflow-y-auto pr-1">
+              {selected.map((p) => (
+                <li key={keyOf(p.entry, p.tier)} className="flex items-center justify-between gap-2 text-[11px] font-semibold text-black">
+                  <span className="min-w-0 truncate">
+                    {lineName(p)} {weighed(p) ? "(weigh on bill)" : `× ${p.qty}`}
+                  </span>
+                  <span className="flex shrink-0 items-center gap-2">
+                    {!weighed(p) && <span className="font-black">{money(linePrice(p) * p.qty)}</span>}
+                    <button
+                      type="button"
+                      onClick={() => toggle(p.entry, p.tier)}
+                      aria-label={`Remove ${lineName(p)}`}
+                      className="rounded p-0.5 text-black/65 hover:bg-black/5 hover:text-black cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="mt-2.5 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={selected.length === 0}
+              onClick={() => setPicked(new Map())}
+              className="rounded-lg border border-black/10 bg-white px-3 py-2 text-[10px] font-black uppercase tracking-wider text-black hover:bg-black/5 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+            >
+              Clear Selection
+            </button>
+            <button
+              type="button"
+              disabled={selected.length === 0}
+              onClick={() => onAdd(selected)}
+              className="inline-flex items-center gap-1 rounded-lg bg-[#0D47A1] px-4 py-2 text-[10px] font-black uppercase tracking-wider text-white hover:bg-[#0A3780] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" /> Add Selected Items to Bill
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
