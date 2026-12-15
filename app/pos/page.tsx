@@ -111,7 +111,7 @@ import Birthdays from "@/app/components/Birthdays";
 import UpiPaymentPanel from "@/app/components/UpiPaymentPanel";
 import type { UpiVia } from "@/lib/upi";
 import { CreateBarcodeModal } from "@/app/components/barcode/CreateBarcodeModal";
-import AddItemsPicker, { type PickedItem } from "@/app/components/billing/AddItemsPicker";
+import CatalogPicker, { type PickedItem } from "@/app/components/billing/CatalogPicker";
 import SellingOptionsEditor, { draftFromVariants, draftToStockItems, emptyOptionsDraft, type OptionsDraft } from "@/app/components/inventory/SellingOptionsEditor";
 import {
   cartRequirements,
@@ -519,7 +519,6 @@ export default function POSBilling() {
   const [showPasscode, setShowPasscode] = useState<boolean>(false);
   const [isCheckingAuth, setIsCheckingAuth] = useState<boolean>(true);
 
-  const [activeCategory, setActiveCategory] = useState<string>("ALL");
   const [activeTab, setActiveTab] = useState<
     "billing" | "orders" | "analytics" | "inventory" | "expenses" | "advance" | "coupons" | "birthdays" | "outstanding_credits" | "store_settings"
   >("billing");
@@ -1096,10 +1095,6 @@ export default function POSBilling() {
     return normalizeOrder({ id: printModalData.id });
   }, [printModalData, advanceReceipt, selectedAdvance, advanceOrders, completedBillData, orders]);
 
-  const [activeCatalogRowId, setActiveCatalogRowId] = useState<string | null>(
-    null,
-  );
-  const [catalogSearch, setCatalogSearch] = useState("");
   const [catalogTargetRowId, setCatalogTargetRowId] = useState<string | null>(
     null,
   );
@@ -1191,8 +1186,8 @@ export default function POSBilling() {
     ]);
   };
 
-  // "Add Custom Item" picker: several products / variants added to the bill in one go.
-  const [showItemPicker, setShowItemPicker] = useState(false);
+  // Billing → Catalog: several products / sizes picked in one go. Holds the bill row it was opened from.
+  const [catalogPickerRow, setCatalogPickerRow] = useState<string | null>(null);
 
   const removeItem = (id: string) => {
     setItems(items.filter((item) => item.id !== id));
@@ -1394,55 +1389,64 @@ export default function POSBilling() {
   };
 
   /**
-   * Adds the variants ticked in the Add Items picker, one bill line each. Empty rows are filled first.
-   * A variant already on the bill is skipped (change its quantity there) so nothing is added twice by accident.
+   * Adds everything ticked in the Catalog, one bill line per size / packet with its quantity.
+   * The row the Catalog was opened from is filled first, then other empty rows, then new rows.
+   * A size already on the bill gets the new quantity added to it instead of a second line.
    */
-  const addPickedItems = (picks: PickedItem[]) => {
+  const addPickedItems = (picks: PickedItem[], targetRowId?: string | null) => {
     const byId = new Map(billingCatalog.map((c) => [c.id, c]));
-    let skipped = 0;
-    {
-      const lines = [...items];
-      const onBill = (stockItemId: string | null | undefined, tierId: string | null | undefined, name: string) =>
-        lines.some((l) =>
-          stockItemId ? l.stock_item_id === stockItemId && (l.price_tier_id || null) === (tierId || null) : !l.stock_item_id && l.name === name && Boolean(name),
-        );
-      for (const { entry, tier } of picks) {
-        const c = byId.get(entry.id);
-        if (!c) continue;
-        if (onBill(c.stockItemId, tier?.id, c.name)) {
-          skipped += 1;
-          continue;
+    const lines = [...items];
+    let merged = 0;
+    let added = 0;
+    const isEmpty = (l: OrderItem) => !l.name.trim() && !l.product_id && !l.stock_item_id && !(Number(l.price) > 0);
+    for (const { entry, tier, qty } of picks) {
+      const c = byId.get(entry.id);
+      if (!c) continue;
+      const count = Math.max(1, Math.floor(Number(qty) || 1));
+      const loose = c.sellType === "LOOSE";
+      // Same size / packet already on the bill: add to its quantity (old per-kg loose lines are weighed, so left alone).
+      const existing = c.stockItemId
+        ? lines.findIndex((l) => l.stock_item_id === c.stockItemId && (l.price_tier_id || null) === (tier?.id || null))
+        : lines.findIndex((l) => !l.stock_item_id && l.name === c.name);
+      if (existing >= 0) {
+        if (!(loose && !tier)) {
+          lines[existing] = { ...lines[existing], qty: (Number(lines[existing].qty) || 0) + count };
         }
-        const loose = c.sellType === "LOOSE";
-        const tiers = loose && c.pricingMode === "FIXED" ? [...(c.priceTiers || [])].sort((a, b) => a.qtyBase - b.qtyBase) : [];
-        const base: OrderItem = {
-          id: Math.random().toString(),
-          name: c.name,
-          desc: c.desc || "",
-          product_id: c.productId || c.baseId || c.id,
-          stock_item_id: c.stockItemId || null,
-          sell_type: c.sellType || null,
-          price: Number(c.price) || 0,
-          qty: 1,
-        };
-        let line: OrderItem;
-        if (loose && tier) {
-          line = { ...base, unit: c.unit || "kg", price: Number(tier.price) || 0, qty: 1, price_tier_id: tier.id, tier_qty_base: tier.qtyBase, fixed_tiers: tiers };
-        } else if (loose) {
-          line = { ...base, unit: c.unit || "kg", qty: 0, entry_value: "", entry_unit: c.unit === "kg" ? "g" : c.unit === "l" ? "ml" : (c.unit as Unit) };
-        } else {
-          line = { ...base, unit: c.sellType ? (c.packType || "pack").toLowerCase() : null };
-        }
-        const emptyIdx = lines.findIndex((l) => !l.name.trim() && !l.product_id && !l.stock_item_id && !(Number(l.price) > 0));
-        if (emptyIdx >= 0) lines[emptyIdx] = { ...line, id: lines[emptyIdx].id };
-        else lines.push(line);
+        merged += 1;
+        continue;
       }
-      setItems(lines);
+      const tiers = loose && c.pricingMode === "FIXED" ? [...(c.priceTiers || [])].sort((a, b) => a.qtyBase - b.qtyBase) : [];
+      const base: OrderItem = {
+        id: Math.random().toString(),
+        name: c.name,
+        desc: c.desc || "",
+        product_id: c.productId || c.baseId || c.id,
+        stock_item_id: c.stockItemId || null,
+        sell_type: c.sellType || null,
+        price: Number(c.price) || 0,
+        qty: count,
+      };
+      let line: OrderItem;
+      if (loose && tier) {
+        line = { ...base, unit: c.unit || "kg", price: Number(tier.price) || 0, qty: count, price_tier_id: tier.id, tier_qty_base: tier.qtyBase, fixed_tiers: tiers };
+      } else if (loose) {
+        line = { ...base, unit: c.unit || "kg", qty: 0, entry_value: "", entry_unit: c.unit === "kg" ? "g" : c.unit === "l" ? "ml" : (c.unit as Unit) };
+      } else {
+        line = { ...base, unit: c.sellType ? (c.packType || "pack").toLowerCase() : null };
+      }
+      const targetIdx = targetRowId ? lines.findIndex((l) => l.id === targetRowId && isEmpty(l)) : -1;
+      const emptyIdx = targetIdx >= 0 ? targetIdx : lines.findIndex(isEmpty);
+      if (emptyIdx >= 0) lines[emptyIdx] = { ...line, id: lines[emptyIdx].id };
+      else lines.push(line);
+      added += 1;
     }
-    setShowItemPicker(false);
-    const added = picks.length - skipped;
-    if (skipped > 0) toast.info(`${skipped} item${skipped === 1 ? " is" : "s are"} already on the bill, so ${skipped === 1 ? "it was" : "they were"} not added again. Change the quantity on the bill instead.`);
-    else if (added > 0) toast.success(`${added} item${added === 1 ? "" : "s"} added to the bill.`);
+    setItems(lines);
+    setCatalogPickerRow(null);
+    const parts = [
+      added > 0 ? `${added} item${added === 1 ? "" : "s"} added to the bill` : "",
+      merged > 0 ? `${merged} already on the bill (quantity increased)` : "",
+    ].filter(Boolean);
+    if (parts.length) toast.success(`${parts.join(", ")}.`);
   };
 
   /** Fixed-price loose line: the cashier picked another set quantity; its price comes with it. */
@@ -5279,7 +5283,7 @@ export default function POSBilling() {
                           Add To Catalog
                         </button>
                         <button
-                          onClick={() => setShowItemPicker(true)}
+                          onClick={addItem}
                           className="text-[10px] font-bold text-shop bg-[#64B5F6]/5 hover:bg-[#64B5F6]/10 border border-[#64B5F6]/20 px-4 py-2 rounded-lg uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
                         >
                           <Plus className="w-3.5 h-3.5" /> Add Custom Item
@@ -5327,163 +5331,13 @@ export default function POSBilling() {
                                 }
                               />
                               <button
-                                onClick={() => {
-                                  setActiveCatalogRowId(
-                                    activeCatalogRowId === item.id
-                                      ? null
-                                      : item.id,
-                                  );
-                                  setCatalogSearch("");
-                                }}
+                                onClick={() => setCatalogPickerRow(item.id)}
                                 className="flex items-center justify-center gap-1.5 border border-[#64B5F6]/30 bg-[#64B5F6]/5 text-shop hover:bg-[#64B5F6]/10 px-3 py-2 rounded-lg text-[10px] font-bold transition-colors uppercase tracking-wider shrink-0 cursor-pointer w-full sm:w-auto"
                               >
                                 <List className="w-3.5 h-3.5" />
                                 Catalog
                               </button>
 
-                              {/* Catalog Dropdown Popover */}
-                              {activeCatalogRowId === item.id && (
-                                <div className="absolute z-[80] top-full left-0 mt-1 w-full sm:w-80 max-w-[calc(100vw-2.5rem)] bg-[#FFFFFF] border-2 border-black/10 rounded-lg shadow-2xl overflow-hidden animate-in fade-in slide-in-from-top-2 duration-150">
-                                  <div className="p-2 border-b border-black/10 bg-[#FFFFFF] space-y-2">
-                                    <div className="flex items-center justify-between gap-2">
-                                      <input
-                                        type="text"
-                                        placeholder="Search catalog items..."
-                                        className="w-full bg-white border border-black/10 focus:border-[#64B5F6] rounded-md px-3 py-1.5 text-xs font-semibold focus:outline-none transition-colors"
-                                        value={catalogSearch}
-                                        onChange={(e) =>
-                                          setCatalogSearch(e.target.value)
-                                        }
-                                        autoFocus
-                                      />
-                                      <button
-                                        onClick={() =>
-                                          setActiveCatalogRowId(null)
-                                        }
-                                        className="text-[#000000] hover:text-tertiary cursor-pointer"
-                                      >
-                                        <X className="w-4 h-4" />
-                                      </button>
-                                    </div>
-                                    <select
-                                      value={activeCategory}
-                                      onChange={(e) =>
-                                        setActiveCategory(e.target.value)
-                                      }
-                                      className="w-full bg-white border border-black/10 focus:border-[#64B5F6] rounded-md px-3 py-1.5 text-xs font-bold text-[#000000] focus:outline-none transition-colors cursor-pointer"
-                                    >
-                                      <option value="ALL">All categories</option>
-                                      {categories.map((c) => (
-                                        <option key={c.id} value={c.name}>
-                                          {c.name}
-                                        </option>
-                                      ))}
-                                    </select>
-                                  </div>
-                                  <div className="max-h-48 overflow-y-auto">
-                                    {(() => {
-                                      const list = billingCatalog.filter(
-                                        (c) =>
-                                          (activeCategory === "ALL" ||
-                                            (c.category || "General") ===
-                                              activeCategory) &&
-                                          [c.name, c.nameTa, c.barcode, c.category].some((f) =>
-                                            (f || "")
-                                              .toLowerCase()
-                                              .includes(catalogSearch.trim().toLowerCase()),
-                                          ),
-                                      );
-                                      return list.length > 0 ? (
-                                        list.map((catItem) => {
-                                          return (
-                                            <div
-                                              key={catItem.id}
-                                              className="w-full flex items-center border-b border-transparent last:border-0 hover:bg-[#FFFFFF] transition-colors"
-                                            >
-                                              <button
-                                                className="flex-1 text-left px-4 py-2.5 flex flex-col cursor-pointer"
-                                                onClick={() => {
-                                                  applyCatalogPick(item.id, catItem);
-                                                  setActiveCatalogRowId(null);
-                                                }}
-                                              >
-                                                <div className="flex justify-between items-center gap-2 w-full">
-                                                  <span className="text-xs font-bold text-[#000000]">
-                                                    {catItem.name}
-                                                  </span>
-                                                  {catItem.sellType && (
-                                                    <span className={`shrink-0 rounded px-1.5 py-0.5 text-[8px] font-black uppercase tracking-wider ${catItem.sellType === "LOOSE" ? "bg-[#DCFCE7] text-[#166534]" : "bg-[#EAF3FF] text-[#0A3780]"}`}>
-                                                      {catItem.sellType === "LOOSE" ? "Loose" : "Pack"}
-                                                    </span>
-                                                  )}
-                                                </div>
-                                                {catItem.desc && (
-                                                  <span className="text-[10px] font-semibold uppercase tracking-wider text-[#000000] mt-0.5">
-                                                    {catItem.desc}
-                                                  </span>
-                                                )}
-                                                {catItem.nameTa && (
-                                                  <span className="text-[10px] font-semibold text-[#000000]/70 mt-0.5">
-                                                    {catItem.nameTa}
-                                                  </span>
-                                                )}
-                                                {catItem.price !==
-                                                  undefined && (
-                                                  <span className="text-[10px] font-bold text-shop mt-0.5 flex flex-wrap gap-x-2">
-                                                    <span>{catItem.priceLabel || `₹${catItem.price}`}</span>
-                                                    {catItem.stockLabel && (
-                                                      <span className={(catItem.stockBase ?? 0) <= 0 ? "text-[#DC2626]" : "text-black/65"}>
-                                                        {(catItem.stockBase ?? 0) <= 0 ? "Out of stock" : `Stock: ${catItem.stockLabel}`}
-                                                      </span>
-                                                    )}
-                                                  </span>
-                                                )}
-                                              </button>
-                                              <div className="flex shrink-0">
-                                                <button
-                                                  onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    if (
-                                                      window.confirm(
-                                                        "Are you sure you want to delete this item from the catalog?",
-                                                      )
-                                                    ) {
-                                                      deleteFromCatalog(
-                                                        catItem.baseId ?? catItem.id,
-                                                      );
-                                                    }
-                                                  }}
-                                                  className="px-3 py-2.5 text-[#000000] hover:text-tertiary transition-colors cursor-pointer"
-                                                  title="Delete item"
-                                                >
-                                                  <Trash2 className="w-4 h-4" />
-                                                </button>
-                                              </div>
-                                            </div>
-                                          );
-                                        })
-                                      ) : (
-                                        <div className="px-4 py-4 text-center">
-                                          <div className="text-xs text-[#000000] font-semibold mb-2">
-                                            No items match "{catalogSearch}"
-                                          </div>
-                                          <button
-                                            onClick={() => {
-                                              setNewCatName(catalogSearch);
-                                              setCatalogTargetRowId(item.id);
-                                              setShowCatalogModal(true);
-                                              setActiveCatalogRowId(null);
-                                            }}
-                                            className="text-[10px] font-bold text-shop bg-[#64B5F6]/10 hover:bg-[#64B5F6]/20 px-3 py-1.5 rounded uppercase tracking-wider transition-colors cursor-pointer"
-                                          >
-                                            + Add to Catalog
-                                          </button>
-                                        </div>
-                                      );
-                                    })()}
-                                  </div>
-                                </div>
-                              )}
                             </div>
 
                             {/* Price, Qty, and Trash (Grid on mobile to prevent overflow, grid on desktop) */}
@@ -9978,8 +9832,8 @@ export default function POSBilling() {
         )}
 
         {/* BARCODE GENERATOR + off-tab scan prompt */}
-        {showItemPicker && (
-          <AddItemsPicker
+        {catalogPickerRow !== null && (
+          <CatalogPicker
             entries={billingCatalog.map((c) => ({
               id: c.id,
               baseId: c.baseId,
@@ -9997,12 +9851,14 @@ export default function POSBilling() {
               priceTiers: c.priceTiers,
             }))}
             categories={categories.map((c) => c.name)}
-            onAdd={addPickedItems}
-            onCustom={() => {
-              addItem();
-              setShowItemPicker(false);
+            onAdd={(picks) => addPickedItems(picks, catalogPickerRow)}
+            onAddToCatalog={(name) => {
+              setNewCatName(name);
+              setCatalogTargetRowId(catalogPickerRow);
+              setCatalogPickerRow(null);
+              setShowCatalogModal(true);
             }}
-            onClose={() => setShowItemPicker(false)}
+            onClose={() => setCatalogPickerRow(null)}
           />
         )}
         {showBarcodeModal && (
