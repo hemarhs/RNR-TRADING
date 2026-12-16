@@ -2,6 +2,7 @@ import { metaToOrderFields, buildSplitDetails, estimateGstPercent } from './orde
 import { sql } from './db';
 import { BROCHURE_CATALOGUE_ITEMS, OFFICIAL_COURSE_CATEGORIES, catalogItemToProduct } from './courses';
 import { isSupabaseConfigured, supabase } from './supabase';
+import { PRODUCT_IMAGE_BUCKET } from './productImages';
 import { calculateOrderTotals } from './orderTotals';
 import {
   Product,
@@ -87,9 +88,10 @@ export const stockItemToVariant = (row: any): ProductVariant => {
     priceTiers: Array.isArray(row.product_price_tiers)
       ? row.product_price_tiers
           .filter((t: any) => t && t.is_active !== false)
-          .map((t: any) => ({ id: String(t.id), qtyBase: Number(t.qty_base) || 0, price: Number(t.price) || 0 }))
+          .map((t: any) => ({ id: String(t.id), qtyBase: Number(t.qty_base) || 0, price: Number(t.price) || 0, imageUrl: t.image_url || null }))
           .sort((a: PriceTier, b: PriceTier) => a.qtyBase - b.qtyBase)
       : [],
+    imageUrl: row.image_url || null,
   };
 };
 
@@ -164,6 +166,9 @@ const isMissingPricingSchema = (error: any): boolean => {
 
 export const PRICING_MIGRATION_HINT =
   'The database needs the fixed-price update. Run supabase_migrations/2026-12-13_fixed_loose_pricing_tracking.sql in the Supabase SQL Editor, then try again.';
+
+export const VARIANT_IMAGES_MIGRATION_HINT =
+  'The database needs the variant photo update. Run supabase_migrations/2026-12-16_variant_images.sql in the Supabase SQL Editor, then save again.';
 
 /** A sale that must stop (not enough stock, invalid line...). Never retried through the old fallback. */
 export class SaleError extends Error {}
@@ -969,6 +974,20 @@ export const dbStore = {
       name_ta: input.name_ta || null,
       show_in_billing: input.show_in_billing !== false,
     };
+
+    // Photos are links to this shop's own product-images bucket only (that bucket enforces 5 MB + JPG / PNG / WEBP).
+    const photoBase = supabase.storage.from(PRODUCT_IMAGE_BUCKET).getPublicUrl('x').data.publicUrl.replace(/x$/, '');
+    for (const i of input.stock_items) {
+      for (const url of [i.image_url, ...(i.price_tiers || []).map((t) => t.image_url)]) {
+        if (url && (!url.startsWith(photoBase) || url.length > 2048)) throw new Error('One of the variant images is not a valid uploaded image. Remove it and upload it again.');
+      }
+    }
+    // Photos need the image columns; check before anything is written so nothing is half-saved.
+    if (input.stock_items.some((i) => i.image_url || (i.price_tiers || []).some((t) => t.image_url))) {
+      const probe = await supabase.from('product_price_tiers').select('image_url').limit(1);
+      const probe2 = probe.error ? probe : await supabase.from('product_stock_items').select('image_url').limit(1);
+      if (probe2.error) throw new Error(/image_url|column|schema cache/i.test(probe2.error.message || '') ? VARIANT_IMAGES_MIGRATION_HINT : probe2.error.message);
+    }
 
     let productId = input.id || null;
     let created = false;
