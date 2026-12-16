@@ -21,6 +21,7 @@ export type PickerEntry = {
   stockLabel?: string;
   pricingMode?: "PER_UNIT" | "FIXED";
   priceTiers?: PriceTier[];
+  imageUrl?: string; // this selling option's photo (falls back to the product photo)
 };
 
 /** What the cashier ticked: a selling option, the fixed loose size (if any) and how many. */
@@ -28,6 +29,13 @@ export type PickedItem = { entry: PickerEntry; tier?: PriceTier; qty: number };
 
 const money = (n: number) => `₹${Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const MAX_QTY = 9999;
+
+/** Small photo of the exact variant; nothing at all when it has none. */
+function Thumb({ url }: { url?: string | null }) {
+  if (!url) return null;
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={url} alt="" className="h-9 w-9 shrink-0 rounded-lg border border-black/10 bg-white object-cover" />;
+}
 
 /** How many of a choice the stock allows (null = no limit known). */
 function maxCount(e: PickerEntry, tier?: PriceTier): number | null {
@@ -222,6 +230,8 @@ export default function CatalogPicker({
                     aria-expanded={isOpen}
                     className={`flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left cursor-pointer ${isOpen ? "bg-[#F7FAFF]" : "hover:bg-[#F7FAFF]"}`}
                   >
+                    <span className="flex min-w-0 items-center gap-2.5">
+                    <Thumb url={e.imageUrl} />
                     <span className="min-w-0">
                       <span className="flex items-center gap-1.5">
                         <span className="truncate text-sm font-black text-black">{e.name}</span>
@@ -231,6 +241,7 @@ export default function CatalogPicker({
                         {e.priceLabel || money(e.price || 0)}
                         <span className={`ml-2 font-semibold ${out ? "text-[#DC2626]" : "text-black/65"}`}>{out ? "Out of stock" : `Stock: ${e.stockLabel || ""}`}</span>
                       </span>
+                    </span>
                     </span>
                     <span className="flex shrink-0 items-center gap-2">
                       {count > 0 && <span className="rounded-full bg-[#0D47A1] px-2 py-0.5 text-[10px] font-black text-white">{count}</span>}
@@ -256,6 +267,7 @@ export default function CatalogPicker({
                             className={`flex items-center gap-3 rounded-lg border px-3 py-1.5 ${disabled ? "cursor-not-allowed border-black/5 bg-white/60 opacity-60" : sel ? "cursor-pointer border-[#0D47A1] bg-[#EAF3FF]" : "cursor-pointer border-black/10 bg-white hover:border-[#64B5F6]"}`}
                           >
                             <Tick on={Boolean(sel)} disabled={disabled} />
+                            <Thumb url={t.imageUrl} />
                             <span className="min-w-0 flex-1">
                               <span className="block text-xs font-black text-black">{size}</span>
                               {disabled && <span className="block text-[10px] font-semibold text-[#DC2626]">Not enough stock</span>}
@@ -288,6 +300,7 @@ export default function CatalogPicker({
                 className={`flex items-center gap-3 px-4 py-2.5 ${disabled ? "cursor-not-allowed opacity-60" : sel ? "cursor-pointer bg-[#EAF3FF]" : "cursor-pointer hover:bg-[#F7FAFF]"}`}
               >
                 <Tick on={Boolean(sel)} disabled={disabled} />
+                <Thumb url={e.imageUrl} />
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center gap-x-1.5">
                     <span className="break-words text-sm font-black leading-tight text-black">{e.name}</span>

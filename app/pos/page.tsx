@@ -112,6 +112,7 @@ import UpiPaymentPanel from "@/app/components/UpiPaymentPanel";
 import type { UpiVia } from "@/lib/upi";
 import { CreateBarcodeModal } from "@/app/components/barcode/CreateBarcodeModal";
 import CatalogPicker, { type PickedItem } from "@/app/components/billing/CatalogPicker";
+import { cleanUpAfterSave, discardUnsavedUploads, imageUrlsOfItems, imageUrlsOfVariants, uploadsInFlight } from "@/lib/productImages";
 import SellingOptionsEditor, { draftFromVariants, draftToStockItems, emptyOptionsDraft, type OptionsDraft } from "@/app/components/inventory/SellingOptionsEditor";
 import {
   cartRequirements,
@@ -1336,6 +1337,7 @@ export default function POSBilling() {
           : formatItemPrice(view),
       pricingMode: fixed ? "FIXED" : sellType === "LOOSE" ? "PER_UNIT" : undefined,
       priceTiers: fixed ? v.priceTiers : undefined,
+      imageUrl: v.imageUrl || c.imageUrl, // the variant's own photo first
     };
   };
 
@@ -1621,6 +1623,10 @@ export default function POSBilling() {
       toast.error("Product name is required.");
       return;
     }
+    if (uploadsInFlight() > 0) {
+      toast.error("An image is still uploading. Save again when it has finished.");
+      return;
+    }
     const built = draftToStockItems(optionsDraft);
     if (built.error || !built.items) {
       toast.error(built.error || "Check the selling options.");
@@ -1656,6 +1662,8 @@ export default function POSBilling() {
         toast.error(res.error || "Could not save the product.");
         return;
       }
+      // Replaced / removed photos (and uploads that were not kept) are no longer needed.
+      cleanUpAfterSave(imageUrlsOfVariants(currentItem?.variants), imageUrlsOfItems(built.items));
       const saved = productToCatalogItem(res.product);
       setCatalog((prev) => (targetId ? prev.map((c) => (c.id === editingCatalogId ? saved : c)) : [...prev, saved]));
       toast.success(targetId ? `${saved.name} updated.` : `${saved.name} added to inventory.`);
@@ -1779,7 +1787,7 @@ export default function POSBilling() {
       : stock <= 0
         ? { label: "Out of Stock", cls: "bg-[#FEE2E2] text-[#B91C1C] border-[#DC2626]/30" }
         : low
-          ? { label: "Low Stock", cls: "bg-[#FEF3C7] text-[#92400E] border-[#F59E0B]/40" }
+          ? { label: "Low Stock", cls: "bg-[#EAF3FF] text-[#0A3780] border-[#64B5F6]/60" }
           : { label: "In Stock", cls: "bg-[#DCFCE7] text-[#166534] border-[#16A34A]/40" };
     const sellTypes = [
       options.some((v) => v.sellType === "LOOSE") ? "Loose" : "",
@@ -1808,6 +1816,7 @@ export default function POSBilling() {
       value?: number;
       status?: { label: string; cls: string };
       pack?: ProductVariant;
+      imageUrl?: string | null; // this variant's own photo
     }[] = [];
     for (const v of options) {
       const unit = (v.unit || (v.sellType === "LOOSE" ? "kg" : "piece")) as Unit;
@@ -1820,10 +1829,11 @@ export default function POSBilling() {
               name: `${hasPacks ? "Loose · " : ""}${formatBaseQty(t.qtyBase, measureOf(unit))}`,
               price: money(t.price),
               priceNum: Number(t.price) || 0,
+              imageUrl: t.imageUrl || null,
             }),
           );
       } else if (v.sellType === "LOOSE") {
-        variantRows.push({ key: v.id, name: "Loose", price: optionPrice(v), priceNum: Number(v.price) || 0 });
+        variantRows.push({ key: v.id, name: "Loose", price: optionPrice(v), priceNum: Number(v.price) || 0, imageUrl: v.imageUrl || null });
       } else {
         const out = (v.stockBase ?? v.stock) <= 0;
         const vLow = optionIsLow(p, v);
@@ -1833,18 +1843,21 @@ export default function POSBilling() {
           price: optionPrice(v),
           priceNum: variantPrice(p, v),
           stock: optionStockLabel(v),
-          stockTone: out ? "text-[#DC2626]" : vLow ? "text-[#B45309]" : "text-black",
+          stockTone: out ? "text-[#DC2626]" : vLow ? "text-[#0D47A1]" : "text-black",
           value: Math.max(0, v.stock) * variantPrice(p, v),
           status: out
             ? { label: "Out of Stock", cls: "bg-[#FEE2E2] text-[#B91C1C] border-[#DC2626]/30" }
             : vLow
-              ? { label: "Low Stock", cls: "bg-[#FEF3C7] text-[#92400E] border-[#F59E0B]/40" }
+              ? { label: "Low Stock", cls: "bg-[#EAF3FF] text-[#0A3780] border-[#64B5F6]/60" }
               : { label: "In Stock", cls: "bg-[#DCFCE7] text-[#166534] border-[#16A34A]/40" },
           pack: v,
+          imageUrl: v.imageUrl || null,
         });
       }
     }
     const showVariants = variantRows.length > 1;
+    // Product thumbnail: the product's own photo, else the first variant photo.
+    const thumbUrl = p.imageUrl || variantRows.find((r) => r.imageUrl)?.imageUrl || null;
     // Collapsed product row: one stock figure per kind (loose by weight / volume, packs as a count).
     const looseOpt = options.find((v) => v.sellType === "LOOSE");
     const packTotal = packOptions.reduce((n, v) => n + Math.max(0, Math.round(v.stockBase ?? v.stock)), 0);
@@ -1859,7 +1872,7 @@ export default function POSBilling() {
         ? money(prices[0])
         : `${short(Math.min(...prices))} – ${short(Math.max(...prices))}`
       : "—";
-    return { options, hasOptions, packOptions, stock, low, isService, status, sellTypes, productCode, optionPrice, optionName, variantRows, showVariants, stockSummary, priceSummary };
+    return { options, hasOptions, packOptions, stock, low, isService, status, sellTypes, productCode, optionPrice, optionName, variantRows, showVariants, stockSummary, priceSummary, thumbUrl };
   };
 
   const productRange = (p: CatalogItem, kind: "price" | "cost") => {
@@ -4366,6 +4379,7 @@ export default function POSBilling() {
       {/* Catalog Modal */}
       {showCatalogModal && (() => {
         const closeCatalog = () => {
+          discardUnsavedUploads();
           resetCatalogForm();
           setEditingCatalogId(null);
           setShowCatalogModal(false);
@@ -9173,16 +9187,16 @@ export default function POSBilling() {
                   </button>
                 </div>
               ) : lowStockProducts.length > 0 ? (
-                <div className="rounded-2xl border border-[#F59E0B]/40 bg-gradient-to-r from-[#FEF3C7] to-white px-4 py-3 shadow-sm">
+                <div className="rounded-2xl border border-[#64B5F6]/60 bg-gradient-to-r from-[#EAF3FF] to-white px-4 py-3 shadow-sm">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5">
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#F59E0B] text-white"><AlertTriangle className="w-4 h-4" /></span>
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#0D47A1] text-white"><AlertTriangle className="w-4 h-4" /></span>
                       <div>
-                        <p className="text-sm font-black text-amber-900">
+                        <p className="text-sm font-black text-[#0A3780]">
                           {lowStockProducts.length} product{lowStockProducts.length === 1 ? "" : "s"} need restocking
                           {outOfStockCount > 0 && <span className="text-red-700"> &middot; {outOfStockCount} out of stock</span>}
                         </p>
-                        <p className="text-[11px] font-semibold text-amber-800">
+                        <p className="text-[11px] font-semibold text-[#0A3780]">
                           {lowStockProducts
                             .slice(0, 4)
                             .map((p) =>
@@ -9302,14 +9316,14 @@ export default function POSBilling() {
               {/* Phones: one card per product */}
               <div className="md:hidden space-y-3">
                 {filteredInventory.map((p) => {
-                  const { options, hasOptions, packOptions, stock, isService, status, sellTypes, optionPrice, optionName, variantRows, showVariants, stockSummary, priceSummary } = inventoryRowView(p);
+                  const { options, hasOptions, packOptions, stock, isService, status, sellTypes, optionPrice, optionName, variantRows, showVariants, stockSummary, priceSummary, thumbUrl } = inventoryRowView(p);
                   const open = expandedInventory.has(p.id);
                   return (
                     <div key={p.id} className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm">
                       <div className="flex items-start gap-3">
-                        {p.imageUrl && (
+                        {thumbUrl && (
                           // eslint-disable-next-line @next/next/no-img-element
-                          <img src={p.imageUrl} alt="" className="h-11 w-11 shrink-0 rounded-lg border border-black/10 object-cover" />
+                          <img src={thumbUrl} alt="" className="h-11 w-11 shrink-0 rounded-lg border border-black/10 object-cover" />
                         )}
                         <div className="min-w-0 flex-1">
                           <div className="flex items-start justify-between gap-2">
@@ -9338,7 +9352,7 @@ export default function POSBilling() {
                               <div key={v.id} className="flex items-center justify-between gap-3">
                                 <span className="font-bold text-black">{optionName(v)}</span>
                                 <span className="text-right">
-                                  <span className={`block font-black ${(v.stockBase ?? v.stock) <= 0 ? "text-[#DC2626]" : optionIsLow(p, v) ? "text-[#B45309]" : "text-black"}`}>{optionStockLabel(v)}</span>
+                                  <span className={`block font-black ${(v.stockBase ?? v.stock) <= 0 ? "text-[#DC2626]" : optionIsLow(p, v) ? "text-[#0D47A1]" : "text-black"}`}>{optionStockLabel(v)}</span>
                                   <span className="block text-[11px] font-black text-[#0D47A1]">{optionPrice(v)}</span>
                                 </span>
                               </div>
@@ -9365,7 +9379,15 @@ export default function POSBilling() {
                             <div className="mt-2 divide-y divide-black/5 rounded-xl border-l-2 border-[#64B5F6] bg-[#F7FAFF]">
                               {variantRows.map((r) => (
                                 <div key={r.key} className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
-                                  <span className="font-bold text-black">{r.name}</span>
+                                  <span className="flex min-w-0 items-center gap-2 font-bold text-black">
+                                    {r.imageUrl ? (
+                                      // eslint-disable-next-line @next/next/no-img-element
+                                      <img src={r.imageUrl} alt="" className="h-8 w-8 shrink-0 rounded-md border border-black/10 object-cover" />
+                                    ) : variantRows.some((x) => x.imageUrl) ? (
+                                      <span className="h-8 w-8 shrink-0" aria-hidden />
+                                    ) : null}
+                                    {r.name}
+                                  </span>
                                   <span className="text-right">
                                     <span className="block font-black text-[#0D47A1]">{r.price}</span>
                                     {r.stock && <span className={`block text-[11px] font-black ${r.stockTone}`}>{r.stock}</span>}
@@ -9434,16 +9456,16 @@ export default function POSBilling() {
                     </thead>
                     <tbody>
                       {filteredInventory.map((p) => {
-                        const { options, hasOptions, packOptions, stock, low, isService, status, sellTypes, optionPrice, variantRows, showVariants, stockSummary, priceSummary } = inventoryRowView(p);
+                        const { options, hasOptions, packOptions, stock, low, isService, status, sellTypes, optionPrice, variantRows, showVariants, stockSummary, priceSummary, thumbUrl } = inventoryRowView(p);
                         const open = expandedInventory.has(p.id);
                         return (
                           <React.Fragment key={p.id}>
                           <tr className={`border-t border-black/5 transition-colors align-middle ${open ? "bg-[#F7FAFF]" : "hover:bg-[#F8FAFD]"}`}>
                             <td className="px-4 py-3.5">
                               <div className="flex items-center gap-3 min-w-0">
-                                {p.imageUrl && (
+                                {thumbUrl && (
                                   // eslint-disable-next-line @next/next/no-img-element
-                                  <img src={p.imageUrl} alt="" className="h-10 w-10 shrink-0 rounded-lg border border-black/10 object-cover" />
+                                  <img src={thumbUrl} alt="" className="h-10 w-10 shrink-0 rounded-lg border border-black/10 object-cover" />
                                 )}
                                 <div className="min-w-0">
                                   <p className="truncate text-sm font-black text-black">{p.name}</p>
@@ -9480,19 +9502,19 @@ export default function POSBilling() {
                               ) : showVariants ? (
                                 <div className="flex flex-col items-end gap-0.5">
                                   {stockSummary.map((t) => (
-                                    <span key={t} className={`whitespace-nowrap text-xs font-black ${stock <= 0 ? "text-[#DC2626]" : low ? "text-[#B45309]" : "text-black"}`}>{t}</span>
+                                    <span key={t} className={`whitespace-nowrap text-xs font-black ${stock <= 0 ? "text-[#DC2626]" : low ? "text-[#0D47A1]" : "text-black"}`}>{t}</span>
                                   ))}
                                 </div>
                               ) : hasOptions ? (
                                 <div className="flex flex-col items-end gap-0.5">
                                   {options.map((v) => (
-                                    <span key={v.id} className={`whitespace-nowrap text-xs font-black ${(v.stockBase ?? v.stock) <= 0 ? "text-[#DC2626]" : optionIsLow(p, v) ? "text-[#B45309]" : "text-black"}`}>
+                                    <span key={v.id} className={`whitespace-nowrap text-xs font-black ${(v.stockBase ?? v.stock) <= 0 ? "text-[#DC2626]" : optionIsLow(p, v) ? "text-[#0D47A1]" : "text-black"}`}>
                                       {optionStockLabel(v)}
                                     </span>
                                   ))}
                                 </div>
                               ) : (
-                                <span className={`text-sm font-black ${stock <= 0 ? "text-[#DC2626]" : low ? "text-[#B45309]" : "text-black"}`}>{stock}</span>
+                                <span className={`text-sm font-black ${stock <= 0 ? "text-[#DC2626]" : low ? "text-[#0D47A1]" : "text-black"}`}>{stock}</span>
                               )}
                             </td>
                             <td className="px-4 py-3.5 text-right">
@@ -9573,11 +9595,19 @@ export default function POSBilling() {
                             variantRows.map((r) => (
                               <tr key={r.key} className="bg-[#F7FAFF] align-middle">
                                 <td className="py-2.5 pl-8 pr-4">
-                                  <div className="border-l-2 border-[#64B5F6] pl-3">
-                                    <p className="text-xs font-black text-black">{r.name}</p>
-                                    {r.pack && (
-                                      <p className="font-mono text-[10px] font-bold text-black/65">{r.pack.barcode || "No barcode yet"}</p>
-                                    )}
+                                  <div className="flex items-center gap-2.5 border-l-2 border-[#64B5F6] pl-3">
+                                    {r.imageUrl ? (
+                                      // eslint-disable-next-line @next/next/no-img-element
+                                      <img src={r.imageUrl} alt="" className="h-8 w-8 shrink-0 rounded-md border border-black/10 object-cover" />
+                                    ) : variantRows.some((x) => x.imageUrl) ? (
+                                      <span className="h-8 w-8 shrink-0" aria-hidden />
+                                    ) : null}
+                                    <div className="min-w-0">
+                                      <p className="text-xs font-black text-black">{r.name}</p>
+                                      {r.pack && (
+                                        <p className="font-mono text-[10px] font-bold text-black/65">{r.pack.barcode || "No barcode yet"}</p>
+                                      )}
+                                    </div>
                                   </div>
                                 </td>
                                 <td className="px-4 py-2.5">
@@ -9876,6 +9906,7 @@ export default function POSBilling() {
               stockLabel: c.stockLabel,
               pricingMode: c.pricingMode,
               priceTiers: c.priceTiers,
+              imageUrl: c.imageUrl,
             }))}
             categories={categories.map((c) => c.name)}
             onAdd={(picks) => addPickedItems(picks, catalogPickerRow)}

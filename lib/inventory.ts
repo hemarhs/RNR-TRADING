@@ -284,14 +284,14 @@ export function cartRequirements(
 // ---------------------------------------------------------------------------
 
 /** One quantity + price row as typed in the product form (quantity in the loose item's unit). */
-export type PriceRowInput = { qty: string; price: string };
+export type PriceRowInput = { qty: string; price: string; imageUrl?: string | null };
 
 /**
  * Checks typed quantity + price rows and turns them into price tiers (quantity in mg / ml).
  * Fully blank rows are skipped; a half-filled, zero, negative or repeated quantity is an error.
  */
-export function priceRowsToTiers(rows: PriceRowInput[], unit: Unit): { tiers?: { qty_base: number; price: number }[]; error?: string } {
-  const tiers: { qty_base: number; price: number }[] = [];
+export function priceRowsToTiers(rows: PriceRowInput[], unit: Unit): { tiers?: { qty_base: number; price: number; image_url?: string | null }[]; error?: string } {
+  const tiers: { qty_base: number; price: number; image_url?: string | null }[] = [];
   const seen = new Set<number>();
   const u = unitLabel(unit);
   for (const [i, r] of rows.entries()) {
@@ -310,7 +310,10 @@ export function priceRowsToTiers(rows: PriceRowInput[], unit: Unit): { tiers?: {
     if (!(base > 0)) return { error: `${row}: the quantity is too small.` };
     if (seen.has(base)) return { error: `${formatBaseQty(base, measureOf(unit))} is entered twice. Each quantity can have only one price.` };
     seen.add(base);
-    tiers.push({ qty_base: base, price: Math.round(price * 100) / 100 });
+    const tier: { qty_base: number; price: number; image_url?: string | null } = { qty_base: base, price: Math.round(price * 100) / 100 };
+    // Only rows from the form carry a photo field; then it is always sent (null removes the photo).
+    if (r.imageUrl !== undefined) tier.image_url = r.imageUrl || null;
+    tiers.push(tier);
   }
   tiers.sort((a, b) => a.qty_base - b.qty_base);
   return { tiers };

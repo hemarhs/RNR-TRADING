@@ -63,12 +63,14 @@ export type ProductVariant = {
   /** LOOSE only: PER_UNIT = ₹ per kg / L for any weight; FIXED = a price for each set quantity. */
   pricingMode?: PricingMode;
   priceTiers?: PriceTier[];
+  /** Photo of this option (a package size, or the loose item); a public Storage link. */
+  imageUrl?: string | null;
 };
 
 export type PricingMode = 'PER_UNIT' | 'FIXED';
 
 /** One fixed quantity -> price of a loose item (quantity in base units: mg / ml). */
-export type PriceTier = { id: string; qtyBase: number; price: number };
+export type PriceTier = { id: string; qtyBase: number; price: number; imageUrl?: string | null };
 
 export type Customer = {
   id: string;
@@ -236,7 +238,9 @@ export type StockItemInput = {
   show_in_billing?: boolean;
   sort_order?: number;
   pricing_mode?: PricingMode;
-  price_tiers?: { qty_base: number; price: number }[];
+  price_tiers?: { qty_base: number; price: number; image_url?: string | null }[];
+  /** Omitted = keep the saved photo; null = remove it. */
+  image_url?: string | null;
 };
 
 export type StockAdjustType = 'PURCHASE' | 'CUSTOMER_RETURN' | 'SUPPLIER_RETURN' | 'DAMAGE' | 'CORRECTION';

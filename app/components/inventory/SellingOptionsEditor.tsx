@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { flushSync } from "react-dom";
 import { Plus, Trash2, Info, ChevronDown, CornerDownLeft } from "lucide-react";
 import type { ProductVariant, StockItemInput } from "@/lib/types";
+import VariantImageField from "@/app/components/inventory/VariantImageField";
 import {
   LOOSE_UNITS,
   PACK_SIZE_UNITS,
@@ -44,7 +45,7 @@ export type LooseDraft = {
 };
 
 /** One quantity + price row of a loose item (quantity typed in the item's unit). */
-export type PriceRow = { key: string; qty: string; price: string };
+export type PriceRow = { key: string; qty: string; price: string; imageUrl: string | null };
 
 export type PackDraft = {
   key: string;
@@ -60,6 +61,7 @@ export type PackDraft = {
   showInBilling: boolean;
   stockBase?: number;
   barcode?: string | null;
+  imageUrl: string | null; // this package size's own photo (Storage link)
 };
 
 export type OptionsDraft = { mode: SellMode; loose: LooseDraft; packs: PackDraft[] };
@@ -76,7 +78,7 @@ export const emptyLoose = (): LooseDraft => ({
   pricingMode: "FIXED",
   priceRows: [emptyPriceRow()],
 });
-export const emptyPriceRow = (): PriceRow => ({ key: newKey(), qty: "", price: "" });
+export const emptyPriceRow = (): PriceRow => ({ key: newKey(), qty: "", price: "", imageUrl: null });
 export const emptyPack = (): PackDraft => ({
   key: newKey(),
   size: "",
@@ -88,6 +90,7 @@ export const emptyPack = (): PackDraft => ({
   price: "",
   alert: "",
   showInBilling: true,
+  imageUrl: null,
 });
 export const emptyOptionsDraft = (): OptionsDraft => ({ mode: "LOOSE", loose: emptyLoose(), packs: [emptyPack()] });
 
@@ -113,7 +116,7 @@ export function draftFromVariants(variants: ProductVariant[] | undefined): Optio
         priceRows: [
           ...[...(looseV.priceTiers || [])]
             .sort((a, b) => a.qtyBase - b.qtyBase)
-            .map((t) => ({ key: newKey(), qty: str(Math.round(fromBase(t.qtyBase, (looseV.unit || "kg") as Unit) * 1000) / 1000), price: str(t.price) })),
+            .map((t) => ({ key: newKey(), qty: str(Math.round(fromBase(t.qtyBase, (looseV.unit || "kg") as Unit) * 1000) / 1000), price: str(t.price), imageUrl: t.imageUrl || null })),
           emptyPriceRow(),
         ],
       }
@@ -133,6 +136,7 @@ export function draftFromVariants(variants: ProductVariant[] | undefined): Optio
         showInBilling: v.showInBilling !== false,
         stockBase: v.stockBase ?? 0,
         barcode: v.barcode || null,
+        imageUrl: v.imageUrl || null,
       }))
     : [emptyPack()];
   return { mode, loose, packs };
@@ -157,6 +161,8 @@ export function draftToStockItems(draft: OptionsDraft): { items?: StockItemInput
     let tiers: { qty_base: number; price: number }[] | undefined;
     const parsed = priceRowsToTiers(l.priceRows, l.unit);
     if (parsed.error) return { error: `Loose selling price · ${parsed.error}` };
+    const photoOnly = l.priceRows.findIndex((r) => r.imageUrl && !r.qty.trim() && !r.price.trim());
+    if (photoOnly >= 0) return { error: `Loose selling price · Row ${photoOnly + 1}: enter the quantity and price for this image, or remove the image.` };
     // An item saved with a per-kg / per-L rate keeps it until fixed prices are entered for it.
     const keepPerUnit = Boolean(l.id) && l.pricingMode === "PER_UNIT" && (parsed.tiers?.length ?? 0) === 0;
     const pricingMode: "PER_UNIT" | "FIXED" = keepPerUnit ? "PER_UNIT" : "FIXED";
@@ -192,7 +198,7 @@ export function draftToStockItems(draft: OptionsDraft): { items?: StockItemInput
 
   if (draft.mode !== "LOOSE") {
     const seen = new Set<string>();
-    const filled = draft.packs.filter((p) => p.id || p.size.trim() || p.price.trim() || p.opening.trim());
+    const filled = draft.packs.filter((p) => p.id || p.size.trim() || p.price.trim() || p.opening.trim() || p.imageUrl);
     if (filled.length === 0) return { error: "Add at least one package size (for example 100 g Packet)." };
     for (const [i, p] of filled.entries()) {
       const name = p.size.trim() ? packLabel(Number(p.size) || 0, p.unit, p.packType) : `Package ${i + 1}`;
@@ -223,6 +229,7 @@ export function draftToStockItems(draft: OptionsDraft): { items?: StockItemInput
         opening_qty: p.id ? undefined : opening || 0,
         show_in_billing: p.showInBilling,
         sort_order: i + 1,
+        image_url: p.imageUrl || null,
       });
     }
   }
@@ -250,6 +257,14 @@ const Toggle = ({ on, onChange, label }: { on: boolean; onChange: (v: boolean) =
 function PriceRowsEditor({ l, setLoose }: { l: LooseDraft; setLoose: (patch: Partial<LooseDraft>) => void }) {
   const lu = unitLabel(l.unit);
   const rows = l.priceRows.length ? l.priceRows : [emptyPriceRow()];
+  const [imgErr, setImgErr] = useState<Record<string, string>>({});
+  const setRowImgErr = (key: string, msg: string | null) =>
+    setImgErr((prev) => {
+      const next = { ...prev };
+      if (msg) next[key] = msg;
+      else delete next[key];
+      return next;
+    });
   // Focus moves at once (no delay) so fast typing after Enter never lands in the wrong box.
   const focusCell = (key: string, cell: "qty" | "price") => document.getElementById(`price-row-${cell}-${key}`)?.focus();
   const addRowAndFocus = () => {
@@ -282,6 +297,10 @@ function PriceRowsEditor({ l, setLoose }: { l: LooseDraft; setLoose: (patch: Par
     if (dupKeys.has(r.key)) return "This quantity is already listed";
     return null;
   };
+  const rowLabel = (r: PriceRow, i: number) => {
+    const q = parsePositive(r.qty);
+    return q === null ? `row ${i + 1}` : `${q} ${lu}`;
+  };
   const onEnter = (e: React.KeyboardEvent<HTMLInputElement>, r: PriceRow, cell: "qty" | "price") => {
     if (e.key !== "Enter") return;
     e.preventDefault(); // never submit the product form
@@ -302,7 +321,8 @@ function PriceRowsEditor({ l, setLoose }: { l: LooseDraft; setLoose: (patch: Par
   return (
     <div className="mt-3">
       <div className="overflow-hidden rounded-xl border border-black/10 bg-white">
-        <div className="grid grid-cols-[minmax(0,1fr)_3rem_minmax(0,1.3fr)_2rem] items-center gap-2 border-b border-black/10 bg-[#EAF3FF] px-3 py-2 text-[9px] font-black uppercase tracking-wider text-[#0A3780]">
+        <div className="grid grid-cols-[58px_minmax(0,1fr)_3rem_minmax(0,1.3fr)_2rem] items-center gap-2 border-b border-black/10 bg-[#EAF3FF] px-3 py-2 text-[9px] font-black uppercase tracking-wider text-[#0A3780]">
+          <span>Image</span>
           <span>Quantity</span>
           <span>Unit</span>
           <span>Selling Price</span>
@@ -313,7 +333,13 @@ function PriceRowsEditor({ l, setLoose }: { l: LooseDraft; setLoose: (patch: Par
             const problem = rowProblem(r);
             return (
               <div key={r.key} className="px-3 py-1.5">
-                <div className="grid grid-cols-[minmax(0,1fr)_3rem_minmax(0,1.3fr)_2rem] items-center gap-2">
+                <div className="grid grid-cols-[58px_minmax(0,1fr)_3rem_minmax(0,1.3fr)_2rem] items-center gap-2">
+                  <VariantImageField
+                    value={r.imageUrl}
+                    label={rowLabel(r, i)}
+                    onChange={(url) => setRow(r.key, { imageUrl: url })}
+                    onError={(msg) => setRowImgErr(r.key, msg)}
+                  />
                   <input
                     id={`price-row-qty-${r.key}`}
                     type="number"
@@ -357,6 +383,7 @@ function PriceRowsEditor({ l, setLoose }: { l: LooseDraft; setLoose: (patch: Par
                   </button>
                 </div>
                 {problem && <p className="mt-1 text-[10px] font-bold text-[#DC2626]">{problem}</p>}
+                {imgErr[r.key] && <p className="mt-1 text-[10px] font-bold text-[#DC2626]" role="alert">{imgErr[r.key]}</p>}
               </div>
             );
           })}
@@ -394,6 +421,14 @@ export default function SellingOptionsEditor({
   const setPack = (key: string, patch: Partial<PackDraft>) =>
     onChange({ ...draft, packs: draft.packs.map((p) => (p.key === key ? { ...p, ...patch } : p)) });
   const addPack = () => onChange({ ...draft, packs: [...draft.packs, emptyPack()] });
+  const [packImgErr, setPackImgErr] = useState<Record<string, string>>({});
+  const setPackErr = (key: string, msg: string | null) =>
+    setPackImgErr((prev) => {
+      const next = { ...prev };
+      if (msg) next[key] = msg;
+      else delete next[key];
+      return next;
+    });
   const removePack = (key: string) => onChange({ ...draft, packs: draft.packs.filter((p) => p.key !== key) });
 
   const l = draft.loose;
@@ -569,7 +604,16 @@ export default function SellingOptionsEditor({
                       </button>
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-7 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-[58px_minmax(0,0.85fr)_minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,0.9fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.85fr)] gap-2">
+                    <div className="col-span-2 sm:col-span-1">
+                      <label className={pfLabel}>Image</label>
+                      <VariantImageField
+                        value={p.imageUrl}
+                        label={sizeOk ? packLabel(Number(p.size), p.unit, p.packType) : "this package size"}
+                        onChange={(url) => setPack(p.key, { imageUrl: url })}
+                        onError={(msg) => setPackErr(p.key, msg)}
+                      />
+                    </div>
                     <div>
                       <label className={pfLabel}>Size *</label>
                       <input type="number" min="0" step="any" placeholder="100" className={`${pfInput} font-bold`} value={p.size}
@@ -621,6 +665,7 @@ export default function SellingOptionsEditor({
                         onWheel={(e) => e.currentTarget.blur()} onChange={(e) => setPack(p.key, { alert: e.target.value })} />
                     </div>
                   </div>
+                  {packImgErr[p.key] && <p className="mt-1.5 text-[10px] font-bold text-[#DC2626]" role="alert">{packImgErr[p.key]}</p>}
                 </div>
               );
             })}
