@@ -243,17 +243,15 @@ export default function QuotationEditor({
                   const q = Number(r.qtyText) || 0;
                   const rate = Number(r.rateText) || 0;
                   return (
-                    <tr key={r.key} className="align-top">
+                    <tr key={r.key} className="align-middle">
                       <td className="px-3 py-2">
-                        <div className="flex items-start gap-2">
+                        <div className="flex items-center gap-2">
                           {r.image_url && (
                             // eslint-disable-next-line @next/next/no-img-element
-                            <img src={r.image_url} alt="" className="mt-0.5 h-9 w-9 shrink-0 rounded-md border border-black/10 object-cover" />
+                            <img src={r.image_url} alt="" className="h-9 w-9 shrink-0 rounded-md border border-black/10 object-cover" />
                           )}
-                          <div className="min-w-0 flex-1 space-y-1">
+                          <div className="min-w-0 flex-1">
                             <input className={cell} value={r.name} placeholder="Item name" aria-label="Item name" onChange={(e) => patchRow(r.key, { name: e.target.value })} />
-                            <input className={`${cell} h-8 font-normal`} value={r.description || ""} placeholder="Note (optional)" aria-label="Item note"
-                              onChange={(e) => patchRow(r.key, { description: e.target.value })} />
                           </div>
                         </div>
                       </td>
