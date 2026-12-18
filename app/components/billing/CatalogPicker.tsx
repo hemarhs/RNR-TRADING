@@ -22,6 +22,8 @@ export type PickerEntry = {
   pricingMode?: "PER_UNIT" | "FIXED";
   priceTiers?: PriceTier[];
   imageUrl?: string; // this selling option's photo (falls back to the product photo)
+  stockItemId?: string; // the selling option (product_stock_items.id) stock comes off
+  packType?: string | null; // "Packet", "Bottle" ... for packaged options
 };
 
 /** What the cashier ticked: a selling option, the fixed loose size (if any) and how many. */
@@ -35,6 +37,21 @@ function Thumb({ url }: { url?: string | null }) {
   if (!url) return null;
   // eslint-disable-next-line @next/next/no-img-element
   return <img src={url} alt="" className="h-9 w-9 shrink-0 rounded-lg border border-black/10 bg-white object-cover" />;
+}
+
+/** Short price line for a catalog card: the price only, no "/ 100 g" or "/ packet" repeat of the name. */
+function cardPrice(e: PickerEntry, tiers: PriceTier[]): string {
+  if (tiers.length > 0) {
+    const low = Math.min(...tiers.map((t) => Number(t.price) || 0));
+    return `${tiers.length > 1 ? "From " : ""}${money(low)} · ${tiers.length} size${tiers.length === 1 ? "" : "s"}`;
+  }
+  return money(e.price || 0);
+}
+
+/** Short stock line: "10 in stock" for packs (the pack type is already in the name), the loose weight for loose. */
+function cardStock(e: PickerEntry): string {
+  if (e.sellType === "PACKAGED") return `${Math.floor(Number(e.stockBase) || 0)} in stock`;
+  return `${(e.stockLabel || "").trim()} in stock`;
 }
 
 /** How many of a choice the stock allows (null = no limit known). */
@@ -99,7 +116,11 @@ export default function CatalogPicker({
   onAdd,
   onAddToCatalog,
   onClose,
+  addLabel = "Add Selected Items to Bill",
+  subtitle = "Tick everything the customer is buying, then add it all to the bill.",
 }: {
+  addLabel?: string;
+  subtitle?: string;
   entries: PickerEntry[];
   categories: string[];
   onAdd: (picks: PickedItem[]) => void;
@@ -162,13 +183,15 @@ export default function CatalogPicker({
   );
 
   return (
-    <div className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4" role="dialog" aria-modal="true" aria-label="Catalog">
-      <div className="flex max-h-[94dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl bg-white shadow-2xl">
+    <div className="fixed inset-0 z-[350] flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4" role="dialog" aria-modal="true" aria-label="Catalog">
+      {/* Large window: the list scrolls on its own; the selection has its own panel (beside the list on wide screens,
+          under it on phones) that scrolls separately, so picking many items never pushes the list off screen. */}
+      <div className="flex h-[94dvh] sm:h-[88dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl bg-white shadow-2xl">
         <div className="flex items-start justify-between gap-3 border-b border-black/10 px-4 py-3">
           <div>
             <p className="text-[10px] font-black uppercase tracking-[0.2em] text-[#0D47A1]">Billing</p>
             <h3 className="text-lg font-black text-black">Catalog</h3>
-            <p className="text-[11px] font-semibold text-black/70">Tick everything the customer is buying, then add it all to the bill.</p>
+            <p className="text-[11px] font-semibold text-black/70">{subtitle}</p>
           </div>
           <button onClick={onClose} aria-label="Close" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-black/10 text-black hover:bg-black/5 cursor-pointer">
             <X className="h-4 w-4" />
@@ -199,7 +222,8 @@ export default function CatalogPicker({
           </select>
         </div>
 
-        <div className="min-h-[8rem] flex-1 overflow-y-auto divide-y divide-black/5">
+        <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+        <div className="min-h-[10rem] flex-1 overflow-y-auto overflow-x-hidden overscroll-contain divide-y divide-black/5">
           {list.length === 0 && (
             <div className="p-6 text-center">
               <p className="text-xs font-semibold text-black/70">No items match &quot;{search}&quot;.</p>
@@ -238,8 +262,8 @@ export default function CatalogPicker({
                         <span className="shrink-0 rounded bg-[#DCFCE7] px-1.5 py-0.5 text-[8px] font-black uppercase tracking-wider text-[#166534]">Loose</span>
                       </span>
                       <span className="block text-[11px] font-bold text-[#0D47A1]">
-                        {e.priceLabel || money(e.price || 0)}
-                        <span className={`ml-2 font-semibold ${out ? "text-[#DC2626]" : "text-black/65"}`}>{out ? "Out of stock" : `Stock: ${e.stockLabel || ""}`}</span>
+                        {cardPrice(e, tiers)}
+                        <span className={`ml-2 font-semibold ${out ? "text-[#DC2626]" : "text-black/65"}`}>{out ? "Out of stock" : cardStock(e)}</span>
                       </span>
                     </span>
                     </span>
@@ -311,9 +335,9 @@ export default function CatalogPicker({
                     )}
                   </span>
                   <span className="block text-[11px] font-bold text-[#0D47A1]">
-                    {e.priceLabel || money(e.price || 0)}
+                    {looseWeighed ? e.priceLabel || money(e.price || 0) : cardPrice(e, [])}
                     {e.sellType && (
-                      <span className={`ml-2 font-semibold ${out ? "text-[#DC2626]" : "text-black/65"}`}>{out ? "Out of stock" : `Stock: ${e.stockLabel || ""}`}</span>
+                      <span className={`ml-2 font-semibold ${out ? "text-[#DC2626]" : "text-black/65"}`}>{out ? "Out of stock" : cardStock(e)}</span>
                     )}
                   </span>
                   {looseWeighed && <span className="block text-[10px] font-semibold text-black/65">Weight is typed on the bill</span>}
@@ -324,14 +348,17 @@ export default function CatalogPicker({
           })}
         </div>
 
-        {/* Selection summary */}
-        <div className="border-t border-black/10 bg-[#F7FAFF] px-4 py-3">
-          <div className="flex items-center justify-between gap-2">
+        {/* Selection summary: its own scroll area, fixed at the side (wide screens) or bottom (phones) */}
+        <div className="flex max-h-[38dvh] shrink-0 flex-col border-t border-black/10 bg-[#F7FAFF] px-4 py-3 lg:max-h-none lg:w-[340px] lg:border-l lg:border-t-0">
+          <div className="flex shrink-0 items-center justify-between gap-2">
             <p className="text-[11px] font-black uppercase tracking-wider text-black">Selected Items: {selected.length}</p>
             <p className="text-sm font-black text-[#0D47A1]">{money(total)}</p>
           </div>
+          {selected.length === 0 && (
+            <p className="mt-2 hidden text-[11px] font-semibold text-black/65 lg:block">Ticked items appear here.</p>
+          )}
           {selected.length > 0 && (
-            <ul className="mt-1.5 max-h-24 space-y-0.5 overflow-y-auto pr-1">
+            <ul className="mt-1.5 min-h-0 flex-1 space-y-0.5 overflow-y-auto overflow-x-hidden overscroll-contain pr-1">
               {selected.map((p) => (
                 <li key={keyOf(p.entry, p.tier)} className="flex items-center justify-between gap-2 text-[11px] font-semibold text-black">
                   <span className="min-w-0 truncate">
@@ -352,7 +379,7 @@ export default function CatalogPicker({
               ))}
             </ul>
           )}
-          <div className="mt-2.5 flex items-center justify-end gap-2">
+          <div className="mt-2.5 flex shrink-0 flex-wrap items-center justify-end gap-2 lg:mt-auto lg:pt-3">
             <button
               type="button"
               disabled={selected.length === 0}
@@ -367,9 +394,10 @@ export default function CatalogPicker({
               onClick={() => onAdd(selected)}
               className="inline-flex items-center gap-1 rounded-lg bg-[#0D47A1] px-4 py-2 text-[10px] font-black uppercase tracking-wider text-white hover:bg-[#0A3780] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
             >
-              <Plus className="h-3.5 w-3.5" /> Add Selected Items to Bill
+              <Plus className="h-3.5 w-3.5" /> {addLabel}
             </button>
           </div>
+        </div>
         </div>
       </div>
     </div>

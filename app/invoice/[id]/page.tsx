@@ -60,7 +60,6 @@ export default async function InvoicePage({
     ord.credit_status === "paid" ||
     totals.balance === 0;
   const isCreditUnsettled = isCredit && !isSettled;
-  const invoiceTitle = isCreditUnsettled ? "CREDIT INVOICE" : isAdvance && !isSettled ? "ADVANCE RECEIPT" : "INVOICE";
 
   const grandTotalNum = Number(order.grand_total) || 0;
   const subtotalNum = Number(order.subtotal) || 0;

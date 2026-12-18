@@ -6,6 +6,8 @@ import type { ShopPrefs } from "@/lib/shopPrefs";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 import { validateCoupon } from "@/lib/services/couponService";
 import { clearRoleCookie, currentRole, setRoleCookie } from "@/lib/session";
+import { getQuotation, listQuotations, saveQuotation as storeSaveQuotation } from "@/lib/quotationStore";
+import type { Quotation, QuotationInput } from "@/lib/quotations";
 import { Product, ProductVariant, OrderWithRelations, CartItem, Expense, PaymentMode, Category, AdvanceOrderWithRelations, AdvanceOrderStatus, StockItemInput, StockAdjustType } from "@/lib/types";
 
 // Helper to serialize Date objects from Postgres to strings
@@ -359,8 +361,15 @@ export async function submitOrder(payload: {
   creditDueDate?: string | null;
   upiVia?: string | null;
   actor?: string | null;
-}): Promise<{ orderId: string; id?: string; invoiceNo?: string; duplicate?: boolean; error?: string }> {
+  quotationId?: string | null;
+}): Promise<{ orderId: string; id?: string; invoiceNo?: string; duplicate?: boolean; alreadyConverted?: boolean; quotationNo?: string; error?: string }> {
   try {
+    if (payload.quotationId) {
+      // Converting a quotation is a sale: only a logged-in admin or staff member (signed cookie) may do it.
+      const role = await currentRole();
+      if (!role) return { orderId: '', error: 'Please log out and log in again, then convert the quotation.' };
+      payload = { ...payload, actor: role };
+    }
     const result = await dbStore.submitOrder(payload);
     // A retried bill that was already saved must not count the coupon twice.
     if (!result.duplicate) await recordCouponUse(payload.couponCode);
@@ -471,6 +480,7 @@ export async function createAdvanceOrder(payload: {
     unit?: string | null;
     price_tier_id?: string | null;
     tier_qty_base?: number | null;
+    image_url?: string | null;
   }[];
 }): Promise<{ advanceOrderId: string }> {
   const result = await dbStore.createAdvanceOrder(payload);
@@ -720,5 +730,36 @@ export async function saveStoreSettings(settings: {
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message || 'Failed to save settings' };
+  }
+}
+
+
+// ── Quotations ───────────────────────────────────────────────────────────────
+// Reading is open to the POS like bills are; saving needs a logged-in admin or staff member
+// (checked here from the signed login cookie, and the database re-checks every value).
+
+export async function fetchQuotations(): Promise<{ quotations: Quotation[]; error?: string }> {
+  try {
+    return { quotations: serialize(await listQuotations()) };
+  } catch (e) {
+    return { quotations: [], error: (e as Error)?.message || String(e) };
+  }
+}
+
+export async function fetchQuotation(id: string): Promise<Quotation | null> {
+  try {
+    return serialize(await getQuotation(id));
+  } catch {
+    return null;
+  }
+}
+
+export async function saveQuotation(input: QuotationInput): Promise<{ quotation?: Quotation; error?: string }> {
+  const role = await currentRole();
+  if (!role) return { error: "Please log out and log in again, then save the quotation." };
+  try {
+    return { quotation: serialize(await storeSaveQuotation(input, role)) };
+  } catch (e) {
+    return { error: (e as Error)?.message || String(e) };
   }
 }

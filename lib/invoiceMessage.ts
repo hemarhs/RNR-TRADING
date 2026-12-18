@@ -6,7 +6,7 @@ const RECEIPT = String.fromCodePoint(0x1f9fe) // 🧾
 /** "Hello Priya!" - or just "Hello!" for walk-in bills without a real name. */
 const greeting = (name?: string | null) => {
   const n = (name || '').trim()
-  return n && !/^(guest|counter customer|customer)$/i.test(n) ? `Hello ${n}!` : 'Hello!'
+  return n && !/^(guest|counter customer|customer|walk-in customer|walk-in)$/i.test(n) ? `Hello ${n}!` : 'Hello!'
 }
 
 /**
@@ -15,7 +15,7 @@ const greeting = (name?: string | null) => {
  */
 export function buildCustomerMessage(opts: {
   customerName?: string | null
-  docLabel: 'invoice' | 'advance receipt'
+  docLabel: 'tax invoice' | 'advance receipt' | 'quotation'
   docNo: string
   summary: string[]
   link: string

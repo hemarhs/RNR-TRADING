@@ -70,6 +70,7 @@ import {
   Bell,
   BarChart3,
   CheckCircle2,
+  FileText,
 } from "lucide-react";
 import {
   verifyPasscode,
@@ -111,7 +112,13 @@ import Birthdays from "@/app/components/Birthdays";
 import UpiPaymentPanel from "@/app/components/UpiPaymentPanel";
 import type { UpiVia } from "@/lib/upi";
 import { CreateBarcodeModal } from "@/app/components/barcode/CreateBarcodeModal";
-import CatalogPicker, { type PickedItem } from "@/app/components/billing/CatalogPicker";
+import CatalogPicker, { type PickedItem, type PickerEntry } from "@/app/components/billing/CatalogPicker";
+import Quotations, { QuotationViewModal } from "@/app/components/quotations/Quotations";
+import QuotationEditor from "@/app/components/quotations/QuotationEditor";
+import { QuotationPrinter } from "@/app/components/quotations/printQuotation";
+import { addDaysIso, buildQuotationMessage, isoToday, QUOTATION_VALID_DAYS, type Quotation, type QuotationInput } from "@/lib/quotations";
+import { siteBaseUrl } from "@/lib/upi";
+import { whatsappUrl as waChatUrl } from "@/lib/whatsapp";
 import { cleanUpAfterSave, discardUnsavedUploads, imageUrlsOfItems, imageUrlsOfVariants, uploadsInFlight } from "@/lib/productImages";
 import SellingOptionsEditor, { draftFromVariants, draftToStockItems, emptyOptionsDraft, type OptionsDraft } from "@/app/components/inventory/SellingOptionsEditor";
 import {
@@ -138,7 +145,7 @@ import { useHardwareBarcodeScanner } from "@/lib/useHardwareBarcodeScanner";
 import { getCustomerProfile, saveCustomerBirthday } from "@/app/pos/birthdayActions";
 import InvoiceModal from "@/app/components/InvoiceModal";
 import PrintSettingsModal from "@/app/components/PrintSettingsModal";
-import { checkCoupon, adjustProductStock } from "@/app/pos/actions";
+import { checkCoupon, adjustProductStock, fetchQuotations } from "@/app/pos/actions";
 import { BRAND_EN, BRAND_ADDRESS, BRAND_PHONE_DISPLAY, BRAND_LOGO, DEFAULT_SHOP_PROFILE } from "@/lib/brand";
 import { calculateTaxAndTotals, formatINR } from "@/lib/money";
 import { buildCustomerMessage } from "@/lib/invoiceMessage";
@@ -258,6 +265,11 @@ const pfLabel =
 const pfInput =
   "w-full bg-white border border-black/10 focus:border-[#64B5F6] focus:ring-2 focus:ring-[#64B5F6]/15 rounded-xl px-3 py-2.5 text-xs font-semibold text-black placeholder:text-black/65 focus:outline-none transition-colors";
 const pfHint = "text-[9px] text-black/65 font-semibold mt-1";
+// Billing → Customer Details: one label height and one box height for every field in the row.
+const custLabel = "flex h-4 items-center gap-2 text-[10px] font-bold text-[#000000] uppercase tracking-[0.15em] mb-2 whitespace-nowrap";
+const custBox =
+  "w-full h-11 bg-white border border-black/15 hover:border-black/25 focus:border-[#64B5F6] rounded-lg px-4 text-[#000000] text-sm font-semibold focus:outline-none transition-colors placeholder:text-black/60 placeholder:font-normal shadow-sm";
+const WALK_IN_NAME = "Walk-in Customer";
 
 type OrderItem = {
   id: string;
@@ -521,8 +533,16 @@ export default function POSBilling() {
   const [isCheckingAuth, setIsCheckingAuth] = useState<boolean>(true);
 
   const [activeTab, setActiveTab] = useState<
-    "billing" | "orders" | "analytics" | "inventory" | "expenses" | "advance" | "coupons" | "birthdays" | "outstanding_credits" | "store_settings"
+    "billing" | "orders" | "analytics" | "inventory" | "expenses" | "advance" | "coupons" | "birthdays" | "outstanding_credits" | "store_settings" | "quotations"
   >("billing");
+  // Quotations: list, the editor (new / edit), the one being viewed or printed, and the one being turned into a bill.
+  const [quotations, setQuotations] = useState<Quotation[]>([]);
+  const [quotationsLoading, setQuotationsLoading] = useState(false);
+  const [quotationsError, setQuotationsError] = useState("");
+  const [quotationEditor, setQuotationEditor] = useState<{ initial: QuotationInput; no?: string } | null>(null);
+  const [viewQuotation, setViewQuotation] = useState<Quotation | null>(null);
+  const [printQuotation, setPrintQuotation] = useState<Quotation | null>(null);
+  const [convertingQuotation, setConvertingQuotation] = useState<{ id: string; quotation_no: string } | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [adjustProduct, setAdjustProduct] = useState<CatalogItem | null>(null);
   const [adjustVariantId, setAdjustVariantId] = useState<string | null>(null);
@@ -540,6 +560,7 @@ export default function POSBilling() {
   }
   const [isOnline, setIsOnline] = useState(false);
   const [customerName, setCustomerName] = useState("");
+  const isWalkIn = customerName.trim().toLowerCase() === WALK_IN_NAME.toLowerCase();
   const [customerPhone, setCustomerPhone] = useState("");
   const [customerAddress, setCustomerAddress] = useState("");
   const [customerBirthday, setCustomerBirthday] = useState("");
@@ -906,6 +927,13 @@ export default function POSBilling() {
               desc: i.snapshot_name === "Custom Item" ? "Custom" : "",
               price: Number(i.snapshot_price) || 0,
               qty: Number(i.quantity) || 0,
+              // Keep what the invoice needs to print the line right: loose size, unit and the variant photo.
+              unit: i.unit ?? null,
+              sell_type: i.sell_type ?? null,
+              stock_item_id: i.stock_item_id ?? null,
+              price_tier_id: i.price_tier_id ?? null,
+              tier_qty_base: i.tier_qty_base ?? null,
+              image_url: i.image_url ?? null,
             })),
             subtotal: Number(o.subtotal) || 0,
             discount: Number(o.discount_amount) || 0,
@@ -1517,6 +1545,7 @@ export default function POSBilling() {
     setItems([
       { id: Math.random().toString(), name: "", desc: "", price: 0, qty: 1 },
     ]);
+    setConvertingQuotation(null);
   };
 
   const resetCatalogForm = () => {
@@ -1817,23 +1846,56 @@ export default function POSBilling() {
       status?: { label: string; cls: string };
       pack?: ProductVariant;
       imageUrl?: string | null; // this variant's own photo
+      kind?: string; // "Loose size" / "Loose" / "Pack"
+      stockSub?: string; // second line under the stock figure (the shared loose pool)
+      valueNote?: string; // shown instead of a number when the value cannot be split per size
     }[] = [];
+    const statusFor = (out: boolean, low: boolean) =>
+      out
+        ? { label: "Out of Stock", cls: "bg-[#FEE2E2] text-[#B91C1C] border-[#DC2626]/30" }
+        : low
+          ? { label: "Low Stock", cls: "bg-[#EAF3FF] text-[#0A3780] border-[#64B5F6]/60" }
+          : { label: "In Stock", cls: "bg-[#DCFCE7] text-[#166534] border-[#16A34A]/40" };
     for (const v of options) {
       const unit = (v.unit || (v.sellType === "LOOSE" ? "kg" : "piece")) as Unit;
       if (v.sellType === "LOOSE" && v.pricingMode === "FIXED" && v.priceTiers?.length) {
         [...v.priceTiers]
           .sort((a, b) => a.qtyBase - b.qtyBase)
-          .forEach((t) =>
+          .forEach((t) => {
+            // Every loose size draws from ONE shared pool (the loose option's stock). The row shows how many
+            // of this size that pool can still make; the money stays on the pool, never repeated per size.
+            const pool = Math.max(0, Number(v.stockBase ?? 0));
+            const count = t.qtyBase > 0 ? Math.floor(pool / t.qtyBase + 1e-9) : 0;
+            const low = optionIsLow(p, v);
             variantRows.push({
               key: `${v.id}:${t.id}`,
               name: `${hasPacks ? "Loose · " : ""}${formatBaseQty(t.qtyBase, measureOf(unit))}`,
               price: money(t.price),
               priceNum: Number(t.price) || 0,
               imageUrl: t.imageUrl || null,
-            }),
-          );
+              kind: "Loose size",
+              stock: `${count.toLocaleString("en-IN")} × ${formatBaseQty(t.qtyBase, measureOf(unit))}`,
+              stockSub: `Shared stock: ${optionStockLabel(v)}`,
+              stockTone: count <= 0 ? "text-[#DC2626]" : low ? "text-[#0D47A1]" : "text-black",
+              valueNote: "In shared stock value",
+              status: statusFor(count <= 0, low),
+            });
+          });
       } else if (v.sellType === "LOOSE") {
-        variantRows.push({ key: v.id, name: "Loose", price: optionPrice(v), priceNum: Number(v.price) || 0, imageUrl: v.imageUrl || null });
+        const out = (v.stockBase ?? 0) <= 0;
+        const low = optionIsLow(p, v);
+        variantRows.push({
+          key: v.id,
+          name: "Loose",
+          price: optionPrice(v),
+          priceNum: Number(v.price) || 0,
+          imageUrl: v.imageUrl || null,
+          kind: "Loose",
+          stock: optionStockLabel(v),
+          stockTone: out ? "text-[#DC2626]" : low ? "text-[#0D47A1]" : "text-black",
+          value: Math.max(0, v.stock) * variantPrice(p, v), // this row IS the whole loose pool
+          status: statusFor(out, low),
+        });
       } else {
         const out = (v.stockBase ?? v.stock) <= 0;
         const vLow = optionIsLow(p, v);
@@ -1844,6 +1906,7 @@ export default function POSBilling() {
           priceNum: variantPrice(p, v),
           stock: optionStockLabel(v),
           stockTone: out ? "text-[#DC2626]" : vLow ? "text-[#0D47A1]" : "text-black",
+          kind: "Pack",
           value: Math.max(0, v.stock) * variantPrice(p, v),
           status: out
             ? { label: "Out of Stock", cls: "bg-[#FEE2E2] text-[#B91C1C] border-[#DC2626]/30" }
@@ -2047,6 +2110,7 @@ export default function POSBilling() {
           unit: i.unit || null,
           price_tier_id: i.price_tier_id || null,
           tier_qty_base: i.tier_qty_base ?? null,
+          image_url: imageForLine(i),
         })),
       });
 
@@ -2497,7 +2561,9 @@ export default function POSBilling() {
           unit: i.unit || undefined,
           price_tier_id: i.price_tier_id || null,
           tier_qty_base: i.tier_qty_base ?? null,
+          image_url: imageForLine(i),
         })),
+        quotationId: convertingQuotation?.id || null,
         discountType: discountType === "percent" ? "PERCENT" : "FIXED",
         discountValue: discountValue,
         discountAmount: localCalculatedDiscount,
@@ -2523,6 +2589,18 @@ export default function POSBilling() {
       }
       pendingInvoiceRef.current = null;
       const { orderId: newOrderId, id: dbUuid } = saleResult;
+      const fromQuotation = convertingQuotation?.quotation_no || null;
+      if (convertingQuotation) {
+        setConvertingQuotation(null);
+        void loadQuotations();
+        if (saleResult.alreadyConverted) {
+          // Someone (or an earlier click) converted it already: no new bill, no stock taken again.
+          alert(`${fromQuotation} was already converted to invoice ${newOrderId}. No new invoice was made and no stock was taken again.`);
+          void fetchData();
+          setItems([{ id: "1", name: "", desc: "", price: 0, qty: 1 }]);
+          return null;
+        }
+      }
 
 
       // Construct mappedOrder directly in memory to respond with ZERO blocking delay
@@ -2554,7 +2632,9 @@ export default function POSBilling() {
           stock_item_id: i.stock_item_id || null,
           price_tier_id: i.price_tier_id || null,
           tier_qty_base: i.tier_qty_base ?? null,
+          image_url: imageForLine(i),
         })),
+        quotation_no: fromQuotation,
         subtotal: Number(localSubtotal) || 0,
         discount: Number(localCalculatedDiscount) || 0,
         discount_amount: Number(localCalculatedDiscount) || 0,
@@ -2689,7 +2769,7 @@ export default function POSBilling() {
     summary.push(`Payment: ${pm}${pm === "SPLIT" ? ` (Cash ₹${fmt(order.splitCash || 0)} + GPay ₹${fmt(order.splitGpay || 0)})` : ""}`);
     const message = buildCustomerMessage({
       customerName: order.customerName,
-      docLabel: "invoice",
+      docLabel: "tax invoice",
       docNo: order.invoiceNo || order.invoice_no || "",
       summary,
       link: invoiceUrl,
@@ -3714,6 +3794,213 @@ export default function POSBilling() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [catalog],
   );
+  /** Billing → Catalog entries (also used by the quotation editor's "Add products"). */
+  const pickerEntries = useMemo<PickerEntry[]>(
+    () =>
+      billingCatalog.map((c) => ({
+        id: c.id,
+        baseId: c.baseId,
+        name: c.name,
+        variantName: c.variantName,
+        productName: catalog.find((p) => p.id === (c.baseId ?? c.id))?.name ?? c.name,
+        category: c.category || "General",
+        sellType: c.sellType,
+        unit: c.unit,
+        price: c.price,
+        priceLabel: c.priceLabel,
+        stockBase: c.stockBase,
+        stockLabel: c.stockLabel,
+        pricingMode: c.pricingMode,
+        priceTiers: c.priceTiers,
+        imageUrl: c.imageUrl,
+        stockItemId: c.stockItemId,
+        packType: c.packType ?? null,
+      })),
+    [billingCatalog, catalog],
+  );
+
+  // ── Quotations ──────────────────────────────────────────────────────────
+  const loadQuotations = React.useCallback(async () => {
+    setQuotationsLoading(true);
+    const res = await fetchQuotations().catch((e) => ({ quotations: [] as Quotation[], error: String(e?.message || e) }));
+    setQuotations(res.quotations);
+    setQuotationsError(res.error || "");
+    setQuotationsLoading(false);
+  }, []);
+  useEffect(() => {
+    if (activeTab === "quotations") void loadQuotations();
+  }, [activeTab, loadQuotations]);
+
+  const closeQuotationPrint = React.useCallback(() => setPrintQuotation(null), []);
+
+  const blankQuotation = (): QuotationInput => {
+    const today = isoToday();
+    return {
+      customer_name: "",
+      phone: "",
+      quotation_date: today,
+      valid_until: addDaysIso(today, QUOTATION_VALID_DAYS),
+      is_gst: shopPrefs.gstDefault,
+      gst_percentage: shopPrefs.gstRate,
+      tax_mode: shopPrefs.taxMode,
+      discount_type: "FIXED",
+      discount_value: 0,
+      notes: "",
+      items: [],
+    };
+  };
+
+  /** Billing → Financial Option → Quotation: the customer and items already on this bill, nothing typed twice. */
+  const openQuotationFromBill = () => {
+    const lines = items.filter((i) => i.name.trim());
+    const unweighed = lines.find((i) => !(Number(i.qty) > 0));
+    if (lines.length === 0) {
+      alert("Add the items to the bill first, then create the quotation from them.");
+      return;
+    }
+    if (unweighed) {
+      alert(`Enter the quantity for "${unweighed.name}" first.`);
+      return;
+    }
+    const base = blankQuotation();
+    setQuotationEditor({
+      initial: {
+        ...base,
+        customer_name: customerName.trim(),
+        phone: customerPhone.replace(/\D/g, "").slice(-10),
+        address: customerAddress || null,
+        is_gst: applyGST,
+        gst_percentage: applyGST ? Number(gstPercentage) || 0 : 0,
+        tax_mode: taxMode,
+        discount_type: discountType === "percent" ? "PERCENT" : "FIXED",
+        discount_value: Number(discountValue) || 0,
+        items: lines.map((i) => ({
+          product_id: i.product_id || null,
+          stock_item_id: i.stock_item_id || null,
+          price_tier_id: i.price_tier_id || null,
+          tier_qty_base: i.tier_qty_base ?? null,
+          sell_type: (i.sell_type as "LOOSE" | "PACKAGED" | null) || null,
+          name: i.name,
+          description: i.desc || null,
+          quantity: Number(i.qty) || 0,
+          unit: i.unit || null,
+          rate: Number(i.price) || 0,
+          image_url: imageForLine(i),
+        })),
+      },
+    });
+  };
+
+  const editQuotation = (q: Quotation) => {
+    if (q.status !== "OPEN") {
+      alert(`${q.quotation_no} is converted to ${q.converted_invoice_no || "an invoice"} and can no longer be edited.`);
+      return;
+    }
+    setViewQuotation(null);
+    setQuotationEditor({
+      no: q.quotation_no,
+      initial: {
+        id: q.id,
+        customer_name: q.customer_name,
+        phone: q.phone,
+        address: q.address || null,
+        customer_gstin: q.customer_gstin || null,
+        quotation_date: q.quotation_date,
+        valid_until: q.valid_until,
+        is_gst: q.is_gst,
+        gst_percentage: q.gst_percentage,
+        tax_mode: q.tax_mode,
+        discount_type: q.discount_type,
+        discount_value: q.discount_value,
+        notes: q.notes || "",
+        items: q.items.map((l) => ({ ...l })),
+      },
+    });
+  };
+
+  const onQuotationSaved = (q: Quotation) => {
+    const wasEdit = Boolean(quotationEditor?.initial.id);
+    setQuotationEditor(null);
+    setQuotations((prev) => [q, ...prev.filter((x) => x.id !== q.id)]);
+    setViewQuotation(q);
+    toast.success(wasEdit ? `${q.quotation_no} saved.` : `Quotation ${q.quotation_no} created. No stock was taken.`);
+  };
+
+  const shareQuotationWhatsApp = (q: Quotation) => {
+    const link = `${siteBaseUrl().replace(/\/+$/, "")}/quotation/${q.id}`;
+    const text = buildQuotationMessage(q, BRAND_EN, link);
+    const url = waChatUrl(q.phone || "", text);
+    if (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) window.location.href = url;
+    else window.open(url, "_blank", "noopener,noreferrer");
+  };
+
+  /**
+   * Convert to Invoice: the quotation's customer, items, prices, GST and discount go onto the bill.
+   * The cashier picks the payment as for any bill; Complete Order then saves the invoice, takes the
+   * stock and marks the quotation Converted in one database transaction (nothing happens before that).
+   */
+  const convertQuotationToBill = (q: Quotation) => {
+    if (q.status !== "OPEN") {
+      alert(`${q.quotation_no} is already converted to ${q.converted_invoice_no || "an invoice"}.`);
+      return;
+    }
+    if (q.valid_until < isoToday() && !window.confirm(`${q.quotation_no} expired on ${q.valid_until.split("-").reverse().join("-")}. Convert it at the quoted prices anyway?`)) return;
+    const billHasItems = items.some((i) => i.name.trim());
+    if (billHasItems && convertingQuotation?.id !== q.id && !window.confirm("The bill already has items. Replace them with this quotation?")) return;
+    const byStock = new Map(billingCatalog.filter((c) => c.stockItemId).map((c) => [c.stockItemId as string, c]));
+    setItems(
+      q.items.map((l, idx) => {
+        const entry = l.stock_item_id ? byStock.get(l.stock_item_id) : undefined;
+        const tiers = entry?.priceTiers ? [...entry.priceTiers].sort((a, b) => a.qtyBase - b.qtyBase) : undefined;
+        const weighed = l.sell_type === "LOOSE" && !l.price_tier_id;
+        return {
+          id: `qt-${q.id}-${idx}`,
+          name: l.name,
+          desc: l.description || "",
+          price: Number(l.rate) || 0,
+          qty: Number(l.quantity) || 0,
+          product_id: l.product_id || null,
+          stock_item_id: l.stock_item_id || null,
+          sell_type: l.sell_type || null,
+          unit: l.unit || null,
+          price_tier_id: l.price_tier_id || null,
+          tier_qty_base: l.tier_qty_base ?? null,
+          fixed_tiers: l.price_tier_id ? tiers : undefined,
+          entry_value: weighed ? String(l.quantity) : undefined,
+          entry_unit: weighed ? ((l.unit as Unit) || "kg") : undefined,
+        };
+      }),
+    );
+    setCustomerName(q.customer_name);
+    setCustomerPhone(q.phone);
+    setCustomerAddress(q.address || "");
+    setApplyGST(q.is_gst);
+    setGstPercentage(q.is_gst ? q.gst_percentage : shopPrefs.gstRate);
+    setTaxMode(q.tax_mode);
+    setDiscountType(q.discount_type === "PERCENT" ? "percent" : "fixed");
+    setDiscountValue(q.discount_value);
+    setDeliveryFee(0);
+    setAppliedCoupon(null);
+    setSelectedCoupon("none");
+    setPaymentMode("CASH");
+    setCashReceived(0);
+    setSplitCash(0);
+    setSplitGpay(0);
+    setConvertingQuotation({ id: q.id, quotation_no: q.quotation_no });
+    setViewQuotation(null);
+    setActiveTab("billing");
+    toast.success(`${q.quotation_no} is on the bill. Choose the payment and press Complete Sale to make the invoice.`);
+  };
+
+  /** The photo of exactly this bill line: a fixed loose size uses its own size photo, a pack its pack photo. */
+  const imageForLine = (l: { stock_item_id?: string | null; price_tier_id?: string | null }): string | null => {
+    if (!l.stock_item_id) return null;
+    const entry = billingCatalog.find((c) => c.stockItemId === l.stock_item_id);
+    if (!entry) return null;
+    if (l.price_tier_id) return entry.priceTiers?.find((t) => t.id === l.price_tier_id)?.imageUrl || null;
+    return entry.imageUrl || null;
+  };
+
 
   // Inventory-derived data (pure catalog — stock tracking removed).
   const inventoryProducts = catalog.filter((c) => !c.id.startsWith("default-"));
@@ -4609,6 +4896,24 @@ export default function POSBilling() {
                 </span>
               )}
             </button>
+            {(role === "admin" || role === "staff") && (
+              <button
+                onClick={() => {
+                  setActiveTab("quotations");
+                  setCompletedBillData(null);
+                  if (mainScrollRef.current) mainScrollRef.current.scrollTop = 0;
+                  window.scrollTo({ top: 0, behavior: "instant" });
+                }}
+                className={`w-full flex items-center gap-3.5 px-3.5 py-3 rounded-xl font-bold text-xs uppercase tracking-wider transition-colors cursor-pointer ${
+                  activeTab === "quotations"
+                    ? "bg-white text-[#0A3780] shadow-md"
+                    : "text-white/90 hover:bg-white/20 hover:text-white"
+                }`}
+              >
+                <FileText className="w-5 h-5 shrink-0" />
+                Quotations
+              </button>
+            )}
             <button
               onClick={() => {
                 setActiveTab("orders");
@@ -5186,6 +5491,28 @@ export default function POSBilling() {
                 </div>
               </div>
 
+              {convertingQuotation && (
+                <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#16A34A]/40 bg-[#F0FDF4] px-4 py-3">
+                  <p className="text-xs font-bold text-[#14532D]">
+                    Converting quotation <span className="font-mono font-black">{convertingQuotation.quotation_no}</span> to a tax invoice. Choose the payment and press Complete Sale.
+                    Stock is taken only when the invoice is saved.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConvertingQuotation(null);
+                      setItems([{ id: Math.random().toString(), name: "", desc: "", price: 0, qty: 1 }]);
+                      setCustomerName("");
+                      setCustomerPhone("");
+                      setCustomerAddress("");
+                    }}
+                    className="rounded-lg border border-[#16A34A]/40 bg-white px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-[#14532D] hover:bg-[#DCFCE7] cursor-pointer"
+                  >
+                    Cancel conversion
+                  </button>
+                </div>
+              )}
+
               {/* Grid Layout */}
               <div className="flex flex-col lg:flex-row gap-8 w-full">
                 {/* Left Column */}
@@ -5197,38 +5524,61 @@ export default function POSBilling() {
                       Customer Details
                     </h2>
 
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-x-6 gap-y-6">
-                      <div className="relative">
-                        <label className="block text-[10px] font-bold text-[#000000] uppercase tracking-[0.15em] mb-2">
-                          Customer Name
+                    {/* One aligned row: every label is one line high and every box is the same height. */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-5">
+                      <div className="relative min-w-0">
+                        <label className={custLabel}>
+                          <span>Customer Name</span>
                         </label>
-                        <input
-                          type="text"
-                          autoComplete="off"
-                          onFocus={() => setCustSuggestFor("name")}
-                          onBlur={() => setCustSuggestFor(null)}
-                          placeholder="Walk-in Customer"
-                          className="w-full bg-[#FFFFFF]/40 border border-black/10 hover:border-black/10 focus:border-[#64B5F6] focus:bg-white rounded-lg px-4 py-2.5 text-[#000000] text-sm font-semibold focus:outline-none transition-colors placeholder:text-[#000000] placeholder:font-normal shadow-sm"
-                          value={customerName}
-                          onChange={(e) => {
-                            setCustomerName(e.target.value);
-                            setCustSuggestFor("name");
-                          }}
-                        />
+                        <div className="relative">
+                          <input
+                            type="text"
+                            autoComplete="off"
+                            onFocus={() => setCustSuggestFor("name")}
+                            onBlur={() => setCustSuggestFor(null)}
+                            placeholder="Customer name"
+                            className={`${custBox} pr-[5.5rem]`}
+                            value={customerName}
+                            onChange={(e) => {
+                              setCustomerName(e.target.value);
+                              setCustSuggestFor("name");
+                            }}
+                          />
+                          <button
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => {
+                              // Walk-in: no name or number needed. Tapping again clears it to type a real customer.
+                              if (isWalkIn) {
+                                setCustomerName("");
+                              } else {
+                                setCustomerName(WALK_IN_NAME);
+                                setCustSuggestFor(null);
+                              }
+                            }}
+                            aria-pressed={isWalkIn}
+                            title={isWalkIn ? "Clear walk-in and enter a customer" : "Bill as a walk-in customer"}
+                            className={`absolute right-1.5 top-1/2 -translate-y-1/2 h-8 rounded-md px-2.5 text-[10px] font-black uppercase tracking-wider transition-colors cursor-pointer ${
+                              isWalkIn ? "bg-[#0D47A1] text-white" : "bg-[#EAF3FF] text-[#0A3780] hover:bg-[#DCEBFF]"
+                            }`}
+                          >
+                            Walk-in
+                          </button>
+                        </div>
                         {renderCustomerSuggestions("name")}
                       </div>
-                      <div className="relative">
-                        <label className="block text-[10px] font-bold text-[#000000] uppercase tracking-[0.15em] mb-2">
-                          Mobile Number (WhatsApp)
+                      <div className="relative min-w-0">
+                        <label className={custLabel}>
+                          <span>Mobile Number (WhatsApp)</span>
                         </label>
                         <input
                           type="tel"
                           autoComplete="off"
                           onFocus={() => setCustSuggestFor("phone")}
                           onBlur={() => setCustSuggestFor(null)}
-                          placeholder="Enter 10-digit number"
+                          placeholder={isWalkIn ? "Optional for walk-in" : "Enter 10-digit number"}
                           maxLength={10}
-                          className="w-full bg-[#FFFFFF]/40 border border-black/10 hover:border-black/10 focus:border-[#64B5F6] focus:bg-white rounded-lg px-4 py-2.5 text-[#000000] text-sm font-semibold focus:outline-none transition-colors placeholder:text-[#000000] placeholder:font-normal shadow-sm"
+                          className={custBox}
                           value={customerPhone}
                           onChange={(e) => {
                             setCustomerPhone(e.target.value.replace(/\D/g, "").slice(0, 10));
@@ -5237,32 +5587,30 @@ export default function POSBilling() {
                         />
                         {renderCustomerSuggestions("phone")}
                       </div>
-                      <div>
-                        <label className="block text-[10px] font-bold text-[#000000] uppercase tracking-[0.15em] mb-2 flex items-center justify-between">
+                      <div className="min-w-0">
+                        <label className={`${custLabel} justify-between`}>
                           <span className="flex items-center gap-1.5">
                             <Calendar className="w-3.5 h-3.5 text-shop" />
                             Bill Date
                           </span>
-                          <span className="text-[9px] text-shop font-extrabold uppercase">
+                          <span className="text-[9px] text-shop font-extrabold uppercase tracking-wider">
                             Custom / Past
                           </span>
                         </label>
                         <DateParts
                           max={new Date().toISOString().split("T")[0]}
-                          className="w-full bg-[#FFFFFF]/40 border border-black/10 hover:border-black/10 focus:border-[#64B5F6] focus:bg-white rounded-lg px-4 py-2.5 text-[#000000] text-sm font-bold focus:outline-none transition-colors cursor-pointer shadow-sm"
+                          className={`${custBox} flex cursor-pointer`}
                           value={customOrderDate}
                           onChange={(v: string) => setCustomOrderDate(v)}
                         />
                       </div>
-                    </div>
-                    <div className="mt-6 grid grid-cols-1 md:grid-cols-3 gap-x-6">
-                      <div>
-                        <label className="block text-[10px] font-bold text-[#000000] uppercase tracking-[0.15em] mb-2">
-                          Birthday (Optional)
+                      <div className="min-w-0">
+                        <label className={custLabel}>
+                          <span>Birthday (Optional)</span>
                         </label>
                         <DateParts
                           max={new Date().toISOString().split("T")[0]}
-                          className="w-full bg-[#FFFFFF]/40 border border-black/10 hover:border-black/10 focus:border-[#64B5F6] focus:bg-white rounded-lg px-4 py-2.5 text-[#000000] text-sm font-semibold focus:outline-none transition-colors cursor-pointer shadow-sm"
+                          className={`${custBox} flex cursor-pointer`}
                           value={customerBirthday}
                           onChange={(v: string) => setCustomerBirthday(v)}
                         />
@@ -5335,6 +5683,15 @@ export default function POSBilling() {
                           >
                             {/* Item Name / Description Input + Catalog Button */}
                             <div className="col-span-6 relative flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full">
+                              {imageForLine(item) ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img src={imageForLine(item) as string} alt="" className="hidden sm:block h-9 w-9 shrink-0 rounded-lg border border-black/10 bg-white object-cover" />
+                              ) : items.some((x) => imageForLine(x)) ? (
+                                // keeps the names lined up when other lines have a photo
+                                <span aria-hidden className="hidden sm:flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-dashed border-black/15 bg-[#F7FAFF]">
+                                  <Package className="h-4 w-4 text-[#0D47A1]/50" />
+                                </span>
+                              ) : null}
                               <input
                                 type="text"
                                 placeholder="Type custom item name..."
@@ -5459,11 +5816,6 @@ export default function POSBilling() {
                                     +
                                   </button>
                                 </div>
-                                {item.sell_type === "LOOSE" && item.price_tier_id && (
-                                  <p className="text-[9px] font-black text-right sm:text-center text-[#0D47A1] mt-0.5">
-                                    {formatBaseQty((Number(item.qty) || 0) * (Number(item.tier_qty_base) || 0), measureOf((item.unit as Unit) || "kg"))}
-                                  </p>
-                                )}
                               </div>
                               )}
 
@@ -5832,6 +6184,16 @@ export default function POSBilling() {
                             </button>
                           ))}
                         </div>
+                        {/* Quotation: a price offer from this bill (no payment, no stock) */}
+                        <button
+                          type="button"
+                          onClick={openQuotationFromBill}
+                          title="Make a quotation from this customer and these items. Nothing is billed and no stock is taken."
+                          className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[10px] font-bold tracking-wider uppercase transition-all cursor-pointer border border-dashed border-[#0D47A1]/50 bg-[#F7FAFF] text-[#0A3780] hover:border-[#0D47A1] hover:bg-[#EAF3FF]"
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          Quotation
+                        </button>
                       </div>
 
                       {/* Grand Total */}
@@ -6945,6 +7307,19 @@ export default function POSBilling() {
                             >
                               <td className="p-4 text-xs font-semibold text-[#000000]">
                                 {order.invoiceNo || order.invoice_no || order.id}
+                                <span className="mt-1 block w-fit rounded border border-[#0D47A1]/30 bg-[#EAF3FF] px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-[#0A3780]">
+                                  Tax Invoice
+                                </span>
+                                {String((order as any).reference_number || "").startsWith("DEP-") && (
+                                  <span className="mt-0.5 block text-[10px] font-semibold text-black/70">
+                                    Advance {(order as any).reference_number}
+                                  </span>
+                                )}
+                                {String((order as any).quotation_no || "").startsWith("QT") && (
+                                  <span className="mt-0.5 block text-[10px] font-semibold text-black/70">
+                                    From {(order as any).quotation_no}
+                                  </span>
+                                )}
                               </td>
                               <td className="p-4 text-xs font-bold text-[#000000] whitespace-nowrap">
                                 {new Date(order.date).toLocaleDateString(
@@ -9391,6 +9766,7 @@ export default function POSBilling() {
                                   <span className="text-right">
                                     <span className="block font-black text-[#0D47A1]">{r.price}</span>
                                     {r.stock && <span className={`block text-[11px] font-black ${r.stockTone}`}>{r.stock}</span>}
+                                    {r.stockSub && <span className="block text-[10px] font-bold text-black/70">{r.stockSub}</span>}
                                     {r.pack && (
                                       <button
                                         type="button"
@@ -9611,12 +9987,19 @@ export default function POSBilling() {
                                   </div>
                                 </td>
                                 <td className="px-4 py-2.5">
-                                  <span className="text-[9px] font-black uppercase tracking-wider text-black/65">Variant</span>
+                                  <span className="text-[9px] font-black uppercase tracking-wider text-black/70">{r.kind || "Variant"}</span>
                                 </td>
-                                <td className={`px-4 py-2.5 text-right text-xs font-black ${r.stockTone || "text-black/65"}`}>{r.stock || "—"}</td>
+                                <td className={`px-4 py-2.5 text-right text-xs font-black ${r.stockTone || "text-black/70"}`}>
+                                  {r.stock || "—"}
+                                  {r.stockSub && <span className="block text-[10px] font-bold text-black/70 whitespace-nowrap">{r.stockSub}</span>}
+                                </td>
                                 <td className="px-4 py-2.5 text-right text-xs font-black text-[#0D47A1] whitespace-nowrap">{r.price}</td>
                                 <td className="px-4 py-2.5 text-right text-xs font-black text-black">
-                                  {r.value !== undefined ? `₹${r.value.toLocaleString("en-IN", { maximumFractionDigits: 0 })}` : "—"}
+                                  {r.value !== undefined
+                                    ? `₹${r.value.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`
+                                    : r.valueNote
+                                      ? <span className="text-[10px] font-bold text-black/70 whitespace-nowrap">{r.valueNote}</span>
+                                      : "—"}
                                 </td>
                                 <td className="px-4 py-2.5">
                                   {r.status && (
@@ -9891,23 +10274,7 @@ export default function POSBilling() {
         {/* BARCODE GENERATOR + off-tab scan prompt */}
         {catalogPickerRow !== null && (
           <CatalogPicker
-            entries={billingCatalog.map((c) => ({
-              id: c.id,
-              baseId: c.baseId,
-              name: c.name,
-              variantName: c.variantName,
-              productName: catalog.find((p) => p.id === (c.baseId ?? c.id))?.name ?? c.name,
-              category: c.category || "General",
-              sellType: c.sellType,
-              unit: c.unit,
-              price: c.price,
-              priceLabel: c.priceLabel,
-              stockBase: c.stockBase,
-              stockLabel: c.stockLabel,
-              pricingMode: c.pricingMode,
-              priceTiers: c.priceTiers,
-              imageUrl: c.imageUrl,
-            }))}
+            entries={pickerEntries}
             categories={categories.map((c) => c.name)}
             onAdd={(picks) => addPickedItems(picks, catalogPickerRow)}
             onAddToCatalog={(name) => {
@@ -9969,6 +10336,52 @@ export default function POSBilling() {
         )}
 
         {/* OUTSTANDING CREDITS TAB */}
+        {(role === "admin" || role === "staff") && activeTab === "quotations" && (
+          <Quotations
+            quotations={quotations}
+            loading={quotationsLoading}
+            error={quotationsError}
+            onRefresh={() => void loadQuotations()}
+            onNew={() => setQuotationEditor({ initial: blankQuotation() })}
+            onView={setViewQuotation}
+            onPrint={setPrintQuotation}
+            onWhatsApp={shareQuotationWhatsApp}
+            onEdit={editQuotation}
+            onConvert={convertQuotationToBill}
+            onViewInvoice={(no) => {
+              setActiveInvoiceData(null);
+              setActiveInvoiceId(no);
+            }}
+          />
+        )}
+        {quotationEditor && (
+          <QuotationEditor
+            key={quotationEditor.initial.id || "new"}
+            initial={quotationEditor.initial}
+            quotationNo={quotationEditor.no}
+            pickerEntries={pickerEntries}
+            categories={categories.map((c) => c.name)}
+            onSaved={onQuotationSaved}
+            onClose={() => setQuotationEditor(null)}
+          />
+        )}
+        {viewQuotation && (
+          <QuotationViewModal
+            quotation={viewQuotation}
+            onClose={() => setViewQuotation(null)}
+            onView={setViewQuotation}
+            onPrint={setPrintQuotation}
+            onWhatsApp={shareQuotationWhatsApp}
+            onEdit={editQuotation}
+            onConvert={convertQuotationToBill}
+            onViewInvoice={(no) => {
+              setViewQuotation(null);
+              setActiveInvoiceData(null);
+              setActiveInvoiceId(no);
+            }}
+          />
+        )}
+        <QuotationPrinter quotation={printQuotation} onDone={closeQuotationPrint} />
         {(role === "admin" || role === "staff") && activeTab === "outstanding_credits" && (
           <div className="max-w-7xl mx-auto w-full pb-8">
             <OutstandingCredits
