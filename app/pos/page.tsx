@@ -116,6 +116,8 @@ import CatalogPicker, { type PickedItem, type PickerEntry } from "@/app/componen
 import Quotations, { QuotationViewModal } from "@/app/components/quotations/Quotations";
 import QuotationEditor from "@/app/components/quotations/QuotationEditor";
 import { QuotationPrinter } from "@/app/components/quotations/printQuotation";
+import { billTimestampIST, todayIST } from "@/lib/istDate";
+import LangToggle, { L, useUiLang } from "@/app/components/i18n/LangToggle";
 import { addDaysIso, buildQuotationMessage, isoToday, QUOTATION_VALID_DAYS, type Quotation, type QuotationInput } from "@/lib/quotations";
 import { siteBaseUrl } from "@/lib/upi";
 import { whatsappUrl as waChatUrl } from "@/lib/whatsapp";
@@ -578,9 +580,17 @@ export default function POSBilling() {
       .catch(() => {});
     return () => { cancelled = true; };
   }, [customerPhone]);
-  const [customOrderDate, setCustomOrderDate] = useState<string>(
-    new Date().toISOString().split("T")[0],
-  );
+  // Bill date: "" = today in India (follows the clock, also past midnight); a date = picked by the admin.
+  const [customOrderDate, setCustomOrderDate] = useState<string>("");
+  // English / தமிழ் labels: Add New Product and Billing each keep their own choice.
+  const [productLang, setProductLang] = useUiLang("product");
+  const [billingLang, setBillingLang] = useUiLang("billing");
+  const [shopToday, setShopToday] = useState<string>(() => todayIST());
+  useEffect(() => {
+    const tick = () => setShopToday((t) => (t === todayIST() ? t : todayIST()));
+    const id = window.setInterval(tick, 30_000);
+    return () => window.clearInterval(id);
+  }, []);
   const [items, setItems] = useState<OrderItem[]>([
     { id: "1", name: "", desc: "", price: 0, qty: 1 },
   ]);
@@ -693,9 +703,7 @@ export default function POSBilling() {
   const [expAmount, setExpAmount] = useState<number | "">("");
   const [expPaymentMode, setExpPaymentMode] = useState<string>("CASH");
   const [expNotes, setExpNotes] = useState("");
-  const [expDate, setExpDate] = useState<string>(
-    new Date().toISOString().split("T")[0],
-  );
+  const [expDate, setExpDate] = useState<string>(() => todayIST());
   const [isSavingExpense, setIsSavingExpense] = useState(false);
 
   // Edit Expense modal state
@@ -2494,14 +2502,9 @@ export default function POSBilling() {
       return null;
     }
 
-    const currentTimeStr = new Date().toTimeString().split(" ")[0];
-    let orderTimestamp = new Date().toISOString();
-    if (customOrderDate) {
-      const parsedDate = new Date(`${customOrderDate}T${currentTimeStr}`);
-      if (!isNaN(parsedDate.getTime())) {
-        orderTimestamp = parsedDate.toISOString();
-      }
-    }
+    // The chosen bill date (or today in India) at the current Indian time, so the saved bill never
+    // lands on the previous day whatever the device's time zone.
+    const orderTimestamp = billTimestampIST(customOrderDate || todayIST());
 
     // Resolve the amount tendered and the split breakdown per payment mode.
     let receivedAmount = cashReceived;
@@ -2691,7 +2694,7 @@ export default function POSBilling() {
       setCustomerBirthday("");
       setUpiVia("Counter QR");
       setCreditDueDate("");
-      setCustomOrderDate(new Date().toISOString().split("T")[0]);
+      setCustomOrderDate("");
       setItems([{ id: "1", name: "", desc: "", price: 0, qty: 1 }]);
       setDiscountValue(0);
       setDeliveryFee(0);
@@ -2943,7 +2946,7 @@ export default function POSBilling() {
     setEditAmount(expense.amount);
     setEditPaymentMode(expense.payment_mode || "CASH");
     setEditNotes(expense.notes || "");
-    setEditDate(expense.expense_date || new Date().toISOString().split("T")[0]);
+    setEditDate(expense.expense_date || todayIST());
   };
 
   const handleSaveEditExpense = async (e?: React.FormEvent) => {
@@ -3188,7 +3191,7 @@ export default function POSBilling() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `expenses-${expensePeriod}-${new Date().toISOString().slice(0, 10)}.xlsx`;
+    a.download = `expenses-${expensePeriod}-${todayIST()}.xlsx`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -3774,7 +3777,7 @@ export default function POSBilling() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `products-analytics-${analyticsPeriod}-${new Date().toISOString().slice(0, 10)}.xlsx`;
+    a.download = `products-analytics-${analyticsPeriod}-${todayIST()}.xlsx`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -4370,7 +4373,7 @@ export default function POSBilling() {
     link.setAttribute("href", url);
     link.setAttribute(
       "download",
-      `Order_History_${historyPeriod}_${new Date().toISOString().split("T")[0]}.csv`,
+      `Order_History_${historyPeriod}_${todayIST()}.csv`,
     );
     link.style.visibility = "hidden";
     document.body.appendChild(link);
@@ -4416,7 +4419,7 @@ export default function POSBilling() {
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = `Advance_Orders_${new Date().toISOString().split("T")[0]}.csv`;
+    link.download = `Advance_Orders_${todayIST()}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -4519,7 +4522,7 @@ export default function POSBilling() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `Inventory_${new Date().toISOString().split("T")[0]}.xlsx`;
+    link.download = `Inventory_${todayIST()}.xlsx`;
     link.style.visibility = "hidden";
     document.body.appendChild(link);
     link.click();
@@ -4671,7 +4674,8 @@ export default function POSBilling() {
           setEditingCatalogId(null);
           setShowCatalogModal(false);
         };
-        const section = (n: string, title: string, sub?: string) => (
+        const pl = productLang; // English / தமிழ் labels of this form
+        const section = (n: string, title: React.ReactNode, sub?: string) => (
           <div className="mb-3 flex items-center gap-2.5">
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[#64B5F6]/15 text-[10px] font-black text-[#0A3780]">{n}</span>
             <div>
@@ -4721,11 +4725,14 @@ export default function POSBilling() {
             <div className="flex-1 min-h-0 overflow-y-auto bg-[#F7FAFF] p-5 space-y-4">
               {/* 1. Basic details */}
               <section className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm">
-                {section("1", "Basic Details", "Name, category and a short note")}
+                <div className="flex items-start justify-between gap-3">
+                  {section("1", <L lang={pl} k="basicDetails">Basic Details</L>, "Name, category and a short note")}
+                  <LangToggle lang={pl} onChange={setProductLang} />
+                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="sm:col-span-2">
                     <label className={pfLabel}>
-                      Product Name <span className="text-[#DC2626]">*</span>
+                      <L lang={pl} k="productName">Product Name</L> <span className="text-[#DC2626]">*</span>
                     </label>
                     <input
                       type="text"
@@ -4737,7 +4744,7 @@ export default function POSBilling() {
                     />
                   </div>
                   <div>
-                    <label className={pfLabel}>Category</label>
+                    <label className={pfLabel}><L lang={pl} k="category">Category</L></label>
                     <input
                       type="text"
                       list="catalog-category-list"
@@ -4754,7 +4761,7 @@ export default function POSBilling() {
                     <p className={pfHint}>Pick one or type a new category.</p>
                   </div>
                   <div>
-                    <label className={pfLabel}>Description / Notes</label>
+                    <label className={pfLabel}><L lang={pl} k="description">Description / Notes</L></label>
                     <input
                       type="text"
                       placeholder="e.g., Salem variety, cold-pressed"
@@ -4773,6 +4780,7 @@ export default function POSBilling() {
                 onChange={setOptionsDraft}
                 section={section}
                 isEdit={Boolean(editingCatalogId)}
+                lang={pl}
               />
 
               {/* Visibility */}
@@ -4805,7 +4813,7 @@ export default function POSBilling() {
                 className="px-6 py-2.5 rounded-xl bg-[#0D47A1] hover:bg-[#0A3780] text-white text-[11px] font-black uppercase tracking-wider transition-colors shadow-sm cursor-pointer flex items-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 {isSavingCatalog ? <Loader2 className="w-4 h-4 animate-spin" /> : <PackagePlus className="w-4 h-4" />}
-                {editingCatalogId ? "Save Changes" : "Save Product"}
+                {editingCatalogId ? "Save Changes" : <L lang={pl} k="saveProduct">Save Product</L>}
               </button>
             </div>
           </div>
@@ -5489,6 +5497,8 @@ export default function POSBilling() {
                     Quick Invoice generator &amp; database synced checkout
                   </p>
                 </div>
+                {/* English / தமிழ்: billing labels only; nothing typed or saved changes */}
+                <LangToggle lang={billingLang} onChange={setBillingLang} />
               </div>
 
               {convertingQuotation && (
@@ -5521,14 +5531,14 @@ export default function POSBilling() {
                   <div className="flex-shrink-0 bg-white border border-black/10 rounded-xl p-4 sm:p-6 shadow-sm hover:shadow-[0_8px_30px_rgb(0,0,0,0.06)] transition-all duration-300 relative z-20 group">
                     <h2 className="text-base font-black flex items-center gap-3 text-[#000000] mb-6 tracking-tight">
                       <User className="w-4 h-4 text-shop" />
-                      Customer Details
+                      <L lang={billingLang} k="customerDetails">Customer Details</L>
                     </h2>
 
                     {/* One aligned row: every label is one line high and every box is the same height. */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-5">
                       <div className="relative min-w-0">
                         <label className={custLabel}>
-                          <span>Customer Name</span>
+                          <span><L lang={billingLang} k="customerName">Customer Name</L></span>
                         </label>
                         <div className="relative">
                           <input
@@ -5562,14 +5572,14 @@ export default function POSBilling() {
                               isWalkIn ? "bg-[#0D47A1] text-white" : "bg-[#EAF3FF] text-[#0A3780] hover:bg-[#DCEBFF]"
                             }`}
                           >
-                            Walk-in
+                            {billingLang === "ta" ? <L lang={billingLang} k="walkInCustomer">Walk-in</L> : "Walk-in"}
                           </button>
                         </div>
                         {renderCustomerSuggestions("name")}
                       </div>
                       <div className="relative min-w-0">
                         <label className={custLabel}>
-                          <span>Mobile Number (WhatsApp)</span>
+                          <span><L lang={billingLang} k="mobileNumber">Mobile Number</L> (WhatsApp)</span>
                         </label>
                         <input
                           type="tel"
@@ -5591,17 +5601,17 @@ export default function POSBilling() {
                         <label className={`${custLabel} justify-between`}>
                           <span className="flex items-center gap-1.5">
                             <Calendar className="w-3.5 h-3.5 text-shop" />
-                            Bill Date
+                            <L lang={billingLang} k="billDate">Bill Date</L>
                           </span>
                           <span className="text-[9px] text-shop font-extrabold uppercase tracking-wider">
                             Custom / Past
                           </span>
                         </label>
                         <DateParts
-                          max={new Date().toISOString().split("T")[0]}
+                          max={shopToday}
                           className={`${custBox} flex cursor-pointer`}
-                          value={customOrderDate}
-                          onChange={(v: string) => setCustomOrderDate(v)}
+                          value={customOrderDate || shopToday}
+                          onChange={(v: string) => setCustomOrderDate(v && v !== todayIST() ? v : "")}
                         />
                       </div>
                       <div className="min-w-0">
@@ -5609,7 +5619,7 @@ export default function POSBilling() {
                           <span>Birthday (Optional)</span>
                         </label>
                         <DateParts
-                          max={new Date().toISOString().split("T")[0]}
+                          max={shopToday}
                           className={`${custBox} flex cursor-pointer`}
                           value={customerBirthday}
                           onChange={(v: string) => setCustomerBirthday(v)}
@@ -5621,9 +5631,9 @@ export default function POSBilling() {
                   {/* Order Items Ledger */}
                   <div className="flex-1 bg-white border border-black/10 rounded-xl shadow-sm hover:shadow-[0_8px_30px_rgb(0,0,0,0.06)] transition-all duration-300 flex flex-col overflow-visible">
                     <div className="flex-shrink-0 flex flex-col sm:flex-row justify-between items-start sm:items-center px-4 sm:px-6 pt-4 sm:pt-6 pb-2 border-b border-transparent gap-4">
-                      <h2 className="text-base font-black flex items-center gap-3 text-[#000000] tracking-tight">
+                      <h2 className="text-base font-black flex shrink-0 items-center gap-3 whitespace-nowrap text-[#000000] tracking-tight">
                         <Receipt className="w-4 h-4 text-shop" />
-                        Order Items
+                        <L lang={billingLang} k="orderItems">Order Items</L>
                       </h2>
                       <div className="flex flex-wrap gap-2 w-full sm:w-auto justify-start sm:justify-end">
                         <button
@@ -5642,7 +5652,7 @@ export default function POSBilling() {
                           className="text-[10px] font-bold text-[#000000] bg-[#FFFFFF] hover:bg-[#FFFFFF] border border-black/10 px-4 py-2 rounded-lg uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
                         >
                           <PackagePlus className="w-3.5 h-3.5 text-shop" />{" "}
-                          Add To Catalog
+                          <L lang={billingLang} k="addToCatalog">Add To Catalog</L>
                         </button>
                         <button
                           onClick={addItem}
@@ -5665,11 +5675,11 @@ export default function POSBilling() {
                       {/* Table Header */}
                       <div className="hidden sm:grid grid-cols-12 gap-4 pb-3 border-b border-black/10 text-[9px] font-black text-[#000000] uppercase tracking-[0.15em] mt-4 mb-2">
                         <div className="col-span-6 pl-2">
-                          Item Name / Description
+                          {billingLang === "ta" ? <L lang={billingLang} k="product">Item</L> : "Item Name / Description"}
                         </div>
                         <div className="col-span-6 grid grid-cols-[minmax(0,1fr)_90px_80px] gap-4">
-                          <div className="text-center">Price (₹)</div>
-                          <div className="text-center">Qty</div>
+                          <div className="text-center"><L lang={billingLang} k="price">Price</L> (₹)</div>
+                          <div className="text-center"><L lang={billingLang} k="quantity">Qty</L></div>
                           <div></div>
                         </div>
                       </div>
@@ -5841,7 +5851,7 @@ export default function POSBilling() {
                   <div className="p-4 sm:p-6 pb-4 border-b border-black/10 flex justify-between items-center bg-[#FFFFFF]">
                     <h2 className="text-base font-black flex items-center gap-3 text-[#000000] tracking-tight">
                       <ShoppingBag className="w-4 h-4 text-shop" />
-                      Current Order
+                      <L lang={billingLang} k="currentOrder">Current Order</L>
                     </h2>
                     <span
                       className={`flex items-center gap-2 bg-white border border-black/10 px-3 py-1 rounded-full font-bold text-[9px] ${isOnline ? "text-[#00A86B]" : "text-[#0A3780]"}`}
@@ -5858,7 +5868,7 @@ export default function POSBilling() {
                     <div className="bg-[#FFFFFF]/40 border border-black/10 rounded-xl p-4 space-y-2.5">
                       <div className="flex justify-between items-center text-xs">
                         <span className="text-[#000000] font-semibold">
-                          SOURCE
+                          <L lang={billingLang} k="source">SOURCE</L>
                         </span>
                         <span
                           className={`px-2 py-0.5 rounded text-[9px] font-bold tracking-widest border ${isOnline ? "border-[#00A86B] text-[#00A86B] bg-[#00A86B]/10" : "border-[#0D47A1] text-[#0A3780] bg-[#0D47A1]/10"}`}
@@ -5868,7 +5878,7 @@ export default function POSBilling() {
                       </div>
                       <div className="flex justify-between items-center text-xs">
                         <span className="text-[#000000] font-semibold">
-                          CUSTOMER
+                          <L lang={billingLang} k="customer">CUSTOMER</L>
                         </span>
                         <span className="font-bold text-[#000000] truncate max-w-[65%] text-right">
                           {customerName || "-"}
@@ -5876,7 +5886,7 @@ export default function POSBilling() {
                       </div>
                       <div className="flex justify-between items-center text-xs">
                         <span className="text-[#000000] font-semibold">
-                          PHONE
+                          <L lang={billingLang} k="phone">PHONE</L>
                         </span>
                         <span className="font-bold text-[#000000]">
                           {customerPhone || "-"}
@@ -5919,7 +5929,7 @@ export default function POSBilling() {
                       {/* Manual Discount */}
                       <div>
                         <label className="block text-[10px] font-bold text-[#000000] uppercase tracking-[0.1em] mb-1.5">
-                          Manual Discount
+                          <L lang={billingLang} k="manualDiscount">Manual Discount</L>
                         </label>
                         <div className="flex gap-2">
                           <select
@@ -5952,7 +5962,7 @@ export default function POSBilling() {
                       {/* Coupon Discount Section */}
                       <div>
                         <label className="block text-[10px] font-bold text-[#000000] uppercase tracking-[0.1em] mb-1.5 flex items-center justify-between">
-                          <span>Coupon Discount</span>
+                          <span><L lang={billingLang} k="couponDiscount">Coupon Discount</L></span>
                           {appliedCoupon && (
                             <span className="text-shop font-black">{appliedCoupon.code} applied</span>
                           )}
@@ -6004,7 +6014,7 @@ export default function POSBilling() {
                       <div className="space-y-2.5 pt-2 border-t border-black/10">
                         <div className="flex justify-between items-center text-xs font-semibold">
                           <span className="text-[#000000]">
-                            Subtotal (
+                            <L lang={billingLang} k="subtotal">Subtotal</L> (
                             {items
                               .filter((i) => i.name)
                               .reduce((sum, i) => sum + (i.sell_type === "LOOSE" ? 1 : i.qty), 0)}{" "}
@@ -6033,7 +6043,7 @@ export default function POSBilling() {
                         )}
 
                         <div className="flex justify-between items-center text-xs font-semibold">
-                          <span className="text-[#000000]">Delivery</span>
+                          <span className="text-[#000000]"><L lang={billingLang} k="delivery">Delivery</L></span>
                           <input
                             type="number"
                             className="w-20 text-right bg-white border border-black/10 rounded-lg px-2.5 py-1.5 text-xs font-bold text-[#000000] placeholder:text-[#000000] focus:outline-none focus:border-[#64B5F6]"
@@ -6054,14 +6064,14 @@ export default function POSBilling() {
                               onClick={() => setGstBill(false)}
                               className={`flex-1 py-1.5 rounded-full text-[10px] font-bold tracking-wider uppercase transition-all cursor-pointer ${!applyGST ? "bg-[#0D47A1] text-white shadow-sm" : "text-[#000000]"}`}
                             >
-                              Non-GST Bill
+                              <L lang={billingLang} k="nonGstBill">Non-GST Bill</L>
                             </button>
                             <button
                               type="button"
                               onClick={() => setGstBill(true)}
                               className={`flex-1 py-1.5 rounded-full text-[10px] font-bold tracking-wider uppercase transition-all cursor-pointer ${applyGST ? "bg-[#0D47A1] text-white shadow-sm" : "text-[#000000]"}`}
                             >
-                              GST Invoice
+                              <L lang={billingLang} k="gstInvoice">GST Invoice</L>
                             </button>
                           </div>
 
@@ -6157,7 +6167,7 @@ export default function POSBilling() {
                       {/* Financial Option — payment method */}
                       <div className="pt-2 space-y-1.5">
                         <span className="block text-[9px] font-bold text-[#000000] uppercase tracking-wider">
-                          Financial Option
+                          <L lang={billingLang} k="financialOptions">Financial Option</L>
                         </span>
                         <div className="grid grid-cols-4 gap-1.5">
                           {POS_PAYMENT_MODES.map((mode) => (
@@ -6180,7 +6190,17 @@ export default function POSBilling() {
                                   : "bg-white text-[#000000] border-black/10 hover:border-[#0D47A1]"
                               }`}
                             >
-                              {mode === "GPAY" ? "UPI" : mode === "SPLIT" ? "Split" : mode === "CREDIT" ? "Credit" : mode}
+                              {mode === "GPAY" ? (
+                                "UPI"
+                              ) : mode === "SPLIT" ? (
+                                <L lang={billingLang} k="split">Split</L>
+                              ) : mode === "CREDIT" ? (
+                                <L lang={billingLang} k="credit">Credit</L>
+                              ) : mode === "CASH" ? (
+                                <L lang={billingLang} k="cash">CASH</L>
+                              ) : (
+                                mode
+                              )}
                             </button>
                           ))}
                         </div>
@@ -6192,14 +6212,14 @@ export default function POSBilling() {
                           className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[10px] font-bold tracking-wider uppercase transition-all cursor-pointer border border-dashed border-[#0D47A1]/50 bg-[#F7FAFF] text-[#0A3780] hover:border-[#0D47A1] hover:bg-[#EAF3FF]"
                         >
                           <FileText className="w-3.5 h-3.5" />
-                          Quotation
+                          <L lang={billingLang} k="quotation">Quotation</L>
                         </button>
                       </div>
 
                       {/* Grand Total */}
                       <div className="flex justify-between items-center text-sm font-bold pt-4 border-t border-black/10">
                         <span className="text-[#000000] uppercase tracking-wider">
-                          Grand Total
+                          <L lang={billingLang} k="grandTotal">Grand Total</L>
                         </span>
                         <span className="text-xl text-shop font-black font-mono">
                           ₹
@@ -6219,7 +6239,7 @@ export default function POSBilling() {
                           <DateParts
                             value={creditDueDate}
                             onChange={(v: string) => setCreditDueDate(v)}
-                            min={new Date().toISOString().split("T")[0]}
+                            min={shopToday}
                             className="w-full bg-white border border-amber-300 rounded-lg px-3 py-2 text-sm text-[#111111] font-medium focus:ring-2 focus:ring-[#64B5F6] focus:outline-none"
                             required
                           />
@@ -6323,7 +6343,7 @@ export default function POSBilling() {
                             {paymentMode === "CASH" ? "Cash Payment" : "GPay Payment"}
                           </span>
                           <label className="block text-[10px] font-bold text-[#000000] mb-2.5">
-                            {paymentMode === "CASH" ? "Amount Received (₹)" : "GPay Amount (₹)"}
+                            {paymentMode === "CASH" ? <><L lang={billingLang} k="amountReceived">Amount Received</L> (₹)</> : "GPay Amount (₹)"}
                           </label>
                           <input
                             type="number"
@@ -6377,7 +6397,7 @@ export default function POSBilling() {
                         ) : (
                           <>
                             <Check className="w-4 h-4" />
-                            <span>Complete Sale</span>
+                            <span>{billingLang === "ta" ? <L lang={billingLang} k="createInvoice">Complete Sale</L> : "Complete Sale"}</span>
                           </>
                         )}
                       </button>
@@ -6392,7 +6412,7 @@ export default function POSBilling() {
                           }`}
                         >
                           <Clock className="w-4 h-4" />
-                          <span>Save as Advance Order</span>
+                          <span><L lang={billingLang} k="saveAsAdvanceOrder">Save as Advance Order</L></span>
                         </button>
                       )}
                     </div>
@@ -10342,7 +10362,6 @@ export default function POSBilling() {
             loading={quotationsLoading}
             error={quotationsError}
             onRefresh={() => void loadQuotations()}
-            onNew={() => setQuotationEditor({ initial: blankQuotation() })}
             onView={setViewQuotation}
             onPrint={setPrintQuotation}
             onWhatsApp={shareQuotationWhatsApp}
@@ -10359,6 +10378,7 @@ export default function POSBilling() {
             key={quotationEditor.initial.id || "new"}
             initial={quotationEditor.initial}
             quotationNo={quotationEditor.no}
+            lang={quotationEditor.no ? "en" : billingLang}
             pickerEntries={pickerEntries}
             categories={categories.map((c) => c.name)}
             onSaved={onQuotationSaved}

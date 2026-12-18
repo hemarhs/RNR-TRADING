@@ -3,6 +3,7 @@
 // (through the normal billing path) and that is where stock comes off, once.
 // Tables / functions: supabase_migrations/2026-12-18_quotations.sql.
 import { calculateBillTotals } from './orderTotals';
+import { addDaysIsoDate, todayIST } from './istDate';
 
 export type QuotationStatus = 'OPEN' | 'CONVERTED' | 'CANCELLED';
 
@@ -142,20 +143,13 @@ export function quotationTotals(q: Pick<QuotationInput, 'items' | 'is_gst' | 'gs
 export function quotationDisplayStatus(q: Pick<Quotation, 'status' | 'valid_until'>, today = new Date()): 'Open' | 'Expired' | 'Converted' | 'Cancelled' {
   if (q.status === 'CONVERTED') return 'Converted';
   if (q.status === 'CANCELLED') return 'Cancelled';
-  const t = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-  return q.valid_until && q.valid_until < t ? 'Expired' : 'Open';
+  return q.valid_until && q.valid_until < todayIST(today) ? 'Expired' : 'Open';
 }
 
-export const isoToday = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
+/** Today in India (the shop's date), "YYYY-MM-DD". */
+export const isoToday = () => todayIST();
 
-export const addDaysIso = (iso: string, days: number) => {
-  const d = new Date(`${iso}T12:00:00`);
-  d.setDate(d.getDate() + days);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
+export const addDaysIso = (iso: string, days: number) => addDaysIsoDate(iso, days);
 
 export const fmtQuoteDate = (iso: string) =>
   iso ? new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';

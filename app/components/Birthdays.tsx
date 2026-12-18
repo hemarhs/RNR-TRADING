@@ -1,6 +1,7 @@
 "use client";
 
 import DateParts from "@/app/components/DateParts";
+import { todayIST } from "@/lib/istDate";
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Cake, UserPlus, ChevronLeft, ChevronRight, Gift, Pencil, Trash2, Plus, Save, MessageCircle, Download, X, Search } from 'lucide-react';
 import {
@@ -573,7 +574,7 @@ export default function Birthdays() {
               </div>
               <div>
                 <p className="mb-1.5 text-[9px] font-black uppercase tracking-wider text-black">Birthday</p>
-                <DateParts className={selectCls} max={new Date().toISOString().slice(0, 10)}
+                <DateParts className={selectCls} max={todayIST()}
                   value={modal.birthDate} onChange={(v: string) => setModal({ ...modal, birthDate: v })} />
               </div>
               {modalError && <p className="text-xs font-bold text-red-600">{modalError}</p>}

@@ -25,6 +25,7 @@ import {
   PriceTier,
 } from './types';
 import { displayStock, fromBase, itemLabel, normalizeUnit, type SellType, type Unit } from './inventory';
+import { todayIST } from './istDate';
 
 // ── Product row helpers ─────────────────────────────────────────────────────
 // Columns added by supabase_product_details_migration.sql. Until that script is
@@ -2008,7 +2009,7 @@ export const dbStore = {
             amount: Number(e.amount || 0),
             payment_mode: 'CASH',
             notes: e.description || null,
-            expense_date: e.expense_date ? String(e.expense_date).split('T')[0] : new Date().toISOString().split('T')[0],
+            expense_date: e.expense_date ? String(e.expense_date).split('T')[0] : todayIST(),
             created_at: e.created_at || new Date().toISOString(),
           }));
         }
@@ -2188,7 +2189,7 @@ export const dbStore = {
             amount: Number(data.amount || 0),
             payment_mode: patch.payment_mode || 'CASH',
             notes: patch.notes !== undefined ? patch.notes : (data.description || null),
-            expense_date: data.expense_date ? String(data.expense_date).split('T')[0] : (patch.expense_date || new Date().toISOString().split('T')[0]),
+            expense_date: data.expense_date ? String(data.expense_date).split('T')[0] : (patch.expense_date || todayIST()),
             created_at: data.created_at || new Date().toISOString(),
           };
         }

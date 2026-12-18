@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { ArrowRightLeft, ExternalLink, Eye, FileText, Loader2, MessageCircle, Pencil, Plus, Printer, RefreshCw, Search, X } from "lucide-react";
+import { ArrowRightLeft, ExternalLink, Eye, FileText, Loader2, MessageCircle, Pencil, Printer, RefreshCw, Search, X } from "lucide-react";
 import DateParts from "@/app/components/DateParts";
 import QuotationDocument from "./QuotationDocument";
 import { fmtQuoteDate, quotationDisplayStatus, type Quotation } from "@/lib/quotations";
@@ -89,14 +89,12 @@ export default function Quotations({
   loading,
   error,
   onRefresh,
-  onNew,
   ...a
 }: {
   quotations: Quotation[];
   loading: boolean;
   error?: string;
   onRefresh: () => void;
-  onNew: () => void;
 } & QuotationActions) {
   const [search, setSearch] = useState("");
   const [searchName, setSearchName] = useState("");
@@ -171,9 +169,6 @@ export default function Quotations({
           <button type="button" onClick={onRefresh} title="Reload quotations" className="flex h-10 w-10 items-center justify-center rounded-xl border border-black/10 bg-white text-[#0A3780] hover:bg-[#EAF3FF] cursor-pointer">
             {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
           </button>
-          <button type="button" onClick={onNew} className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#0D47A1] px-4 text-[11px] font-black uppercase tracking-wider text-white hover:bg-[#0A3780] cursor-pointer">
-            <Plus className="h-4 w-4" /> New Quotation
-          </button>
         </div>
       </div>
 
@@ -212,7 +207,7 @@ export default function Quotations({
             <FileText className="mx-auto mb-3 h-8 w-8 text-[#0D47A1]" />
             <p className="text-sm font-black text-black">{loading ? "Loading quotations…" : quotations.length ? "No quotations match your filters." : "No quotations yet."}</p>
             {!loading && !quotations.length && (
-              <p className="mt-1 text-xs font-semibold text-black/70">Create one from Billing → Financial Option → Quotation, or with New Quotation.</p>
+              <p className="mt-1 text-xs font-semibold text-black/70">Create one from Billing → Financial Option → Quotation.</p>
             )}
           </div>
         ) : (

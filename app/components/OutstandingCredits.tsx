@@ -1,6 +1,7 @@
 "use client";
 
 import DateParts from "@/app/components/DateParts";
+import { localIso, todayIST } from "@/lib/istDate";
 import React, { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -71,7 +72,7 @@ function formatCurrency(num: number | undefined | null): string {
 
 function getPresetRange(preset: "today" | "week" | "month" | "year"): { from: string; to: string } {
   const now = new Date();
-  const toStr = now.toISOString().split("T")[0];
+  const toStr = todayIST(now);
 
   if (preset === "today") {
     return { from: toStr, to: toStr };
@@ -81,15 +82,15 @@ function getPresetRange(preset: "today" | "week" | "month" | "year"): { from: st
     const day = d.getDay();
     const diff = d.getDate() - day + (day === 0 ? -6 : 1);
     const monday = new Date(d.setDate(diff));
-    return { from: monday.toISOString().split("T")[0], to: toStr };
+    return { from: localIso(monday), to: toStr };
   }
   if (preset === "month") {
     const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
-    return { from: firstDay.toISOString().split("T")[0], to: toStr };
+    return { from: localIso(firstDay), to: toStr };
   }
   if (preset === "year") {
     const firstDay = new Date(now.getFullYear(), 0, 1);
-    return { from: firstDay.toISOString().split("T")[0], to: toStr };
+    return { from: localIso(firstDay), to: toStr };
   }
   return { from: "", to: "" };
 }
