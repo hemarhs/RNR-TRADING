@@ -121,7 +121,18 @@ export default function CatalogPicker({
   initialPicked,
   hideSummary = false,
   limitToStock = true,
+  embedded = false,
+  selection,
+  onSelectionChange,
+  lineExtra,
 }: {
+  /** Shown inside a page (no window, header or footer). */
+  embedded?: boolean;
+  /** Controlled selection: the caller owns what is ticked (with onSelectionChange). */
+  selection?: PickedItem[];
+  onSelectionChange?: (picks: PickedItem[]) => void;
+  /** Extra controls on a ticked line (e.g. the quotation's rate and amount). */
+  lineExtra?: (p: PickedItem) => React.ReactNode;
   addLabel?: string;
   subtitle?: string;
   /** Lines already chosen (e.g. a quotation being edited): shown ticked with their quantities. */
@@ -132,19 +143,28 @@ export default function CatalogPicker({
   limitToStock?: boolean;
   entries: PickerEntry[];
   categories: string[];
-  onAdd: (picks: PickedItem[]) => void;
+  onAdd?: (picks: PickedItem[]) => void;
   onAddToCatalog?: (name: string) => void;
-  onClose: () => void;
+  onClose?: () => void;
 }) {
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("ALL");
-  const [open, setOpen] = useState<Set<string>>(() => new Set());
+  const [onlyPicked, setOnlyPicked] = useState(false); // inline catalog: show just the ticked items
+  // Loose products that already have a ticked size start expanded, so existing lines are visible.
+  const [open, setOpen] = useState<Set<string>>(() => new Set([...(selection || initialPicked || [])].filter((p) => p.tier).map((p) => p.entry.id)));
+  const pickedKey = (p: PickedItem) => (p.tier ? `${p.entry.id}#${p.tier.id}` : p.entry.id);
   // key -> selection; insertion order = the order lines go on the bill.
-  const [picked, setPicked] = useState<Map<string, PickedItem>>(
-    () => new Map((initialPicked || []).map((p) => [p.tier ? `${p.entry.id}#${p.tier.id}` : p.entry.id, p] as const)),
+  const [internalPicked, setInternalPicked] = useState<Map<string, PickedItem>>(
+    () => new Map((initialPicked || []).map((p) => [pickedKey(p), p] as const)),
   );
+  const controlled = selection !== undefined;
+  const picked = controlled ? new Map(selection.map((p) => [pickedKey(p), p] as const)) : internalPicked;
+  const setPicked = (next: Map<string, PickedItem> | ((prev: Map<string, PickedItem>) => Map<string, PickedItem>)) => {
+    if (!controlled) return setInternalPicked(next);
+    onSelectionChange?.([...(typeof next === "function" ? next(picked) : next).values()]);
+  };
 
-  const list = useMemo(() => {
+  const allList = useMemo(() => {
     const q = search.trim().toLowerCase();
     return entries.filter(
       (e) =>
@@ -152,6 +172,9 @@ export default function CatalogPicker({
         (!q || [e.name, e.productName, e.category].some((f) => (f || "").toLowerCase().includes(q))),
     );
   }, [entries, search, category]);
+  const list = onlyPicked
+    ? allList.filter((e) => [...picked.keys()].some((k) => k === e.id || k.startsWith(`${e.id}#`)))
+    : allList;
 
   const keyOf = (e: PickerEntry, tier?: PriceTier) => (tier ? `${e.id}#${tier.id}` : e.id);
   const toggle = (e: PickerEntry, tier?: PriceTier) =>
@@ -193,27 +216,12 @@ export default function CatalogPicker({
     </span>
   );
 
-  return (
-    <div className="fixed inset-0 z-[350] flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4" role="dialog" aria-modal="true" aria-label="Catalog">
-      {/* Large window: the list scrolls on its own; the selection has its own panel (beside the list on wide screens,
-          under it on phones) that scrolls separately, so picking many items never pushes the list off screen. */}
-      <div className="flex h-[94dvh] sm:h-[88dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl bg-white shadow-2xl">
-        <div className="flex items-start justify-between gap-3 border-b border-black/10 px-4 py-3">
-          <div>
-            <p className="text-[10px] font-black uppercase tracking-[0.2em] text-[#0D47A1]">Billing</p>
-            <h3 className="text-lg font-black text-black">Catalog</h3>
-            <p className="text-[11px] font-semibold text-black/70">{subtitle}</p>
-          </div>
-          <button onClick={onClose} aria-label="Close" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-black/10 text-black hover:bg-black/5 cursor-pointer">
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
+  const searchBar = (
         <div className="grid grid-cols-[1fr_auto] gap-2 border-b border-black/10 px-3 py-2.5">
           <label className="relative block">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-black/65" />
             <input
-              autoFocus
+              autoFocus={!embedded}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search catalog items..."
@@ -231,13 +239,24 @@ export default function CatalogPicker({
               <option key={c} value={c}>{c}</option>
             ))}
           </select>
+          {embedded && (
+            <button
+              type="button"
+              onClick={() => setOnlyPicked((v) => !v)}
+              aria-pressed={onlyPicked}
+              className={`col-span-2 justify-self-start rounded-lg border px-3 py-1.5 text-[10px] font-black uppercase tracking-wider cursor-pointer ${onlyPicked ? "border-[#0D47A1] bg-[#0D47A1] text-white" : "border-black/10 bg-white text-[#0A3780] hover:bg-[#EAF3FF]"}`}
+            >
+              {onlyPicked ? "Show all products" : `Show ticked only (${picked.size})`}
+            </button>
+          )}
         </div>
+  );
 
-        <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+  const listEl = (
         <div className="min-h-[10rem] flex-1 overflow-y-auto overflow-x-hidden overscroll-contain divide-y divide-black/5">
           {list.length === 0 && (
             <div className="p-6 text-center">
-              <p className="text-xs font-semibold text-black/70">No items match &quot;{search}&quot;.</p>
+              <p className="text-xs font-semibold text-black/70">{onlyPicked && !search ? "Nothing ticked yet." : <>No items match &quot;{search}&quot;.</>}</p>
               {onAddToCatalog && search.trim() && (
                 <button
                   onClick={() => onAddToCatalog(search.trim())}
@@ -299,7 +318,7 @@ export default function CatalogPicker({
                             aria-checked={Boolean(sel)}
                             aria-disabled={disabled}
                             aria-label={`${e.name} ${size}`}
-                            className={`flex items-center gap-3 rounded-lg border px-3 py-1.5 ${disabled ? "cursor-not-allowed border-black/5 bg-white/60 opacity-60" : sel ? "cursor-pointer border-[#0D47A1] bg-[#EAF3FF]" : "cursor-pointer border-black/10 bg-white hover:border-[#64B5F6]"}`}
+                            className={`flex items-center gap-3 rounded-lg border px-3 py-1.5 ${embedded ? "flex-wrap sm:flex-nowrap " : ""}${disabled ? "cursor-not-allowed border-black/5 bg-white/60 opacity-60" : sel ? "cursor-pointer border-[#0D47A1] bg-[#EAF3FF]" : "cursor-pointer border-black/10 bg-white hover:border-[#64B5F6]"}`}
                           >
                             <Tick on={Boolean(sel)} disabled={disabled} />
                             <Thumb url={t.imageUrl} />
@@ -309,6 +328,7 @@ export default function CatalogPicker({
                             </span>
                             <span className="shrink-0 text-xs font-black text-[#0D47A1]">{money(t.price)}</span>
                             {!disabled && <QtyCounter value={sel?.qty ?? 1} max={max} label={`Quantity of ${size}`} onChange={(n) => setQty(e, t, n)} />}
+                            {sel && lineExtra?.(sel)}
                           </div>
                         );
                       })}
@@ -332,7 +352,7 @@ export default function CatalogPicker({
                 aria-checked={Boolean(sel)}
                 aria-disabled={disabled}
                 aria-label={e.name}
-                className={`flex items-center gap-3 px-4 py-2.5 ${disabled ? "cursor-not-allowed opacity-60" : sel ? "cursor-pointer bg-[#EAF3FF]" : "cursor-pointer hover:bg-[#F7FAFF]"}`}
+                className={`flex items-center gap-3 px-4 py-2.5 ${embedded ? "flex-wrap sm:flex-nowrap " : ""}${disabled ? "cursor-not-allowed opacity-60" : sel ? "cursor-pointer bg-[#EAF3FF]" : "cursor-pointer hover:bg-[#F7FAFF]"}`}
               >
                 <Tick on={Boolean(sel)} disabled={disabled} />
                 <Thumb url={e.imageUrl} />
@@ -354,10 +374,44 @@ export default function CatalogPicker({
                   {looseWeighed && <span className="block text-[10px] font-semibold text-black/65">Weight is typed on the bill</span>}
                 </span>
                 {!disabled && !looseWeighed && <QtyCounter value={sel?.qty ?? 1} max={max} label={`Quantity of ${e.name}`} onChange={(n) => setQty(e, undefined, n)} />}
+                {sel && lineExtra?.(sel)}
               </div>
             );
           })}
         </div>
+  );
+
+  if (embedded) {
+    // Inline in a page (quotation editor): no window, header or footer; the list scrolls inside a fixed height.
+    return (
+      <div className="flex flex-col overflow-hidden rounded-xl border border-black/10 bg-white" aria-label="Catalog">
+        {searchBar}
+        <div className="flex max-h-[30rem] min-h-[12rem] flex-col">{listEl}</div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="fixed inset-0 z-[350] flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4" role="dialog" aria-modal="true" aria-label="Catalog">
+      {/* Large window: the list scrolls on its own; the selection has its own panel (beside the list on wide screens,
+          under it on phones) that scrolls separately, so picking many items never pushes the list off screen. */}
+      <div className="flex h-[94dvh] sm:h-[88dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl bg-white shadow-2xl">
+        <div className="flex items-start justify-between gap-3 border-b border-black/10 px-4 py-3">
+          <div>
+            <p className="text-[10px] font-black uppercase tracking-[0.2em] text-[#0D47A1]">Billing</p>
+            <h3 className="text-lg font-black text-black">Catalog</h3>
+            <p className="text-[11px] font-semibold text-black/70">{subtitle}</p>
+          </div>
+          <button onClick={onClose} aria-label="Close" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-black/10 text-black hover:bg-black/5 cursor-pointer">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {searchBar}
+
+
+        <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+        {listEl}
 
         {hideSummary ? null : (
         /* Selection summary: its own scroll area, fixed at the side (wide screens) or bottom (phones) */
@@ -403,7 +457,7 @@ export default function CatalogPicker({
             <button
               type="button"
               disabled={selected.length === 0}
-              onClick={() => onAdd(selected)}
+              onClick={() => onAdd?.(selected)}
               className="inline-flex items-center gap-1 rounded-lg bg-[#0D47A1] px-4 py-2 text-[10px] font-black uppercase tracking-wider text-white hover:bg-[#0A3780] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" /> {addLabel}
@@ -427,7 +481,7 @@ export default function CatalogPicker({
               </button>
               <button
                 type="button"
-                onClick={() => onAdd(selected)}
+                onClick={() => onAdd?.(selected)}
                 className="inline-flex items-center gap-1 rounded-lg bg-[#0D47A1] px-4 py-2 text-[10px] font-black uppercase tracking-wider text-white hover:bg-[#0A3780] cursor-pointer"
               >
                 <Check className="h-3.5 w-3.5" /> {addLabel}

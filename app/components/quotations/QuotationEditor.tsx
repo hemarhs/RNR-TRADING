@@ -56,7 +56,6 @@ export default function QuotationEditor({
 }) {
   const [form, setForm] = useState(() => ({ ...initial, valid_until: initial.valid_until || addDaysIso(initial.quotation_date || isoToday(), QUOTATION_VALID_DAYS) }));
   const [rows, setRows] = useState<Row[]>(() => initial.items.map(toRow));
-  const [picking, setPicking] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const isEdit = Boolean(initial.id);
@@ -69,45 +68,49 @@ export default function QuotationEditor({
 
   /** A line that is weighed (old per-kg loose): its quantity is a weight, typed, not counted. */
   const isWeighed = (r: QuotationLine) => r.sell_type === "LOOSE" && !r.price_tier_id && Boolean(r.stock_item_id);
-  const pickKey = (stockItemId: string, tierId?: string | null) => `${stockItemId}#${tierId || ""}`;
 
-  /** The catalog lines of this quotation, as the Catalog shows them ticked (with their quantities). */
-  const initialPicked = useMemo<PickedItem[]>(() => {
-    const out: PickedItem[] = [];
+  /**
+   * Which rows the catalog shows ticked: the first row for each catalog option / loose size.
+   * Custom lines, and lines whose item is no longer in the catalog, are listed under the catalog instead.
+   */
+  const { selection, linkKey } = useMemo(() => {
+    const sel: PickedItem[] = [];
+    const link = new Map<string, string>(); // row key -> catalog key
+    const used = new Set<string>();
     for (const r of rows) {
       if (!r.stock_item_id) continue;
       const entry = pickerEntries.find((e) => e.stockItemId === r.stock_item_id);
       if (!entry) continue;
       const tier = r.price_tier_id ? entry.priceTiers?.find((t) => t.id === r.price_tier_id) : undefined;
       if (r.price_tier_id && !tier) continue;
-      out.push({ entry, tier, qty: Math.max(1, Math.round(Number(r.qtyText) || 1)) });
+      const k = tier ? `${entry.id}#${tier.id}` : entry.id;
+      if (used.has(k)) continue;
+      used.add(k);
+      link.set(r.key, k);
+      sel.push({ entry, tier, qty: Math.max(1, Math.round(Number(r.qtyText) || 1)) });
     }
-    return out;
-  }, [picking]); // eslint-disable-line react-hooks/exhaustive-deps -- read when the Catalog opens
+    return { selection: sel, linkKey: link };
+  }, [rows, pickerEntries]);
+  const catalogKeyOf = (p: PickedItem) => (p.tier ? `${p.entry.id}#${p.tier.id}` : p.entry.id);
+  const otherRows = rows.filter((r) => !linkKey.has(r.key));
 
-  /**
-   * The Catalog closed with a selection: ticked lines get the chosen quantity (rate and note stay as
-   * typed), new ticks are added, catalog lines that were unticked are removed. Custom lines stay.
-   */
-  const applyPicks = (picks: PickedItem[]) => {
-    const shown = new Set(initialPicked.map((p) => pickKey(p.entry.stockItemId || "", p.tier?.id)));
-    const chosen = new Map(picks.map((p) => [pickKey(p.entry.stockItemId || "", p.tier?.id), p] as const));
+  /** A tick, untick or quantity change in the catalog: new ticks become lines, unticked lines go, rates stay as typed. */
+  const onPick = (picks: PickedItem[]) => {
+    const chosen = new Map(picks.map((p) => [catalogKeyOf(p), p] as const));
     setRows((rs) => {
       const next: Row[] = [];
       const seen = new Set<string>();
       for (const r of rs) {
-        if (!r.stock_item_id) {
+        const k = linkKey.get(r.key);
+        if (!k) {
           next.push(r);
           continue;
         }
-        const k = pickKey(r.stock_item_id, r.price_tier_id);
         const p = chosen.get(k);
-        if (p) {
-          seen.add(k);
-          next.push(isWeighed(r) ? r : { ...r, qtyText: String(p.qty) });
-        } else if (!shown.has(k)) {
-          next.push(r); // a line the Catalog could not show (item hidden or deleted): keep it
-        }
+        if (!p) continue; // unticked: removed from the quotation
+        seen.add(k);
+        const same = Math.max(1, Math.round(Number(r.qtyText) || 1)) === p.qty;
+        next.push(isWeighed(r) || same ? r : { ...r, qtyText: String(p.qty) });
       }
       for (const [k, { entry, tier, qty }] of chosen) {
         if (seen.has(k)) continue;
@@ -129,7 +132,30 @@ export default function QuotationEditor({
       }
       return next;
     });
-    setPicking(false);
+  };
+
+  /** Rate (and, for weighed loose, the weight) + amount on a ticked catalog line. */
+  const lineExtra = (p: PickedItem) => {
+    const k = catalogKeyOf(p);
+    const r = rows.find((x) => linkKey.get(x.key) === k);
+    if (!r) return null;
+    return (
+      <div onClick={(e) => e.stopPropagation()} className="flex shrink-0 items-center gap-2">
+        {isWeighed(r) && (
+          <label className="flex items-center gap-1 text-[10px] font-black uppercase text-black/80">
+            <input className={`${cell.replace("w-full", "w-20")} text-center`} type="number" min="0" step="any" value={r.qtyText} aria-label={`Quantity of ${r.name}`}
+              onWheel={(e) => e.currentTarget.blur()} onChange={(e) => patchRow(r.key, { qtyText: e.target.value })} />
+            {r.unit}
+          </label>
+        )}
+        <label className="flex items-center gap-1.5 whitespace-nowrap text-[10px] font-black uppercase tracking-wider text-black/80">
+          Rate ₹
+          <input className={`${cell.replace("w-full", "w-24")} text-right`} type="number" min="0" step="any" value={r.rateText} aria-label={`Rate of ${r.name}`}
+            onWheel={(e) => e.currentTarget.blur()} onChange={(e) => patchRow(r.key, { rateText: e.target.value })} />
+        </label>
+        <span className="w-24 text-right font-mono text-xs font-black text-black">{money((Number(r.qtyText) || 0) * (Number(r.rateText) || 0))}</span>
+      </div>
+    );
   };
 
   const save = async () => {
@@ -209,19 +235,32 @@ export default function QuotationEditor({
 
           {/* Items */}
           <div className="mt-6 flex items-center justify-between gap-2">
-            <h4 className="text-sm font-black text-black">Items</h4>
+            <div>
+              <h4 className="text-sm font-black text-black">Items</h4>
+              <p className="text-[11px] font-semibold text-black/70">Tick products below and set quantities. Existing items are already ticked. Nothing is taken from stock.</p>
+            </div>
             <div className="flex gap-2">
               <button type="button" onClick={() => setRows((rs) => [...rs, toRow({ name: "", quantity: 1, rate: 0 })])}
                 className="inline-flex h-9 items-center gap-1 rounded-lg border border-[#64B5F6]/50 bg-white px-3 text-[10px] font-black uppercase tracking-wider text-[#0A3780] hover:bg-[#EAF3FF] cursor-pointer">
                 <Plus className="h-3.5 w-3.5" /> Custom item
               </button>
-              <button type="button" onClick={() => setPicking(true)}
-                className="inline-flex h-9 items-center gap-1 rounded-lg bg-[#0D47A1] px-3 text-[10px] font-black uppercase tracking-wider text-white hover:bg-[#0A3780] cursor-pointer">
-                <Plus className="h-3.5 w-3.5" /> Add / edit products
-              </button>
             </div>
           </div>
-          <div className="mt-2 overflow-x-auto rounded-xl border border-black/10">
+          <div className="mt-2">
+            <CatalogPicker
+              embedded
+              entries={pickerEntries}
+              categories={categories}
+              limitToStock={false}
+              selection={selection}
+              onSelectionChange={onPick}
+              lineExtra={lineExtra}
+            />
+          </div>
+          {otherRows.length > 0 && (
+          <>
+          <p className="mt-4 text-[10px] font-black uppercase tracking-[0.15em] text-black">Custom items</p>
+          <div className="mt-1.5 overflow-x-auto rounded-xl border border-black/10">
             <table className="w-full min-w-[720px] table-fixed text-left text-xs">
               <thead>
                 <tr className="bg-[#F7FAFF] text-[9px] font-black uppercase tracking-wider text-black">
@@ -234,12 +273,7 @@ export default function QuotationEditor({
                 </tr>
               </thead>
               <tbody className="divide-y divide-black/5">
-                {rows.length === 0 && (
-                  <tr>
-                    <td colSpan={6} className="px-3 py-6 text-center text-xs font-semibold text-black/70">No items yet. Use Add products or Custom item.</td>
-                  </tr>
-                )}
-                {rows.map((r) => {
+                {otherRows.map((r) => {
                   const q = Number(r.qtyText) || 0;
                   const rate = Number(r.rateText) || 0;
                   return (
@@ -295,6 +329,8 @@ export default function QuotationEditor({
               </tbody>
             </table>
           </div>
+          </>
+          )}
 
           {/* Discount, GST, notes + totals */}
           <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-[1fr_320px]">
@@ -364,19 +400,6 @@ export default function QuotationEditor({
         </div>
       </div>
 
-      {picking && (
-        <CatalogPicker
-          entries={pickerEntries}
-          categories={categories}
-          addLabel="Update quotation items"
-          subtitle="Items already on this quotation are ticked. Change quantities, tick more or untick to remove. Nothing is taken from stock."
-          initialPicked={initialPicked}
-          hideSummary
-          limitToStock={false}
-          onAdd={applyPicks}
-          onClose={() => setPicking(false)}
-        />
-      )}
     </div>
   );
 }
