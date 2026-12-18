@@ -62,7 +62,7 @@ function maxCount(e: PickerEntry, tier?: PriceTier): number | null {
 }
 
 /** Compact [–] [n] [+] quantity counter. The number can also be typed; it never goes below 1 or above stock. */
-function QtyCounter({ value, max, onChange, label }: { value: number; max: number | null; onChange: (n: number) => void; label: string }) {
+export function QtyCounter({ value, max, onChange, label }: { value: number; max: number | null; onChange: (n: number) => void; label: string }) {
   const top = Math.max(1, max ?? MAX_QTY);
   const [draft, setDraft] = useState<string | null>(null); // text while the cashier is typing
   const clamp = (n: number) => Math.min(top, Math.max(1, Math.floor(n)));
@@ -76,7 +76,7 @@ function QtyCounter({ value, max, onChange, label }: { value: number; max: numbe
   return (
     <div
       onClick={(e) => e.stopPropagation()}
-      className="flex shrink-0 items-center overflow-hidden rounded-lg border border-black/15 bg-white"
+      className="inline-flex shrink-0 items-center overflow-hidden rounded-lg border border-black/15 bg-white"
     >
       <button type="button" aria-label={`Decrease ${label}`} disabled={value <= 1} onClick={() => onChange(clamp(value - 1))} className={btn}>
         <Minus className="h-3.5 w-3.5" />
@@ -118,9 +118,18 @@ export default function CatalogPicker({
   onClose,
   addLabel = "Add Selected Items to Bill",
   subtitle = "Tick everything the customer is buying, then add it all to the bill.",
+  initialPicked,
+  hideSummary = false,
+  limitToStock = true,
 }: {
   addLabel?: string;
   subtitle?: string;
+  /** Lines already chosen (e.g. a quotation being edited): shown ticked with their quantities. */
+  initialPicked?: PickedItem[];
+  /** No selected-items panel: just a count and the add button (the caller shows the lines itself). */
+  hideSummary?: boolean;
+  /** false = quantities are not capped by stock and out-of-stock items can be ticked (quotations). */
+  limitToStock?: boolean;
   entries: PickerEntry[];
   categories: string[];
   onAdd: (picks: PickedItem[]) => void;
@@ -131,7 +140,9 @@ export default function CatalogPicker({
   const [category, setCategory] = useState("ALL");
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   // key -> selection; insertion order = the order lines go on the bill.
-  const [picked, setPicked] = useState<Map<string, PickedItem>>(() => new Map());
+  const [picked, setPicked] = useState<Map<string, PickedItem>>(
+    () => new Map((initialPicked || []).map((p) => [p.tier ? `${p.entry.id}#${p.tier.id}` : p.entry.id, p] as const)),
+  );
 
   const list = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -277,7 +288,7 @@ export default function CatalogPicker({
                       {tiers.map((t) => {
                         const k = keyOf(e, t);
                         const sel = picked.get(k);
-                        const max = maxCount(e, t);
+                        const max = limitToStock ? maxCount(e, t) : null;
                         const disabled = (max ?? 1) < 1;
                         const size = formatBaseQty(t.qtyBase, measureOf(unit));
                         return (
@@ -311,8 +322,8 @@ export default function CatalogPicker({
             const k = keyOf(e);
             const sel = picked.get(k);
             const looseWeighed = e.sellType === "LOOSE";
-            const max = maxCount(e);
-            const disabled = out;
+            const max = limitToStock ? maxCount(e) : null;
+            const disabled = limitToStock && out;
             return (
               <div
                 key={e.id}
@@ -348,7 +359,8 @@ export default function CatalogPicker({
           })}
         </div>
 
-        {/* Selection summary: its own scroll area, fixed at the side (wide screens) or bottom (phones) */}
+        {hideSummary ? null : (
+        /* Selection summary: its own scroll area, fixed at the side (wide screens) or bottom (phones) */
         <div className="flex max-h-[38dvh] shrink-0 flex-col border-t border-black/10 bg-[#F7FAFF] px-4 py-3 lg:max-h-none lg:w-[340px] lg:border-l lg:border-t-0">
           <div className="flex shrink-0 items-center justify-between gap-2">
             <p className="text-[11px] font-black uppercase tracking-wider text-black">Selected Items: {selected.length}</p>
@@ -398,7 +410,31 @@ export default function CatalogPicker({
             </button>
           </div>
         </div>
+        )}
         </div>
+        {hideSummary && (
+          <div className="flex shrink-0 items-center justify-between gap-3 border-t border-black/10 bg-[#F7FAFF] px-4 py-3">
+            <p className="text-[11px] font-black uppercase tracking-wider text-black">
+              {selected.length} item{selected.length === 1 ? "" : "s"} ticked
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg border border-black/10 bg-white px-3 py-2 text-[10px] font-black uppercase tracking-wider text-black hover:bg-black/5 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => onAdd(selected)}
+                className="inline-flex items-center gap-1 rounded-lg bg-[#0D47A1] px-4 py-2 text-[10px] font-black uppercase tracking-wider text-white hover:bg-[#0A3780] cursor-pointer"
+              >
+                <Check className="h-3.5 w-3.5" /> {addLabel}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

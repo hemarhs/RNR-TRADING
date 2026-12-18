@@ -1,6 +1,7 @@
 "use client";
 
 import DateParts from "@/app/components/DateParts";
+import { todayIST } from "@/lib/istDate";
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { PackagePlus, ShoppingCart, AlertCircle, PackageOpen, RefreshCw, Download, Search, Calendar } from 'lucide-react';
 import { fetchStockMovements, type StockMovementRow } from '@/app/pos/actions';
@@ -90,7 +91,7 @@ const downloadCsv = (filename: string, header: string[], rows: unknown[][]) => {
   URL.revokeObjectURL(url);
 };
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayIST();
 
 const signed = (n: number) => (n > 0 ? `+${n}` : String(n));
 

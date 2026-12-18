@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useState } from "react";
+import { L } from "@/app/components/i18n/LangToggle";
+import type { UiLang } from "@/lib/i18n";
 import { flushSync } from "react-dom";
 import { Plus, Trash2, Info, ChevronDown, CornerDownLeft } from "lucide-react";
 import type { ProductVariant, StockItemInput } from "@/lib/types";
@@ -413,11 +415,14 @@ export default function SellingOptionsEditor({
   onChange,
   section,
   isEdit,
+  lang = "en",
 }: {
   draft: OptionsDraft;
   onChange: (next: OptionsDraft) => void;
-  section: (n: string, title: string, sub?: string) => React.ReactNode;
+  section: (n: string, title: React.ReactNode, sub?: string) => React.ReactNode;
   isEdit: boolean;
+  /** English / தமிழ் for the fixed labels only (Inventory → Add New Product switch). */
+  lang?: UiLang;
 }) {
   const setLoose = (patch: Partial<LooseDraft>) => onChange({ ...draft, loose: { ...draft.loose, ...patch } });
   const setPack = (key: string, patch: Partial<PackDraft>) =>
@@ -434,6 +439,8 @@ export default function SellingOptionsEditor({
   const removePack = (key: string) => onChange({ ...draft, packs: draft.packs.filter((p) => p.key !== key) });
 
   const l = draft.loose;
+  // Tamil labels are longer: give every label in a row the same taller space so the boxes stay level.
+  const lbl = lang === "ta" ? pfLabel.replace("min-h-[24px]", "min-h-[40px]") : pfLabel;
   const lu = unitLabel(l.unit);
   const [priceOpen, setPriceOpen] = useState(false);
   const pricedTiers = l.priceRows
@@ -452,12 +459,12 @@ export default function SellingOptionsEditor({
     <>
       {/* 2. How it is sold */}
       <section className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm">
-        {section("2", "Selling Type", "Loose by weight / volume, or ready packs")}
+        {section("2", <L lang={lang} k="sellingType">Selling Type</L>, "Loose by weight / volume, or ready packs")}
         <div className="grid grid-cols-2 gap-2">
           {([
-            ["LOOSE", "Loose", "Weighed or measured at the counter"],
-            ["PACKAGED", "Packaged", "Sold as packets / bottles"],
-          ] as const).map(([mode, title, sub]) => (
+            ["LOOSE", "Loose", "Weighed or measured at the counter", "loose"],
+            ["PACKAGED", "Packaged", "Sold as packets / bottles", "packaged"],
+          ] as const).map(([mode, title, sub, key]) => (
             <button
               key={mode}
               type="button"
@@ -466,7 +473,7 @@ export default function SellingOptionsEditor({
                 draft.mode === mode ? "border-[#0D47A1] bg-[#EAF3FF]" : "border-black/10 bg-white hover:border-[#64B5F6]"
               }`}
             >
-              <p className={`text-[11px] font-black uppercase tracking-wider ${draft.mode === mode ? "text-[#0D47A1]" : "text-black"}`}>{title}</p>
+              <p className={`text-[11px] font-black uppercase tracking-wider ${draft.mode === mode ? "text-[#0D47A1]" : "text-black"}`}><L lang={lang} k={key}>{title}</L></p>
               <p className="text-[9px] font-semibold text-black/65 leading-snug">{sub}</p>
             </button>
           ))}
@@ -484,7 +491,7 @@ export default function SellingOptionsEditor({
       {draft.mode !== "PACKAGED" && (
         <section className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm">
           <div className="flex items-start justify-between gap-3">
-            {section("3", "Loose Stock", "Weighed or measured at the counter; never gets a barcode")}
+            {section("3", <L lang={lang} k="looseStock">Loose Stock</L>, "Weighed or measured at the counter; never gets a barcode")}
             <div className="flex items-center gap-2 pt-0.5">
               <span className="text-[9px] font-black uppercase tracking-wider text-black/65">In billing</span>
               <Toggle on={l.showInBilling} onChange={(v) => setLoose({ showInBilling: v })} label="Show loose in billing" />
@@ -492,7 +499,7 @@ export default function SellingOptionsEditor({
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
             <div>
-              <label className={pfLabel}>Measurement Unit</label>
+              <label className={lbl}><span><L lang={lang} k="measurementUnit">Measurement Unit</L></span></label>
               <select
                 className={`${pfInput} font-bold cursor-pointer`}
                 value={l.unit}
@@ -511,7 +518,9 @@ export default function SellingOptionsEditor({
               </select>
             </div>
             <div>
-              <label className={pfLabel}>{l.id ? "Current Stock" : `Opening Quantity (${lu})`}</label>
+              <label className={lbl}><span>
+                {l.id ? <L lang={lang} k="currentStock">Current Stock</L> : <><L lang={lang} k="openingQuantity">Opening Quantity</L> ({lu})</>}
+              </span></label>
               {l.id ? (
                 <div className="flex h-10 w-full items-center rounded-xl border border-[#64B5F6]/40 bg-[#EAF3FF] px-3 text-xs font-black text-black">
                   {formatBaseQty(l.stockBase ?? 0, measureOf(l.unit))}
@@ -522,14 +531,14 @@ export default function SellingOptionsEditor({
               )}
             </div>
             <div>
-              <label className={pfLabel}>Cost Price / {lu} (₹)</label>
+              <label className={lbl}><span>{lang === "ta" ? <><L lang={lang} k="costPrice">Cost Price</L> / {lu} (₹)</> : `Cost Price / ${lu} (₹)`}</span></label>
               <input type="number" min="0" step="any" placeholder="0.00" className={pfInput} value={l.cost}
                 onWheel={(e) => e.currentTarget.blur()} onChange={(e) => setLoose({ cost: e.target.value })} />
             </div>
             <div>
-              <label className={pfLabel}>
-                Selling Price <span className="text-[#DC2626]">*</span>
-              </label>
+              <label className={lbl}><span>
+                <L lang={lang} k="sellingPrice">Selling Price</L> <span className="text-[#DC2626]">*</span>
+              </span></label>
               <button
                 type="button"
                 onClick={() => setPriceOpen((o) => !o)}
@@ -548,7 +557,7 @@ export default function SellingOptionsEditor({
               </button>
             </div>
             <div>
-              <label className={pfLabel}>Low Stock ({lu})</label>
+              <label className={lbl}><span><L lang={lang} k="lowStockAlert">Low Stock</L> ({lu})</span></label>
               <input type="number" min="0" step="any" placeholder="0" className={pfInput} value={l.alert}
                 onWheel={(e) => e.currentTarget.blur()} onChange={(e) => setLoose({ alert: e.target.value })} />
             </div>
@@ -579,7 +588,7 @@ export default function SellingOptionsEditor({
       {/* 3b. Packages */}
       {draft.mode !== "LOOSE" && (
         <section className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm">
-          {section(draft.mode === "BOTH" ? "4" : "3", "Package Sizes", "Each size is its own sellable item with its own pack count")}
+          {section(draft.mode === "BOTH" ? "4" : "3", <L lang={lang} k="packageSizes">Package Sizes</L>, "Each size is its own sellable item with its own pack count")}
           <div className="space-y-2.5">
             {draft.packs.map((p) => {
               const sizeOk = parsePositive(p.size) !== null;
@@ -608,7 +617,7 @@ export default function SellingOptionsEditor({
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-[58px_minmax(0,0.85fr)_minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,0.9fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.85fr)] gap-2">
                     <div className="col-span-2 sm:col-span-1">
-                      <label className={pfLabel}>Image</label>
+                      <label className={lbl}><span><L lang={lang} k="productImage">Image</L></span></label>
                       <div className="flex h-10 items-center">
                       <VariantImageField
                         value={p.imageUrl}
@@ -619,13 +628,13 @@ export default function SellingOptionsEditor({
                       </div>
                     </div>
                     <div>
-                      <label className={pfLabel}>Size *</label>
+                      <label className={lbl}><span><L lang={lang} k="packetSize">Size</L> *</span></label>
                       <input type="number" min="0" step="any" placeholder="100" className={`${pfInput} font-bold`} value={p.size}
                         disabled={Boolean(p.id) && (p.stockBase ?? 0) > 0}
                         onWheel={(e) => e.currentTarget.blur()} onChange={(e) => setPack(p.key, { size: e.target.value })} />
                     </div>
                     <div>
-                      <label className={pfLabel}>Unit</label>
+                      <label className={lbl}><span><L lang={lang} k="unit">Unit</L></span></label>
                       <select className={`${pfInput} cursor-pointer`} value={p.unit}
                         disabled={Boolean(p.id) && (p.stockBase ?? 0) > 0}
                         onChange={(e) => setPack(p.key, { unit: e.target.value as Unit })}>
@@ -635,7 +644,7 @@ export default function SellingOptionsEditor({
                       </select>
                     </div>
                     <div>
-                      <label className={pfLabel}>Pack Type</label>
+                      <label className={lbl}><span><L lang={lang} k="packType">Pack Type</L></span></label>
                       <select className={`${pfInput} cursor-pointer`} value={p.packType} onChange={(e) => setPack(p.key, { packType: e.target.value })}>
                         {PACK_TYPES.map((t) => (
                           <option key={t} value={t}>{t.charAt(0).toUpperCase() + t.slice(1)}</option>
@@ -643,7 +652,9 @@ export default function SellingOptionsEditor({
                       </select>
                     </div>
                     <div>
-                      <label className={pfLabel}>{p.id ? "Stock" : "Opening"} (packs)</label>
+                      <label className={lbl}><span>
+                        {p.id ? <><L lang={lang} k="currentStock">Stock</L>{lang === "ta" ? "" : " (packs)"}</> : <L lang={lang} k="openingPacks">Opening (packs)</L>}
+                      </span></label>
                       {p.id ? (
                         <div className="flex h-10 w-full items-center rounded-xl border border-[#64B5F6]/40 bg-[#EAF3FF] px-3 text-xs font-black text-black">
                           {Math.round(p.stockBase ?? 0)}
@@ -654,17 +665,17 @@ export default function SellingOptionsEditor({
                       )}
                     </div>
                     <div>
-                      <label className={pfLabel}>Cost (₹)</label>
+                      <label className={lbl}><span><L lang={lang} k="costPrice">Cost</L> (₹)</span></label>
                       <input type="number" min="0" step="any" placeholder="0.00" className={pfInput} value={p.cost}
                         onWheel={(e) => e.currentTarget.blur()} onChange={(e) => setPack(p.key, { cost: e.target.value })} />
                     </div>
                     <div>
-                      <label className={pfLabel}>Selling (₹) *</label>
+                      <label className={lbl}><span><L lang={lang} k="sellingPrice">Selling</L> (₹) *</span></label>
                       <input type="number" min="0" step="any" placeholder="0.00" className={`${pfInput} font-bold`} value={p.price}
                         onWheel={(e) => e.currentTarget.blur()} onChange={(e) => setPack(p.key, { price: e.target.value })} />
                     </div>
                     <div>
-                      <label className={pfLabel}>Low Stock</label>
+                      <label className={lbl}><span><L lang={lang} k="lowStockAlert">Low Stock</L></span></label>
                       <input type="number" min="0" step="1" placeholder="0" className={pfInput} value={p.alert}
                         onWheel={(e) => e.currentTarget.blur()} onChange={(e) => setPack(p.key, { alert: e.target.value })} />
                     </div>

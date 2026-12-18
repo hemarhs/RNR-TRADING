@@ -152,3 +152,17 @@ input[type="number"] {
   from { transform: translateX(0) skewX(-20deg); }
   to { transform: translateX(520%) skewX(-20deg); }
 }
+
+/* English / தமிழ் labels: Tamil text never gets the capitals or wide letter spacing used by the
+   English labels (that breaks Tamil letters), and uses the device's Tamil font
+   (Nirmala UI on Windows, Noto Sans Tamil on Android, Tamil Sangam MN on iPhone/Mac). */
+:lang(ta),
+.tamil-label {
+  font-family: "Nirmala UI", "Noto Sans Tamil", "Tamil Sangam MN", "Latha", var(--font-poppins), sans-serif;
+  letter-spacing: normal;
+  text-transform: none;
+}
+/* Tamil letters need a little more size than the tiny English capitals to stay readable. */
+.tamil-label {
+  font-size: max(1em, 11px);
+}
