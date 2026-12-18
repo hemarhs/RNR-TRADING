@@ -111,6 +111,7 @@ export type OrderRow = {
   coupon_code?: string | null;
   remarks?: string | null;
   reference_number?: string | null;
+  quotation_no?: string | null;
   is_credit?: boolean;
   credit_status?: 'outstanding' | 'paid' | null;
   credit_due_date?: string | null;
@@ -131,6 +132,7 @@ export type OrderItemRow = {
   stock_item_id?: string | null;
   price_tier_id?: string | null;
   tier_qty_base?: number | null;
+  image_url?: string | null;
 };
 
 export type OrderWithRelations = OrderRow & {
@@ -221,6 +223,8 @@ export type CartItem = {
   /** Fixed-price loose line: which set quantity, and its size in base units (mg / ml). qty = how many. */
   price_tier_id?: string | null;
   tier_qty_base?: number | null;
+  /** Photo of this exact variant when the line was billed (kept with the bill so invoices show it). */
+  image_url?: string | null;
 };
 
 /** A selling option as the product form sends it (amounts in base units: mg / ml / packs). */

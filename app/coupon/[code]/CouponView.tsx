@@ -2,7 +2,6 @@
 
 import React, { useState } from "react";
 import { Copy, Check, Download, Loader2, MapPin, Phone, AtSign } from "lucide-react";
-import { buildCouponPdf, couponPdfFileName, COUPON_COLORS } from "@/lib/couponPdf";
 
 export type CouponCardData = {
   code: string;
@@ -32,37 +31,6 @@ const TICKET = "bg-[linear-gradient(160deg,#1B2A55_0%,#0F1F4B_55%,#0C1940_100%)]
 // Brushed-silver foil: a static gradient, no animation.
 const SILVER_EDGE = "bg-[linear-gradient(135deg,#F4F5F8_0%,#9097A6_28%,#E8EAEF_50%,#7C8496_74%,#DADDE4_100%)]";
 const SILVER_TEXT = "bg-gradient-to-b from-white via-[#DADEE6] to-[#8E96A8] bg-clip-text text-transparent";
-
-/** Loads the logo as a round, sharp JPEG (stub colour outside the circle) for the PDF. */
-async function logoDataUrl(): Promise<string | null> {
-  try {
-    const img = new Image();
-    img.src = "/icon.png";
-    await img.decode();
-    const size = 600;
-    const canvas = document.createElement("canvas");
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return null;
-    ctx.fillStyle = COUPON_COLORS.stub;
-    ctx.fillRect(0, 0, size, size);
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
-    ctx.clip();
-    ctx.drawImage(img, 0, 0, size, size);
-    ctx.restore();
-    return canvas.toDataURL("image/jpeg", 0.92);
-  } catch {
-    return null;
-  }
-}
-
-async function downloadPdf(shop: Shop, c: CouponCardData, customerName: string) {
-  const [{ jsPDF }, logo] = await Promise.all([import("jspdf"), logoDataUrl()]);
-  buildCouponPdf(jsPDF, shop, c, customerName, logo).save(couponPdfFileName(shop, c));
-}
 
 /** Thin silver hairline with a small diamond. */
 function Ornament({ className = "" }: { className?: string }) {
@@ -159,14 +127,19 @@ export default function CouponView({ shop, coupon, customerName }: { shop: Shop;
     }
   };
 
+  // The PDF is made on the server and opened as a normal file download, which works in WhatsApp's
+  // built-in browser and on phones (a PDF built inside the page cannot be saved there).
+  const downloadUrl = `/coupon/${encodeURIComponent(coupon.code)}/download${customerName ? `?n=${encodeURIComponent(customerName)}` : ""}`;
   const download = async () => {
     setBusy(true);
     setError("");
     try {
-      await downloadPdf(shop, coupon, customerName);
+      const check = await fetch(downloadUrl, { method: "HEAD", cache: "no-store" });
+      if (!check.ok) throw new Error(String(check.status));
+      window.location.assign(downloadUrl);
+      setTimeout(() => setBusy(false), 2500); // the file download leaves this page open
     } catch {
-      setError("Could not create the PDF. Please try again.");
-    } finally {
+      setError("Could not download the privilege. Check the connection and try again.");
       setBusy(false);
     }
   };
@@ -276,7 +249,7 @@ export default function CouponView({ shop, coupon, customerName }: { shop: Shop;
           <button
             type="button"
             onClick={download}
-            disabled={busy || !valid}
+            disabled={busy}
             className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-[linear-gradient(180deg,#F7F8FA_0%,#D3D7DF_100%)] shadow-[0_1px_0_rgba(255,255,255,0.6)_inset] md:mt-4 py-2.5 text-[10.5px] font-semibold uppercase tracking-[0.25em] text-[#0F1F4B] transition hover:brightness-105 disabled:opacity-50"
           >
             {busy ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}

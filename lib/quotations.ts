@@ -1,0 +1,194 @@
+// Quotations: a price proposal for a customer. NOT a sale: saving, editing, printing or sharing one
+// never touches stock, bills, credits or analytics. Only "Convert to Invoice" makes a real bill
+// (through the normal billing path) and that is where stock comes off, once.
+// Tables / functions: supabase_migrations/2026-12-18_quotations.sql.
+import { calculateBillTotals } from './orderTotals';
+
+export type QuotationStatus = 'OPEN' | 'CONVERTED' | 'CANCELLED';
+
+export type QuotationLine = {
+  id?: string;
+  product_id?: string | null;
+  stock_item_id?: string | null;
+  price_tier_id?: string | null;
+  tier_qty_base?: number | null;
+  sell_type?: 'LOOSE' | 'PACKAGED' | null;
+  name: string;
+  description?: string | null;
+  quantity: number;
+  unit?: string | null;
+  rate: number;
+  line_total?: number;
+  image_url?: string | null;
+};
+
+export type Quotation = {
+  id: string;
+  quotation_no: string;
+  customer_name: string;
+  phone: string;
+  address?: string | null;
+  customer_gstin?: string | null;
+  quotation_date: string; // YYYY-MM-DD
+  valid_until: string; // YYYY-MM-DD
+  status: QuotationStatus;
+  is_gst: boolean;
+  gst_percentage: number;
+  tax_mode: 'exclusive' | 'inclusive';
+  discount_type: 'FIXED' | 'PERCENT';
+  discount_value: number;
+  subtotal: number;
+  discount_amount: number;
+  taxable_amount: number;
+  gst_amount: number;
+  grand_total: number;
+  notes?: string | null;
+  converted_order_id?: string | null;
+  converted_invoice_no?: string | null;
+  converted_at?: string | null;
+  created_at?: string;
+  updated_at?: string;
+  items: QuotationLine[];
+};
+
+/** What the editor sends to be saved (totals are always worked out again by the database). */
+export type QuotationInput = {
+  id?: string | null;
+  customer_name: string;
+  phone: string;
+  address?: string | null;
+  customer_gstin?: string | null;
+  quotation_date: string;
+  valid_until: string;
+  is_gst: boolean;
+  gst_percentage: number;
+  tax_mode: 'exclusive' | 'inclusive';
+  discount_type: 'FIXED' | 'PERCENT';
+  discount_value: number;
+  notes?: string | null;
+  items: QuotationLine[];
+};
+
+export const QUOTATION_VALID_DAYS = 30;
+
+const num = (v: unknown) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+const day = (v: unknown) => String(v || '').slice(0, 10);
+
+/** A database row (+ its lines) as the app uses it. */
+export function quotationFromRow(row: any, lines: any[] = []): Quotation {
+  return {
+    id: String(row.id),
+    quotation_no: String(row.quotation_no || ''),
+    customer_name: String(row.customer_name || ''),
+    phone: String(row.phone || ''),
+    address: row.address || null,
+    customer_gstin: row.customer_gstin || null,
+    quotation_date: day(row.quotation_date),
+    valid_until: day(row.valid_until),
+    status: (['OPEN', 'CONVERTED', 'CANCELLED'].includes(row.status) ? row.status : 'OPEN') as QuotationStatus,
+    is_gst: Boolean(row.is_gst),
+    gst_percentage: num(row.gst_percentage),
+    tax_mode: row.tax_mode === 'inclusive' ? 'inclusive' : 'exclusive',
+    discount_type: row.discount_type === 'PERCENT' ? 'PERCENT' : 'FIXED',
+    discount_value: num(row.discount_value),
+    subtotal: num(row.subtotal),
+    discount_amount: num(row.discount_amount),
+    taxable_amount: num(row.taxable_amount),
+    gst_amount: num(row.gst_amount),
+    grand_total: num(row.grand_total),
+    notes: row.notes || null,
+    converted_order_id: row.converted_order_id || null,
+    converted_invoice_no: row.converted_invoice_no || null,
+    converted_at: row.converted_at || null,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+    items: [...lines]
+      .sort((a, b) => num(a.line_no) - num(b.line_no))
+      .map((l) => ({
+        id: l.id ? String(l.id) : undefined,
+        product_id: l.product_id || null,
+        stock_item_id: l.stock_item_id || null,
+        price_tier_id: l.price_tier_id || null,
+        tier_qty_base: l.tier_qty_base != null ? num(l.tier_qty_base) : null,
+        sell_type: l.sell_type === 'LOOSE' || l.sell_type === 'PACKAGED' ? l.sell_type : null,
+        name: String(l.name || 'Item'),
+        description: l.description || null,
+        quantity: num(l.quantity),
+        unit: l.unit || null,
+        rate: num(l.rate),
+        line_total: num(l.line_total),
+        image_url: l.image_url || null,
+      })),
+  };
+}
+
+/** Totals for the preview, with the same rules the billing panel and the database use. */
+export function quotationTotals(q: Pick<QuotationInput, 'items' | 'is_gst' | 'gst_percentage' | 'tax_mode' | 'discount_type' | 'discount_value'>) {
+  return calculateBillTotals({
+    items: q.items.map((l) => ({ price: num(l.rate), qty: num(l.quantity) })),
+    discountType: q.discount_type,
+    discountValue: num(q.discount_value),
+    isGst: q.is_gst,
+    gstPercentage: q.is_gst ? num(q.gst_percentage) : 0,
+    taxMode: q.tax_mode,
+    deliveryFee: 0,
+  });
+}
+
+/** Status the list shows: an open quotation past its Valid Until date reads "Expired". */
+export function quotationDisplayStatus(q: Pick<Quotation, 'status' | 'valid_until'>, today = new Date()): 'Open' | 'Expired' | 'Converted' | 'Cancelled' {
+  if (q.status === 'CONVERTED') return 'Converted';
+  if (q.status === 'CANCELLED') return 'Cancelled';
+  const t = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  return q.valid_until && q.valid_until < t ? 'Expired' : 'Open';
+}
+
+export const isoToday = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+export const addDaysIso = (iso: string, days: number) => {
+  const d = new Date(`${iso}T12:00:00`);
+  d.setDate(d.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+export const fmtQuoteDate = (iso: string) =>
+  iso ? new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
+
+/** Friendly text for errors the database raises (INVALID_QUOTATION: ..., QUOTATION_LOCKED: ...). */
+export function friendlyQuotationError(err: unknown): string {
+  const msg = String((err as { message?: string })?.message || err || '');
+  if (/quotation_items|quotations|rnr_save_quotation|rnr_convert_quotation|schema cache/i.test(msg) && /not find|does not exist|schema cache/i.test(msg)) {
+    return 'Quotations need a database update: run supabase_migrations/2026-12-18_quotations.sql in Supabase, then try again.';
+  }
+  const m = /(INVALID_QUOTATION|QUOTATION_LOCKED|INSUFFICIENT_STOCK|INVALID_SALE):\s*([\s\S]*)$/.exec(msg);
+  if (m) return m[1] === 'INSUFFICIENT_STOCK' ? `Not enough stock: ${m[2]}` : m[2];
+  return msg || 'The quotation could not be saved. Please try again.';
+}
+
+/** WhatsApp text for a quotation: the number, validity, total and the link to the quotation page. */
+export function buildQuotationMessage(q: Pick<Quotation, 'customer_name' | 'quotation_no' | 'valid_until' | 'grand_total' | 'items'>, shopName: string, link: string): string {
+  const name = (q.customer_name || '').trim();
+  const hello = name && !/^(guest|walk-in customer|walk-in|customer|counter customer)$/i.test(name) ? `Hello ${name}!` : 'Hello!';
+  const total = (Number(q.grand_total) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return [
+    hello,
+    '',
+    `Thank you for your enquiry with *${shopName}*.`,
+    `Here is your quotation *${q.quotation_no}*.`,
+    '',
+    `Items: ${q.items.length}`,
+    `*Total: ₹${total}*`,
+    `Valid until: ${fmtQuoteDate(q.valid_until)}`,
+    '',
+    '📄 View / download your quotation:',
+    link,
+    '',
+    'This is a quotation, not a bill. Reply here to confirm your order.',
+  ].join('\n');
+}

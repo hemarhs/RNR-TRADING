@@ -23,9 +23,11 @@ import {
 } from "@/lib/inventory";
 
 // Same look as the rest of the product form.
-const pfLabel = "block text-[9px] font-black text-black uppercase tracking-wider mb-1.5";
+// Labels reserve two lines and sit on the input, so a label that wraps ("Opening (packs)")
+// never pushes its box lower than the others in the row. Every box is the same height.
+const pfLabel = "flex min-h-[24px] items-end text-[9px] font-black leading-tight text-black uppercase tracking-wider mb-1.5";
 const pfInput =
-  "w-full bg-white border border-black/10 focus:border-[#64B5F6] focus:ring-2 focus:ring-[#64B5F6]/15 rounded-xl px-3 py-2.5 text-xs font-semibold text-black placeholder:text-black/65 focus:outline-none transition-colors disabled:cursor-not-allowed disabled:bg-black/[0.03] disabled:text-black/65";
+  "w-full h-10 bg-white border border-black/10 focus:border-[#64B5F6] focus:ring-2 focus:ring-[#64B5F6]/15 rounded-xl px-3 py-2 text-xs font-semibold text-black placeholder:text-black/65 focus:outline-none transition-colors disabled:cursor-not-allowed disabled:bg-black/[0.03] disabled:text-black/65";
 const pfHint = "text-[9px] text-black/65 font-semibold mt-1";
 
 /** BOTH only appears for products saved before "Both" was removed; new products pick one. */
@@ -511,7 +513,7 @@ export default function SellingOptionsEditor({
             <div>
               <label className={pfLabel}>{l.id ? "Current Stock" : `Opening Quantity (${lu})`}</label>
               {l.id ? (
-                <div className="w-full rounded-xl border border-[#64B5F6]/40 bg-[#EAF3FF] px-3 py-2.5 text-xs font-black text-black">
+                <div className="flex h-10 w-full items-center rounded-xl border border-[#64B5F6]/40 bg-[#EAF3FF] px-3 text-xs font-black text-black">
                   {formatBaseQty(l.stockBase ?? 0, measureOf(l.unit))}
                 </div>
               ) : (
@@ -607,12 +609,14 @@ export default function SellingOptionsEditor({
                   <div className="grid grid-cols-2 sm:grid-cols-[58px_minmax(0,0.85fr)_minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,0.9fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.85fr)] gap-2">
                     <div className="col-span-2 sm:col-span-1">
                       <label className={pfLabel}>Image</label>
+                      <div className="flex h-10 items-center">
                       <VariantImageField
                         value={p.imageUrl}
                         label={sizeOk ? packLabel(Number(p.size), p.unit, p.packType) : "this package size"}
                         onChange={(url) => setPack(p.key, { imageUrl: url })}
                         onError={(msg) => setPackErr(p.key, msg)}
                       />
+                      </div>
                     </div>
                     <div>
                       <label className={pfLabel}>Size *</label>
@@ -641,7 +645,7 @@ export default function SellingOptionsEditor({
                     <div>
                       <label className={pfLabel}>{p.id ? "Stock" : "Opening"} (packs)</label>
                       {p.id ? (
-                        <div className="w-full rounded-xl border border-[#64B5F6]/40 bg-[#EAF3FF] px-3 py-2.5 text-xs font-black text-black">
+                        <div className="flex h-10 w-full items-center rounded-xl border border-[#64B5F6]/40 bg-[#EAF3FF] px-3 text-xs font-black text-black">
                           {Math.round(p.stockBase ?? 0)}
                         </div>
                       ) : (
@@ -661,7 +665,7 @@ export default function SellingOptionsEditor({
                     </div>
                     <div>
                       <label className={pfLabel}>Low Stock</label>
-                      <input type="number" min="0" step="1" placeholder="0" className={`${pfInput} py-2`} value={p.alert}
+                      <input type="number" min="0" step="1" placeholder="0" className={pfInput} value={p.alert}
                         onWheel={(e) => e.currentTarget.blur()} onChange={(e) => setPack(p.key, { alert: e.target.value })} />
                     </div>
                   </div>

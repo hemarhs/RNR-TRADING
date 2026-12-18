@@ -7,6 +7,7 @@ import { formatINR } from "@/lib/money";
 import { getOrderTotals, numberToWords } from "@/lib/orderTotals";
 import { buildPaymentRows, paymentModeLabel, upiViaOf } from "@/lib/paymentRows";
 import InvoiceTotalsBlock from "./InvoiceTotalsBlock";
+import { invoiceTitleFor } from "@/lib/orderStatus";
 
 /** Invoice logo: the print logo (public/logo-print.jpg), else the shop logo, else the shop name.
  *  Thermal receipts never print a logo. */
@@ -41,6 +42,18 @@ export interface PrintableReceiptItem {
   unit?: string | null;
   sell_type?: string | null;
   tier_qty_base?: number | null;
+  /** Photo of the billed variant (A4 / PDF invoice only; thermal slips stay text-only). */
+  image_url?: string | null;
+}
+
+/** Small item photo on the A4 invoice. A photo that fails to load is simply left out. */
+function ItemPhoto({ url }: { url?: string | null }) {
+  const [failed, setFailed] = React.useState(false);
+  if (!url || failed) return null;
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={url} alt="" onError={() => setFailed(true)} className="h-9 w-9 shrink-0 rounded border border-zinc-200 object-cover" />
+  );
 }
 
 export interface PrintableReceiptProps {
@@ -116,19 +129,15 @@ export default function PrintableReceipt({ order, paper, size }: PrintableReceip
     String(order.id || "").startsWith("DEP-") ||
     String(order.invoice_no || order.invoice_number || order.invoiceNo || "").startsWith("DEP-");
 
-  // Single derived rule: CREDIT INVOICE until COMPLETED, then TAX INVOICE
+  // Every sale document is a TAX INVOICE (cash, UPI, split, credit, and a settled advance order's
+  // final bill). Only an advance deposit that is not settled yet is an ADVANCE RECEIPT.
+  // Whether a credit bill is still unpaid shows in the payment lines (Balance Due), not the title.
   const isSettled =
     String(order.status || "").toUpperCase() === "COMPLETED" ||
     order.credit_status === "paid" ||
     totals.balance === 0;
   const isUnsettledCredit = isCredit && !isSettled;
-  const title = isUnsettledCredit
-    ? "CREDIT INVOICE"
-    : isAdvance && !isSettled
-    ? "ADVANCE RECEIPT"
-    : isGst
-    ? "TAX INVOICE"
-    : "INVOICE";
+  const title = invoiceTitleFor({ isAdvance, isSettled });
 
   const formattedDate = order.created_at
     ? new Date(order.created_at).toLocaleDateString("en-IN", {
@@ -454,8 +463,9 @@ export default function PrintableReceipt({ order, paper, size }: PrintableReceip
             return (
               <div key={index} className="py-2.5 space-y-1.5">
                 <div className="flex items-start justify-between gap-2">
-                  <span className="font-semibold text-xs text-zinc-900 leading-snug break-words">
-                    {index + 1}. {name}
+                  <span className="flex min-w-0 items-center gap-2 font-semibold text-xs text-zinc-900 leading-snug break-words">
+                    <ItemPhoto url={item.image_url} />
+                    <span className="min-w-0">{index + 1}. {name}</span>
                   </span>
                   <span className="font-mono font-bold text-xs text-zinc-900 tabular-nums whitespace-nowrap">
                     ₹{formatINR(itemTotal)}
@@ -495,8 +505,9 @@ export default function PrintableReceipt({ order, paper, size }: PrintableReceip
                     {index + 1}
                   </td>
                   <td className="py-2.5 px-2 text-left w-[44%] break-words">
-                    <div className="font-medium text-zinc-900">
-                      {name}
+                    <div className="flex items-center gap-2 font-medium text-zinc-900">
+                      <ItemPhoto url={item.image_url} />
+                      <span className="min-w-0">{name}</span>
                     </div>
                   </td>
                   <td className="py-2.5 px-2 text-center text-zinc-800 font-medium w-[12%]">

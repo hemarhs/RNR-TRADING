@@ -1,3 +1,4 @@
+import { friendlyQuotationError } from './quotations';
 import { metaToOrderFields, buildSplitDetails, estimateGstPercent } from './orderMeta';
 import { sql } from './db';
 import { BROCHURE_CATALOGUE_ITEMS, OFFICIAL_COURSE_CATEGORIES, catalogItemToProduct } from './courses';
@@ -1254,7 +1255,7 @@ export const dbStore = {
               price_tier_id: it.price_tier_id ? String(it.price_tier_id) : null,
               tier_qty_base: it.tier_qty_base != null ? Number(it.tier_qty_base) : null,
               sell_type: it.sell_type === 'LOOSE' || it.sell_type === 'PACKAGED' ? it.sell_type : null,
-              unit: it.unit || null,
+              unit: it.unit || null,              image_url: typeof it.image_url === 'string' ? it.image_url : null,
             }));
 
             const discount = Number(o.discount_amount ?? o.manual_discount_amount ?? 0);
@@ -1313,6 +1314,7 @@ export const dbStore = {
               coupon_code: o.coupon_code || null,
               remarks: o.remarks || null,
               reference_number: o.reference_number || null,
+              quotation_no: (o.split_details && typeof o.split_details === 'object' && o.split_details.quotation_no) || null,
               is_credit: Boolean(o.is_credit || o.payment_mode === 'CREDIT' || o.payment_method === 'credit' || o.credit_status),
               credit_status: o.credit_status || (o.is_credit || o.payment_mode === 'CREDIT' || o.payment_method === 'credit' ? 'outstanding' : null),
               credit_due_date: o.credit_due_date || null,
@@ -1508,7 +1510,7 @@ export const dbStore = {
             price_tier_id: it.price_tier_id ? String(it.price_tier_id) : null,
             tier_qty_base: it.tier_qty_base != null ? Number(it.tier_qty_base) : null,
             sell_type: it.sell_type === 'LOOSE' || it.sell_type === 'PACKAGED' ? it.sell_type : null,
-            unit: it.unit || null,
+            unit: it.unit || null,            image_url: typeof it.image_url === 'string' ? it.image_url : null,
           }));
 
           const discount = Number(row.discount_amount ?? row.discount ?? row.manual_discount_amount ?? 0);
@@ -1565,6 +1567,7 @@ export const dbStore = {
             coupon_code: row.coupon_code || null,
             remarks: row.notes || row.remarks || null,
             reference_number: row.reference_number || null,
+            quotation_no: (row.split_details && typeof row.split_details === 'object' && row.split_details.quotation_no) || null,
             is_credit: Boolean(row.is_credit || row.payment_mode === 'CREDIT' || row.payment_method === 'credit' || row.credit_status),
             credit_status: row.credit_status || (row.is_credit || row.payment_mode === 'CREDIT' || row.payment_method === 'credit' ? 'outstanding' : null),
             credit_due_date: row.credit_due_date || null,
@@ -1706,7 +1709,9 @@ export const dbStore = {
     referenceNumber?: string | null;
     creditDueDate?: string | null;
     actor?: string | null;
-  }): Promise<{ orderId: string; id?: string; invoiceNo?: string; duplicate?: boolean }> {
+    /** Converting a quotation: the bill, its stock and the quotation status change in one transaction. */
+    quotationId?: string | null;
+  }): Promise<{ orderId: string; id?: string; invoiceNo?: string; duplicate?: boolean; alreadyConverted?: boolean; quotationNo?: string }> {
     const formattedInvoiceNo = payload.orderId.startsWith('INV') ? payload.orderId : `INV-${payload.orderId}`;
     const isCredit = payload.paymentMode === 'CREDIT';
     const isGst = Boolean(payload.isGst || (payload.gstAmount && payload.gstAmount > 0));
@@ -1726,6 +1731,8 @@ export const dbStore = {
       sku: it.sku || null,
       price_tier_id: it.price_tier_id || null,
       tier_qty_base: it.tier_qty_base ?? null,
+      // Kept in orders.items (jsonb) only, so invoices can show the variant photo. No new column.
+      image_url: typeof it.image_url === 'string' && /^https?:\/\//.test(it.image_url) ? it.image_url : null,
     }));
 
     if (isSupabaseConfigured) {
@@ -1791,6 +1798,28 @@ export const dbStore = {
           credit_status: isCredit ? 'outstanding' : null,
           created_at: createdAtIso,
         };
+
+        if (payload.quotationId) {
+          // Quotation -> invoice: rnr_convert_quotation locks the quotation, refuses a second
+          // conversion, saves the bill through rnr_record_sale (stock checked and taken once) and
+          // marks the quotation CONVERTED, all in one transaction. No fallback path: never partial.
+          const { data: conv, error: convErr } = await supabase.rpc('rnr_convert_quotation', {
+            p_quotation_id: payload.quotationId,
+            p_order: orderRow,
+            p_items: structuredItems,
+            p_actor: payload.actor || null,
+          });
+          if (convErr || !conv) throw new SaleError(friendlyQuotationError(convErr || 'The quotation could not be converted.'));
+          const saved = (conv as any).order || {};
+          return {
+            orderId: saved.invoice_no || formattedInvoiceNo,
+            id: saved.id,
+            invoiceNo: saved.invoice_no || formattedInvoiceNo,
+            duplicate: Boolean((conv as any).duplicate),
+            alreadyConverted: Boolean((conv as any).already_converted),
+            quotationNo: (conv as any).quotation?.quotation_no || undefined,
+          };
+        }
 
         // Bill + lines + stock in ONE database transaction: retry-safe by invoice number,
         // row-locked so two counters can never oversell, and nothing is deducted if any part fails.
@@ -1914,6 +1943,8 @@ export const dbStore = {
         console.warn('Supabase submitOrder failed, trying SQL fallback:', err);
       }
     }
+
+    if (payload.quotationId) throw new SaleError('Database not connected: the quotation was not converted.');
 
     // Local SQL Fallback
     try {
@@ -2277,6 +2308,7 @@ export const dbStore = {
                   tier_qty_base: it.tier_qty_base != null ? Number(it.tier_qty_base) : null,
                   sell_type: it.sell_type === 'LOOSE' || it.sell_type === 'PACKAGED' ? it.sell_type : null,
                   unit: it.unit || null,
+                  image_url: typeof it.image_url === 'string' ? it.image_url : null,
                 }))
               : [
                   {
@@ -2383,6 +2415,7 @@ export const dbStore = {
           tier_qty_base: it.tier_qty_base != null ? Number(it.tier_qty_base) : null,
           sell_type: it.sell_type === 'LOOSE' || it.sell_type === 'PACKAGED' ? it.sell_type : null,
           unit: it.unit || null,
+          image_url: typeof it.image_url === 'string' ? it.image_url : null,
         }));
 
         const totalAmt = Number(o.total || o.grand_total || o.total_amount || 0);
@@ -2521,7 +2554,7 @@ export const dbStore = {
             price_tier_id: it.price_tier_id ? String(it.price_tier_id) : null,
             tier_qty_base: it.tier_qty_base != null ? Number(it.tier_qty_base) : null,
             sell_type: it.sell_type === 'LOOSE' || it.sell_type === 'PACKAGED' ? it.sell_type : null,
-            unit: it.unit || null,
+            unit: it.unit || null,            image_url: typeof it.image_url === 'string' ? it.image_url : null,
           }));
 
           const rawSubtotal = Number(ord.subtotal || (mappedAdvItems.reduce((sum: number, it: any) => sum + (it.snapshot_price * it.quantity), 0)) || totalAmt);
@@ -2633,6 +2666,7 @@ export const dbStore = {
       unit?: string | null;
       price_tier_id?: string | null;
       tier_qty_base?: number | null;
+      image_url?: string | null;
     }[];
   }): Promise<{ advanceOrderId: string }> {
     if (isSupabaseConfigured) {
@@ -2649,6 +2683,7 @@ export const dbStore = {
           unit: i.unit || null,
           price_tier_id: i.price_tier_id || null,
           tier_qty_base: i.tier_qty_base ?? null,
+          image_url: i.image_url && /^https?:\/\//i.test(i.image_url) ? i.image_url : null,
         }));
 
         // Calculate a safe expected delivery date (advance_orders has NOT NULL constraint on expected_delivery_date)
@@ -2999,6 +3034,10 @@ export const dbStore = {
       stock_item_id: it.stock_item_id || null,
       sell_type: it.sell_type || null,
       unit: it.unit || undefined,
+      // Fixed loose sizes must reach the final invoice too, or the stock check refuses the line.
+      price_tier_id: (it as any).price_tier_id || null,
+      tier_qty_base: (it as any).tier_qty_base ?? null,
+      image_url: (it as any).image_url || null,
     }));
 
     const rawSubtotal = cart.reduce((acc, i) => acc + i.price * i.qty, 0);

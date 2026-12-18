@@ -5,7 +5,21 @@
  */
 
 export type CouponShop = { name: string; phone: string; address: string; instagram: string };
-export type CouponPdfData = { code: string; percentage: number; minOrder: number; expiry: string | null; personal: boolean };
+export type CouponPdfData = {
+  code: string;
+  percentage: number;
+  minOrder: number;
+  expiry: string | null;
+  personal: boolean;
+  /** Same status the coupon page shows; anything but "valid" is printed on the PDF instead of the terms line. */
+  status?: "valid" | "expired" | "inactive" | "used_up";
+};
+
+export const COUPON_STATUS_TEXT = {
+  expired: "This privilege has expired.",
+  inactive: "This privilege is no longer active.",
+  used_up: "This privilege has reached its usage limit.",
+} as const;
 
 export const COUPON_COLORS = {
   page: "#070E22", // deep navy around the ticket
@@ -267,7 +281,15 @@ export function buildCouponPdf(JsPDF: typeof import("jspdf").jsPDF, shop: Coupon
   doc.setFontSize(6.3);
   doc.setTextColor(C.creamMuted);
   const terms = `Present this code at the billing counter to redeem. ${c.personal ? "Valid only for the mobile number it was sent to." : "Cannot be combined with other offers."}`;
-  doc.text(doc.splitTextToSize(terms, right - x0)[0], x0, 85.5);
+  if (c.status && c.status !== "valid") {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.4);
+    doc.setTextColor(C.goldLight);
+    doc.text(COUPON_STATUS_TEXT[c.status], x0, 85.5);
+    doc.setFont("helvetica", "normal");
+  } else {
+    doc.text(doc.splitTextToSize(terms, right - x0)[0], x0, 85.5);
+  }
   doc.setDrawColor(C.gold);
   doc.setLineWidth(0.15);
   doc.line(x0, 88, right, 88);
