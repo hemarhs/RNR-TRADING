@@ -41,6 +41,7 @@ export async function saveQuotation(input: QuotationInput, actor: string | null)
     tax_mode: input.tax_mode,
     discount_type: input.discount_type,
     discount_value: Number(input.discount_value) || 0,
+    coupon_code: (input.coupon_code || '').trim().toUpperCase() || null,
     notes: input.notes || null,
   };
   const items = (input.items || []).map((l) => ({
@@ -58,5 +59,9 @@ export async function saveQuotation(input: QuotationInput, actor: string | null)
   }));
   const { data, error } = await supabase.rpc('rnr_save_quotation', { p_quotation: header, p_items: items, p_actor: actor });
   if (error || !data) throw new Error(friendlyQuotationError(error || 'The quotation could not be saved.'));
+  // An older database ignores the coupon: say so instead of silently dropping it.
+  if (header.coupon_code && !('coupon_code' in ((data as any).quotation || {}))) {
+    throw new Error('Coupons on quotations need a database update: run supabase_migrations/2026-12-19_coupons_quotations.sql in Supabase, then try again.');
+  }
   return quotationFromRow((data as any).quotation, (data as any).items || []);
 }

@@ -43,6 +43,10 @@ export type Quotation = {
   taxable_amount: number;
   gst_amount: number;
   grand_total: number;
+  /** Coupon on the quotation (never counted as used until the quotation becomes an invoice). */
+  coupon_code?: string | null;
+  coupon_percentage?: number;
+  coupon_discount?: number;
   notes?: string | null;
   converted_order_id?: string | null;
   converted_invoice_no?: string | null;
@@ -66,6 +70,8 @@ export type QuotationInput = {
   tax_mode: 'exclusive' | 'inclusive';
   discount_type: 'FIXED' | 'PERCENT';
   discount_value: number;
+  coupon_code?: string | null;
+  coupon_percentage?: number;
   notes?: string | null;
   items: QuotationLine[];
 };
@@ -100,6 +106,9 @@ export function quotationFromRow(row: any, lines: any[] = []): Quotation {
     taxable_amount: num(row.taxable_amount),
     gst_amount: num(row.gst_amount),
     grand_total: num(row.grand_total),
+    coupon_code: row.coupon_code || null,
+    coupon_percentage: num(row.coupon_percentage),
+    coupon_discount: num(row.coupon_discount),
     notes: row.notes || null,
     converted_order_id: row.converted_order_id || null,
     converted_invoice_no: row.converted_invoice_no || null,
@@ -127,11 +136,14 @@ export function quotationFromRow(row: any, lines: any[] = []): Quotation {
 }
 
 /** Totals for the preview, with the same rules the billing panel and the database use. */
-export function quotationTotals(q: Pick<QuotationInput, 'items' | 'is_gst' | 'gst_percentage' | 'tax_mode' | 'discount_type' | 'discount_value'>) {
+export function quotationTotals(q: Pick<QuotationInput, 'items' | 'is_gst' | 'gst_percentage' | 'tax_mode' | 'discount_type' | 'discount_value' | 'coupon_code' | 'coupon_percentage'>) {
+  const sub = Math.round(q.items.reduce((n, l) => n + num(l.rate) * num(l.quantity), 0) * 100) / 100;
+  const coupon = q.coupon_code ? Math.round(sub * num(q.coupon_percentage)) / 100 : 0;
   return calculateBillTotals({
     items: q.items.map((l) => ({ price: num(l.rate), qty: num(l.quantity) })),
     discountType: q.discount_type,
     discountValue: num(q.discount_value),
+    couponDiscount: coupon,
     isGst: q.is_gst,
     gstPercentage: q.is_gst ? num(q.gst_percentage) : 0,
     taxMode: q.tax_mode,
@@ -157,11 +169,14 @@ export const fmtQuoteDate = (iso: string) =>
 /** Friendly text for errors the database raises (INVALID_QUOTATION: ..., QUOTATION_LOCKED: ...). */
 export function friendlyQuotationError(err: unknown): string {
   const msg = String((err as { message?: string })?.message || err || '');
+  if (/coupon_code|coupon_percentage|coupon_discount|coupon_redemptions|rnr_coupon/i.test(msg) && /not find|does not exist|schema cache/i.test(msg)) {
+    return 'Coupons on quotations need a database update: run supabase_migrations/2026-12-19_coupons_quotations.sql in Supabase, then try again.';
+  }
   if (/quotation_items|quotations|rnr_save_quotation|rnr_convert_quotation|schema cache/i.test(msg) && /not find|does not exist|schema cache/i.test(msg)) {
     return 'Quotations need a database update: run supabase_migrations/2026-12-18_quotations.sql in Supabase, then try again.';
   }
-  const m = /(INVALID_QUOTATION|QUOTATION_LOCKED|INSUFFICIENT_STOCK|INVALID_SALE):\s*([\s\S]*)$/.exec(msg);
-  if (m) return m[1] === 'INSUFFICIENT_STOCK' ? `Not enough stock: ${m[2]}` : m[2];
+  const m = /(INVALID_QUOTATION|QUOTATION_LOCKED|INSUFFICIENT_STOCK|INVALID_SALE|COUPON_INVALID):\s*([\s\S]*)$/.exec(msg);
+  if (m) return m[1] === 'INSUFFICIENT_STOCK' ? `Not enough stock: ${m[2]}` : m[1] === 'COUPON_INVALID' ? `Coupon not applied: ${m[2]}` : m[2];
   return msg || 'The quotation could not be saved. Please try again.';
 }
 

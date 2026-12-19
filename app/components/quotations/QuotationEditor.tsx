@@ -6,7 +6,8 @@ import CatalogPicker, { QtyCounter, type PickedItem, type PickerEntry } from "@/
 import DateParts from "@/app/components/DateParts";
 import { formatBaseQty, measureOf, type Unit } from "@/lib/inventory";
 import { addDaysIso, isoToday, quotationTotals, QUOTATION_VALID_DAYS, type Quotation, type QuotationInput, type QuotationLine } from "@/lib/quotations";
-import { saveQuotation } from "@/app/pos/actions";
+import { checkCoupon, saveQuotation } from "@/app/pos/actions";
+import CouponSelect from "@/app/components/billing/CouponSelect";
 import { L } from "@/app/components/i18n/LangToggle";
 import type { UiLang } from "@/lib/i18n";
 
@@ -231,6 +232,23 @@ export default function QuotationEditor({
               <label className={label}>Valid until</label>
               <DateParts className={`${box} flex cursor-pointer`} value={form.valid_until} min={form.quotation_date} onChange={(v) => set("valid_until", v)} />
             </div>
+            <div>
+              {/* Coupon: carried over from Billing, can be changed or removed here. Never counted as used until invoiced. */}
+              <label className={label}>Coupon</label>
+              <CouponSelect
+                heightClass="h-10"
+                subtotal={totals.subtotal}
+                phone={form.phone}
+                applied={form.coupon_code ? { code: form.coupon_code, percentage: Number(form.coupon_percentage) || 0, discount: totals.couponDiscount } : null}
+                onApply={async (code) => {
+                  const res = await checkCoupon(code, totals.subtotal, form.phone);
+                  if (!res?.data) return res?.error || "This coupon cannot be used.";
+                  setForm((f) => ({ ...f, coupon_code: res.data!.code, coupon_percentage: res.data!.percentage }));
+                  return null;
+                }}
+                onRemove={() => setForm((f) => ({ ...f, coupon_code: null, coupon_percentage: 0 }))}
+              />
+            </div>
           </div>
 
           {/* Items */}
@@ -383,7 +401,10 @@ export default function QuotationEditor({
             </div>
             <div className="h-fit rounded-xl border border-black/10 bg-[#F7FAFF] p-4 text-xs">
               <div className="flex justify-between py-0.5"><span className="font-semibold text-black/80">Items ({rows.length})</span><span className="font-mono font-bold">{money(totals.subtotal)}</span></div>
-              {totals.discount > 0 && <div className="flex justify-between py-0.5"><span className="font-semibold text-black/80">Discount</span><span className="font-mono font-bold">-{money(totals.discount)}</span></div>}
+              {totals.manualDiscount > 0 && <div className="flex justify-between py-0.5"><span className="font-semibold text-black/80">Discount</span><span className="font-mono font-bold">-{money(totals.manualDiscount)}</span></div>}
+              {form.coupon_code && totals.couponDiscount > 0 && (
+                <div className="flex justify-between py-0.5"><span className="font-semibold text-[#0A3780]">Coupon {form.coupon_code} ({Number(form.coupon_percentage) || 0}%)</span><span className="font-mono font-bold text-[#0A3780]">-{money(totals.couponDiscount)}</span></div>
+              )}
               {form.is_gst && totals.gstAmount > 0 && (
                 <>
                   <div className="flex justify-between py-0.5"><span className="font-semibold text-black/80">Taxable value</span><span className="font-mono font-bold">{money(totals.taxableAmount)}</span></div>

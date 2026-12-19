@@ -1712,7 +1712,7 @@ export const dbStore = {
     actor?: string | null;
     /** Converting a quotation: the bill, its stock and the quotation status change in one transaction. */
     quotationId?: string | null;
-  }): Promise<{ orderId: string; id?: string; invoiceNo?: string; duplicate?: boolean; alreadyConverted?: boolean; quotationNo?: string }> {
+  }): Promise<{ orderId: string; id?: string; invoiceNo?: string; duplicate?: boolean; alreadyConverted?: boolean; quotationNo?: string; couponRecorded?: boolean }> {
     const formattedInvoiceNo = payload.orderId.startsWith('INV') ? payload.orderId : `INV-${payload.orderId}`;
     const isCredit = payload.paymentMode === 'CREDIT';
     const isGst = Boolean(payload.isGst || (payload.gstAmount && payload.gstAmount > 0));
@@ -1819,16 +1819,40 @@ export const dbStore = {
             duplicate: Boolean((conv as any).duplicate),
             alreadyConverted: Boolean((conv as any).already_converted),
             quotationNo: (conv as any).quotation?.quotation_no || undefined,
+            // The updated conversion function counts the coupon itself (once, in the same transaction).
+            couponRecorded: 'coupon' in (conv as any),
           };
         }
 
         // Bill + lines + stock in ONE database transaction: retry-safe by invoice number,
         // row-locked so two counters can never oversell, and nothing is deducted if any part fails.
-        const { data: sale, error: saleErr } = await supabase.rpc('rnr_record_sale', {
-          p_order: orderRow,
-          p_items: structuredItems,
-          p_actor: payload.actor || null,
-        });
+        // With a coupon: bill + stock + coupon use (checked again, counted once) in the same transaction.
+        let sale: any = null;
+        let saleErr: any = null;
+        let couponRecorded = false;
+        if (orderRow.coupon_code) {
+          const r = await supabase.rpc('rnr_record_sale_with_coupon', {
+            p_order: orderRow,
+            p_items: structuredItems,
+            p_actor: payload.actor || null,
+          });
+          sale = r.data;
+          saleErr = r.error;
+          couponRecorded = !saleErr && Boolean(sale);
+          if (saleErr && (saleErr.code === 'PGRST202' || /could not find the function/i.test(String(saleErr.message || '')))) {
+            sale = null; // database not updated yet: the plain sale below, coupon counted afterwards
+            saleErr = null;
+          }
+        }
+        if (!sale && !saleErr) {
+          const r = await supabase.rpc('rnr_record_sale', {
+            p_order: orderRow,
+            p_items: structuredItems,
+            p_actor: payload.actor || null,
+          });
+          sale = r.data;
+          saleErr = r.error;
+        }
         if (!saleErr && sale) {
           const saved = (sale as any).order || {};
           return {
@@ -1836,7 +1860,11 @@ export const dbStore = {
             id: saved.id,
             invoiceNo: saved.invoice_no || formattedInvoiceNo,
             duplicate: Boolean((sale as any).duplicate),
+            couponRecorded,
           };
+        }
+        if (saleErr && /COUPON_INVALID/.test(String(saleErr.message || ''))) {
+          throw new SaleError(String(saleErr.message).replace(/^.*COUPON_INVALID:\s*/, 'Coupon not applied: '));
         }
         if (saleErr && !isMissingInventorySchema(saleErr)) {
           throw new SaleError(friendlyStockError(saleErr));

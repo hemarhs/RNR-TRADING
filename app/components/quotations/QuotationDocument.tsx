@@ -35,7 +35,8 @@ export default function QuotationDocument({ quotation: q }: { quotation: Quotati
   // Totals come from the saved quotation (worked out by the database); the line maths is shown per line.
   const t = quotationTotals(q);
   const subtotal = q.subtotal || t.subtotal;
-  const discount = q.discount_amount;
+  const coupon = Number(q.coupon_discount) || 0;
+  const discount = Math.max(0, Math.round((q.discount_amount - coupon) * 100) / 100); // manual part only
   const gst = q.gst_amount;
   const half = Math.floor(Math.round(gst * 100) / 2) / 100;
   const status = quotationDisplayStatus(q);
@@ -172,6 +173,12 @@ export default function QuotationDocument({ quotation: q }: { quotation: Quotati
             <div className="flex justify-between py-0.5">
               <span className="text-zinc-700">Discount{q.discount_type === "PERCENT" ? ` (${q.discount_value}%)` : ""}</span>
               <span className="font-mono font-semibold">-{money(discount)}</span>
+            </div>
+          )}
+          {coupon > 0 && (
+            <div className="flex justify-between py-0.5">
+              <span className="text-zinc-700">Coupon {q.coupon_code}{q.coupon_percentage ? ` (${q.coupon_percentage}%)` : ""}</span>
+              <span className="font-mono font-semibold">-{money(coupon)}</span>
             </div>
           )}
           {q.is_gst && gst > 0 && (

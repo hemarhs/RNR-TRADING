@@ -393,9 +393,9 @@ export default function CatalogPicker({
 
   return (
     <div className="fixed inset-0 z-[350] flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4" role="dialog" aria-modal="true" aria-label="Catalog">
-      {/* Large window: the list scrolls on its own; the selection has its own panel (beside the list on wide screens,
-          under it on phones) that scrolls separately, so picking many items never pushes the list off screen. */}
-      <div className="flex h-[94dvh] sm:h-[88dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl bg-white shadow-2xl">
+      {/* Compact window, one column: products on top (own scroll), selected items at the bottom (own scroll),
+          then the add button. Never a side column. */}
+      <div className="flex h-[92dvh] sm:h-[min(82dvh,760px)] w-full max-w-3xl flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl bg-white shadow-2xl">
         <div className="flex items-start justify-between gap-3 border-b border-black/10 px-4 py-3">
           <div>
             <p className="text-[10px] font-black uppercase tracking-[0.2em] text-[#0D47A1]">Billing</p>
@@ -410,42 +410,51 @@ export default function CatalogPicker({
         {searchBar}
 
 
-        <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+        <div className="flex min-h-0 flex-1 flex-col">
         {listEl}
 
         {hideSummary ? null : (
-        /* Selection summary: its own scroll area, fixed at the side (wide screens) or bottom (phones) */
-        <div className="flex max-h-[38dvh] shrink-0 flex-col border-t border-black/10 bg-[#F7FAFF] px-4 py-3 lg:max-h-none lg:w-[340px] lg:border-l lg:border-t-0">
+        /* Selected items: always at the bottom, with its own scroll area */
+        <div className="flex max-h-[40%] shrink-0 flex-col border-t-2 border-[#0D47A1]/20 bg-[#F7FAFF] px-4 py-2.5">
           <div className="flex shrink-0 items-center justify-between gap-2">
             <p className="text-[11px] font-black uppercase tracking-wider text-black">Selected Items: {selected.length}</p>
             <p className="text-sm font-black text-[#0D47A1]">{money(total)}</p>
           </div>
           {selected.length === 0 && (
-            <p className="mt-2 hidden text-[11px] font-semibold text-black/65 lg:block">Ticked items appear here.</p>
+            <p className="mt-1 text-[11px] font-semibold text-black/65">Ticked items appear here.</p>
           )}
           {selected.length > 0 && (
-            <ul className="mt-1.5 min-h-0 flex-1 space-y-0.5 overflow-y-auto overflow-x-hidden overscroll-contain pr-1">
+            <ul className="mt-1.5 min-h-0 flex-1 divide-y divide-black/5 overflow-y-auto overflow-x-hidden overscroll-contain rounded-lg border border-black/10 bg-white" aria-label="Selected items">
               {selected.map((p) => (
-                <li key={keyOf(p.entry, p.tier)} className="flex items-center justify-between gap-2 text-[11px] font-semibold text-black">
-                  <span className="min-w-0 truncate">
-                    {lineName(p)} {weighed(p) ? "(weigh on bill)" : `× ${p.qty}`}
+                <li key={keyOf(p.entry, p.tier)} className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs font-semibold text-black">
+                  <span className="min-w-0">
+                    <span className="block truncate font-black">{lineName(p)}</span>
+                    <span className="block text-[10px] font-bold text-[#0D47A1]">{weighed(p) ? "Weight is typed on the bill" : `${money(linePrice(p))} each`}</span>
                   </span>
                   <span className="flex shrink-0 items-center gap-2">
-                    {!weighed(p) && <span className="font-black">{money(linePrice(p) * p.qty)}</span>}
+                    {!weighed(p) && (
+                      <QtyCounter
+                        value={p.qty}
+                        max={limitToStock ? maxCount(p.entry, p.tier) : null}
+                        label={`Selected quantity of ${lineName(p)}`}
+                        onChange={(n) => setQty(p.entry, p.tier, n)}
+                      />
+                    )}
+                    {!weighed(p) && <span className="w-20 text-right font-mono font-black">{money(linePrice(p) * p.qty)}</span>}
                     <button
                       type="button"
                       onClick={() => toggle(p.entry, p.tier)}
                       aria-label={`Remove ${lineName(p)}`}
-                      className="rounded p-0.5 text-black/65 hover:bg-black/5 hover:text-black cursor-pointer"
+                      className="rounded p-1 text-black/65 hover:bg-[#FEE2E2] hover:text-[#DC2626] cursor-pointer"
                     >
-                      <X className="h-3 w-3" />
+                      <X className="h-3.5 w-3.5" />
                     </button>
                   </span>
                 </li>
               ))}
             </ul>
           )}
-          <div className="mt-2.5 flex shrink-0 flex-wrap items-center justify-end gap-2 lg:mt-auto lg:pt-3">
+          <div className="mt-2 flex shrink-0 flex-wrap items-center justify-end gap-2">
             <button
               type="button"
               disabled={selected.length === 0}
