@@ -148,6 +148,8 @@ import { getCustomerProfile, saveCustomerBirthday } from "@/app/pos/birthdayActi
 import InvoiceModal from "@/app/components/InvoiceModal";
 import PrintSettingsModal from "@/app/components/PrintSettingsModal";
 import { checkCoupon, adjustProductStock, fetchQuotations } from "@/app/pos/actions";
+import CouponSelect from "@/app/components/billing/CouponSelect";
+import { couponDiscountOn } from "@/lib/coupons";
 import { BRAND_EN, BRAND_ADDRESS, BRAND_PHONE_DISPLAY, BRAND_LOGO, DEFAULT_SHOP_PROFILE } from "@/lib/brand";
 import { calculateTaxAndTotals, formatINR } from "@/lib/money";
 import { buildCustomerMessage } from "@/lib/invoiceMessage";
@@ -550,7 +552,7 @@ export default function POSBilling() {
   const [adjustVariantId, setAdjustVariantId] = useState<string | null>(null);
   const [showStockAlertSettings, setShowStockAlertSettings] = useState(false);
   const [couponCodeInput, setCouponCodeInput] = useState<string>("");
-  const [appliedCoupon, setAppliedCoupon] = useState<{ code: string; percentage: number; discountAmount: number } | null>(null);
+  const [appliedCoupon, setAppliedCoupon] = useState<{ code: string; percentage: number; discountAmount: number; minOrder?: number } | null>(null);
   const [couponValidationMessage, setCouponValidationMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [isValidatingCoupon, setIsValidatingCoupon] = useState<boolean>(false);
   const [alarmDismissed, setAlarmDismissed] = useState<boolean>(false);
@@ -1747,34 +1749,54 @@ export default function POSBilling() {
   const sgstAmount = currentBillTotals.sgst;
   const grandTotal = currentBillTotals.grandTotal;
 
-  const handleApplyCoupon = async () => {
-    if (!couponCodeInput.trim()) return;
+  /** Checks the coupon on the server against its own settings and applies it; returns the reason if it can't be used. */
+  const handleApplyCoupon = async (rawCode?: string): Promise<string | null> => {
+    const code = (rawCode ?? couponCodeInput).trim();
+    if (!code) return "Choose or type a coupon code.";
     setIsValidatingCoupon(true);
     setCouponValidationMessage(null);
     try {
-      const res = await checkCoupon(couponCodeInput.trim(), subtotal, customerPhone);
+      const res = await checkCoupon(code, subtotal, customerPhone);
       if (res && res.data) {
         setAppliedCoupon({
           code: res.data.code,
           percentage: res.data.percentage,
           discountAmount: res.data.discount,
+          minOrder: res.data.minOrder,
         });
         setCouponValidationMessage({
           type: 'success',
-          text: `Applied ${res.data.percentage}% off (-₹${res.data.discount.toFixed(2)})`,
+          text: `${res.data.code} applied: ${res.data.percentage}% off (-₹${res.data.discount.toFixed(2)})`,
         });
-      } else {
-        setCouponValidationMessage({
-          type: 'error',
-          text: res?.error || 'Invalid or expired coupon',
-        });
+        return null;
       }
+      const why = res?.error || 'This coupon cannot be used.';
+      setCouponValidationMessage({ type: 'error', text: why });
+      return why;
     } catch (err: any) {
-      setCouponValidationMessage({ type: 'error', text: err?.message || 'Error validating coupon' });
+      const why = err?.message || 'Error validating coupon';
+      setCouponValidationMessage({ type: 'error', text: why });
+      return why;
     } finally {
       setIsValidatingCoupon(false);
     }
   };
+
+  // The coupon follows the bill: its discount is worked out again whenever the items change, and it is
+  // taken off (with a message) if the bill drops below the coupon's minimum order.
+  useEffect(() => {
+    if (!appliedCoupon) return;
+    if ((appliedCoupon.minOrder || 0) > 0 && subtotal < (appliedCoupon.minOrder || 0)) {
+      setAppliedCoupon(null);
+      setCouponValidationMessage({
+        type: 'error',
+        text: `${appliedCoupon.code} was removed: it needs a minimum order of ₹${(appliedCoupon.minOrder || 0).toFixed(2)}.`,
+      });
+      return;
+    }
+    const d = couponDiscountOn(subtotal, appliedCoupon.percentage);
+    if (Math.abs(d - appliedCoupon.discountAmount) > 0.001) setAppliedCoupon({ ...appliedCoupon, discountAmount: d });
+  }, [subtotal, appliedCoupon]);
 
   const handleRemoveCoupon = () => {
     setAppliedCoupon(null);
@@ -3877,6 +3899,9 @@ export default function POSBilling() {
         tax_mode: taxMode,
         discount_type: discountType === "percent" ? "PERCENT" : "FIXED",
         discount_value: Number(discountValue) || 0,
+        // The coupon applied on the bill goes onto the quotation (not counted as used until it is invoiced).
+        coupon_code: appliedCoupon?.code || null,
+        coupon_percentage: appliedCoupon?.percentage || 0,
         items: lines.map((i) => ({
           product_id: i.product_id || null,
           stock_item_id: i.stock_item_id || null,
@@ -3915,6 +3940,8 @@ export default function POSBilling() {
         tax_mode: q.tax_mode,
         discount_type: q.discount_type,
         discount_value: q.discount_value,
+        coupon_code: q.coupon_code || null,
+        coupon_percentage: q.coupon_percentage || 0,
         notes: q.notes || "",
         items: q.items.map((l) => ({ ...l })),
       },
@@ -3984,7 +4011,23 @@ export default function POSBilling() {
     setDiscountValue(q.discount_value);
     setDeliveryFee(0);
     setAppliedCoupon(null);
+    setCouponValidationMessage(null);
     setSelectedCoupon("none");
+    if (q.coupon_code) {
+      // The quotation's coupon is checked again now (expiry, usage limit...). It is never applied silently:
+      // if it can't be used, the cashier sees why and can pick another coupon or bill without one.
+      const code = q.coupon_code;
+      void checkCoupon(code, q.subtotal, q.phone).then((res) => {
+        if (res?.data) {
+          setAppliedCoupon({ code: res.data.code, percentage: res.data.percentage, discountAmount: res.data.discount, minOrder: res.data.minOrder });
+          setCouponValidationMessage({ type: "success", text: `${res.data.code} from ${q.quotation_no} applied: ${res.data.percentage}% off (-₹${res.data.discount.toFixed(2)})` });
+        } else {
+          const why = res?.error || "This coupon cannot be used.";
+          setCouponValidationMessage({ type: "error", text: `${code} from ${q.quotation_no} can't be used now: ${why} Choose another coupon or continue without it.` });
+          toast.error(`${code} can't be used now: ${why}`);
+        }
+      });
+    }
     setPaymentMode("CASH");
     setCashReceived(0);
     setSplitCash(0);
@@ -5967,42 +6010,13 @@ export default function POSBilling() {
                             <span className="text-shop font-black">{appliedCoupon.code} applied</span>
                           )}
                         </label>
-                        {appliedCoupon ? (
-                          <div className="flex items-center justify-between p-2 rounded-lg bg-white border border-[#64B5F6]/30 text-xs">
-                            <span className="font-bold text-shop">{appliedCoupon.code} ({appliedCoupon.percentage}% off)</span>
-                            <div className="flex items-center gap-2">
-                              <span className="font-black text-[#111111]">-₹{appliedCoupon.discountAmount.toFixed(2)}</span>
-                              <button
-                                type="button"
-                                onClick={handleRemoveCoupon}
-                                className="text-gray-500 hover:text-red-600 font-bold px-1.5 py-0.5 rounded cursor-pointer"
-                              >
-                                ✕
-                              </button>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="flex gap-2">
-                            <input
-                              type="text"
-                              value={couponCodeInput}
-                              onChange={(e) => {
-                                setCouponCodeInput(e.target.value.toUpperCase());
-                                setCouponValidationMessage(null);
-                              }}
-                              placeholder="e.g. WELCOME10"
-                              className="flex-1 min-w-0 uppercase font-bold tracking-wider bg-white border border-black/10 rounded-lg px-3 py-2 text-xs text-[#000000] placeholder:text-gray-500 focus:outline-none focus:border-[#64B5F6]"
-                            />
-                            <button
-                              type="button"
-                              onClick={handleApplyCoupon}
-                              disabled={isValidatingCoupon || !couponCodeInput.trim()}
-                              className="shrink-0 px-3.5 py-2 rounded-lg bg-[#0D47A1] text-white text-xs font-bold uppercase tracking-wider hover:brightness-95 disabled:opacity-50 transition-all cursor-pointer"
-                            >
-                              {isValidatingCoupon ? "..." : "Apply"}
-                            </button>
-                          </div>
-                        )}
+                        <CouponSelect
+                          subtotal={subtotal}
+                          phone={customerPhone}
+                          applied={appliedCoupon ? { code: appliedCoupon.code, percentage: appliedCoupon.percentage, discount: appliedCoupon.discountAmount } : null}
+                          onApply={handleApplyCoupon}
+                          onRemove={handleRemoveCoupon}
+                        />
                         {couponValidationMessage && (
                           <p className={`text-[10px] font-bold mt-1 ${couponValidationMessage.type === 'success' ? 'text-emerald-600' : 'text-red-600'}`}>
                             {couponValidationMessage.text}

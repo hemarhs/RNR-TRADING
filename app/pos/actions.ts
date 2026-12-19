@@ -371,8 +371,9 @@ export async function submitOrder(payload: {
       payload = { ...payload, actor: role };
     }
     const result = await dbStore.submitOrder(payload);
-    // A retried bill that was already saved must not count the coupon twice.
-    if (!result.duplicate) await recordCouponUse(payload.couponCode);
+    // A retried bill that was already saved must not count the coupon twice. With the updated
+    // database the sale itself counted the coupon (once, same transaction); older databases count it here.
+    if (!result.duplicate && !result.couponRecorded) await recordCouponUse(payload.couponCode);
     return result;
   } catch (e) {
     console.error('submitOrder failed:', e);
@@ -483,6 +484,12 @@ export async function createAdvanceOrder(payload: {
     image_url?: string | null;
   }[];
 }): Promise<{ advanceOrderId: string }> {
+  if (payload.couponCode) {
+    // Checked on the server too, so an expired or used-up coupon cannot slip through from the browser.
+    const subtotal = (payload.items || []).reduce((n: number, i: any) => n + (Number(i.price) || 0) * (Number(i.qty ?? i.quantity) || 0), 0);
+    const check = await validateCoupon(payload.couponCode, Number((payload as any).subtotal) || subtotal, (payload as any).customerPhone || undefined);
+    if (!check.data) throw new Error(`Coupon not applied: ${check.error}`);
+  }
   const result = await dbStore.createAdvanceOrder(payload);
   await recordCouponUse(payload.couponCode);
   return result;
@@ -574,7 +581,9 @@ async function recordCouponUse(code?: string | null) {
     const { data } = await supabase.from('coupons').select('id, usage_count').ilike('code', clean).limit(1);
     const row = data?.[0];
     if (!row) return;
-    await supabase.from('coupons').update({ usage_count: Number(row.usage_count || 0) + 1 }).eq('id', row.id);
+    // Only if nobody else counted a use in between (no lost or doubled counts).
+    const before = Number(row.usage_count || 0);
+    await supabase.from('coupons').update({ usage_count: before + 1 }).eq('id', row.id).eq('usage_count', before);
   } catch (err) {
     console.error('Failed to record coupon use:', err);
   }
