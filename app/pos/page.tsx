@@ -902,10 +902,17 @@ export default function POSBilling() {
     if (e) e.preventDefault();
     let result: Awaited<ReturnType<typeof verifyPasscode>> | null = null;
     try {
-      result = await verifyPasscode(passcode);
+      const res = await fetch("/api/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ passcode }),
+        cache: "no-store",
+      });
+      if (!res.ok) throw new Error(`Login request failed (${res.status})`);
+      result = (await res.json()) as Awaited<ReturnType<typeof verifyPasscode>>;
     } catch (err) {
-      // Usually a page left open from before an update: its login call no longer matches the
-      // server. Reload once to fetch the new version; if that already happened, say so.
+      // Network trouble, or a page left open from before an update. Reload once to get the
+      // current version; if that already happened, say so.
       console.error("Login call failed:", err);
       if (!sessionStorage.getItem("pos_login_reloaded")) {
         sessionStorage.setItem("pos_login_reloaded", "1");
