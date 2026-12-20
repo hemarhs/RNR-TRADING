@@ -5817,8 +5817,28 @@ export default function POSBilling() {
                     Quick Invoice generator &amp; database synced checkout
                   </p>
                 </div>
-                {/* English / தமிழ்: billing labels only; nothing typed or saved changes */}
-                <LangToggle lang={billingLang} onChange={setBillingLang} />
+                <div className="flex flex-wrap items-center justify-end gap-3">
+                  {/* Invoice number of THIS bill, shown before saving (preview: the number is only taken when the sale is saved) */}
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    title="Preview: the number is given when the sale is saved, so it moves on if another counter saves a bill first."
+                    className="rounded-xl border border-[#0D47A1]/30 bg-[#EAF3FF] px-4 py-2 text-right"
+                  >
+                    <p className="text-[9px] font-black uppercase tracking-[0.18em] text-[#0A3780]">
+                      {convertingQuotation ? `Invoice no. · from ${convertingQuotation.quotation_no}` : "Invoice no."}
+                      {saleType === "WHOLESALE" ? <span className="ml-2 rounded bg-[#EDE7F6] px-1.5 py-px text-[9px] font-black text-[#4527A0]">Wholesale</span> : null}
+                    </p>
+                    <p className="font-mono text-lg font-black leading-tight text-[#0A3780]">
+                      {nextInvoicePreview || `INV-${new Date().getFullYear()}-······`}
+                    </p>
+                    <p className="text-[9px] font-bold text-black/65">
+                      {nextInvoicePreview ? "Given when the sale is saved" : "Number appears after the database update"}
+                    </p>
+                  </div>
+                  {/* English / தமிழ்: billing labels only; nothing typed or saved changes */}
+                  <LangToggle lang={billingLang} onChange={setBillingLang} />
+                </div>
               </div>
 
               {convertingQuotation && (
@@ -6252,12 +6272,6 @@ export default function POSBilling() {
                       {isOnline ? "ONLINE ORDER" : "OFFLINE (POS)"}
                     </span>
                   </div>
-                  {nextInvoicePreview && !convertingQuotation ? (
-                    <p className="px-4 sm:px-6 pt-2 text-[10px] font-bold text-black/70" title="Preview only: the number is given when the sale is saved, so it can change if another bill is saved first.">
-                      Next invoice (preview): <span className="font-mono font-black text-[#0A3780]">{nextInvoicePreview}</span>
-                      {saleType === "WHOLESALE" ? <span className="ml-2 rounded bg-[#EDE7F6] px-1.5 py-px text-[9px] font-black uppercase tracking-wider text-[#4527A0]">Wholesale</span> : null}
-                    </p>
-                  ) : null}
 
                   <div className="p-4 sm:p-6 space-y-5">
                     {/* Customer Details Box */}
