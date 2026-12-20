@@ -4,6 +4,7 @@
 // Tables / functions: supabase_migrations/2026-12-18_quotations.sql.
 import { calculateBillTotals } from './orderTotals';
 import { addDaysIsoDate, todayIST } from './istDate';
+import { normalizeSaleType, normalizeTaxMode, type SaleType, type TaxMode } from './gst';
 
 export type QuotationStatus = 'OPEN' | 'CONVERTED' | 'CANCELLED';
 
@@ -21,6 +22,13 @@ export type QuotationLine = {
   rate: number;
   line_total?: number;
   image_url?: string | null;
+  /** This line's GST (carried from Billing). */
+  gst_rate?: number | null;
+  tax_mode?: TaxMode | null;
+  hsn_code?: string | null;
+  price_type?: SaleType | null;
+  taxable_amount?: number | null;
+  gst_amount?: number | null;
 };
 
 export type Quotation = {
@@ -47,6 +55,9 @@ export type Quotation = {
   coupon_code?: string | null;
   coupon_percentage?: number;
   coupon_discount?: number;
+  /** RETAIL / WHOLESALE price list the quotation was made with. */
+  sale_type: SaleType;
+  delivery_charge: number;
   notes?: string | null;
   converted_order_id?: string | null;
   converted_invoice_no?: string | null;
@@ -72,6 +83,8 @@ export type QuotationInput = {
   discount_value: number;
   coupon_code?: string | null;
   coupon_percentage?: number;
+  sale_type?: SaleType;
+  delivery_charge?: number;
   notes?: string | null;
   items: QuotationLine[];
 };
@@ -109,6 +122,8 @@ export function quotationFromRow(row: any, lines: any[] = []): Quotation {
     coupon_code: row.coupon_code || null,
     coupon_percentage: num(row.coupon_percentage),
     coupon_discount: num(row.coupon_discount),
+    sale_type: normalizeSaleType(row.sale_type),
+    delivery_charge: num(row.delivery_charge),
     notes: row.notes || null,
     converted_order_id: row.converted_order_id || null,
     converted_invoice_no: row.converted_invoice_no || null,
@@ -131,23 +146,27 @@ export function quotationFromRow(row: any, lines: any[] = []): Quotation {
         rate: num(l.rate),
         line_total: num(l.line_total),
         image_url: l.image_url || null,
+        // Quotations saved before item GST carry the old whole-quotation GST on every line.
+        gst_rate: l.gst_rate !== null && l.gst_rate !== undefined && l.gst_rate !== '' ? num(l.gst_rate) : row.is_gst ? num(row.gst_percentage) : 0,
+        tax_mode: normalizeTaxMode(l.tax_mode || row.tax_mode, 'exclusive'),
+        hsn_code: l.hsn_code || null,
+        price_type: l.price_type ? normalizeSaleType(l.price_type) : normalizeSaleType(row.sale_type),
+        taxable_amount: l.taxable_amount != null ? num(l.taxable_amount) : null,
+        gst_amount: l.gst_amount != null ? num(l.gst_amount) : null,
       })),
   };
 }
 
-/** Totals for the preview, with the same rules the billing panel and the database use. */
-export function quotationTotals(q: Pick<QuotationInput, 'items' | 'is_gst' | 'gst_percentage' | 'tax_mode' | 'discount_type' | 'discount_value' | 'coupon_code' | 'coupon_percentage'>) {
+/** Totals for the preview, with the same item-GST rules the billing panel and the database use. */
+export function quotationTotals(q: Pick<QuotationInput, 'items' | 'discount_type' | 'discount_value' | 'coupon_code' | 'coupon_percentage' | 'delivery_charge'>) {
   const sub = Math.round(q.items.reduce((n, l) => n + num(l.rate) * num(l.quantity), 0) * 100) / 100;
   const coupon = q.coupon_code ? Math.round(sub * num(q.coupon_percentage)) / 100 : 0;
   return calculateBillTotals({
-    items: q.items.map((l) => ({ price: num(l.rate), qty: num(l.quantity) })),
+    items: q.items.map((l) => ({ price: num(l.rate), qty: num(l.quantity), gst_rate: num(l.gst_rate), tax_mode: normalizeTaxMode(l.tax_mode, 'exclusive') })),
     discountType: q.discount_type,
     discountValue: num(q.discount_value),
     couponDiscount: coupon,
-    isGst: q.is_gst,
-    gstPercentage: q.is_gst ? num(q.gst_percentage) : 0,
-    taxMode: q.tax_mode,
-    deliveryFee: 0,
+    deliveryFee: num(q.delivery_charge),
   });
 }
 
@@ -175,7 +194,7 @@ export function friendlyQuotationError(err: unknown): string {
   if (/quotation_items|quotations|rnr_save_quotation|rnr_convert_quotation|schema cache/i.test(msg) && /not find|does not exist|schema cache/i.test(msg)) {
     return 'Quotations need a database update: run supabase_migrations/2026-12-18_quotations.sql in Supabase, then try again.';
   }
-  const m = /(INVALID_QUOTATION|QUOTATION_LOCKED|INSUFFICIENT_STOCK|INVALID_SALE|COUPON_INVALID):\s*([\s\S]*)$/.exec(msg);
+  const m = /(INVALID_QUOTATION|QUOTATION_LOCKED|INSUFFICIENT_STOCK|INVALID_SALE|INVALID_TOTALS|COUPON_INVALID):\s*([\s\S]*)$/.exec(msg);
   if (m) return m[1] === 'INSUFFICIENT_STOCK' ? `Not enough stock: ${m[2]}` : m[1] === 'COUPON_INVALID' ? `Coupon not applied: ${m[2]}` : m[2];
   return msg || 'The quotation could not be saved. Please try again.';
 }
@@ -200,4 +219,78 @@ export function buildQuotationMessage(q: Pick<Quotation, 'customer_name' | 'quot
     '',
     'This is a quotation, not a bill. Reply here to confirm your order.',
   ].join('\n');
+}
+
+/**
+ * A quotation in the shape the invoice printout reads, so it prints with the same design
+ * (thermal or A4) titled QUOTATION. Nothing here is a bill: no payment lines, no invoice number.
+ */
+export function quotationAsPrintOrder(q: Quotation) {
+  const t = quotationTotals(q);
+  return {
+    id: q.quotation_no,
+    invoice_no: q.quotation_no,
+    customer_name: q.customer_name,
+    customer_phone: q.phone,
+    phone: q.phone,
+    customer_address: q.address || null,
+    customer_gstin: q.customer_gstin || null,
+    sale_type: q.sale_type,
+    created_at: `${day(q.quotation_date)}T12:00:00+05:30`,
+    status: 'QUOTATION',
+    payment_mode: '',
+    items: q.items.map((l) => ({
+      snapshot_name: l.name,
+      description: l.description || null,
+      snapshot_price: num(l.rate),
+      quantity: num(l.quantity),
+      unit: l.unit || null,
+      sell_type: l.sell_type || null,
+      tier_qty_base: l.tier_qty_base ?? null,
+      image_url: l.image_url || null,
+      gst_rate: num(l.gst_rate),
+      tax_mode: normalizeTaxMode(l.tax_mode, 'exclusive'),
+      hsn_code: l.hsn_code || null,
+      price_type: l.price_type || q.sale_type,
+    })),
+    discount_type: q.discount_type,
+    discount_value: num(q.discount_value),
+    manualDiscount: t.manualDiscount,
+    couponDiscount: t.couponDiscount,
+    coupon_code: q.coupon_code || null,
+    delivery_charge: num(q.delivery_charge),
+    grand_total: t.grandTotal,
+    amount_paid: t.grandTotal,
+  };
+}
+
+export const QUOTATION_CSV_HEADER = [
+  'QT No', 'Customer', 'Mobile', 'GSTIN', 'Quotation Date', 'Valid Until', 'Retail/Wholesale', 'Coupon',
+  'Subtotal (₹)', 'Discount (₹)', 'Coupon Discount (₹)', 'GST (₹)', 'Delivery (₹)', 'Grand Total (₹)', 'Status', 'Converted Invoice',
+];
+
+/** One CSV row per quotation (the list as filtered on screen). Amounts are worked out the same way as on screen. */
+export function quotationCsvRows(list: Quotation[], today = new Date()): (string | number)[][] {
+  const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
+  return list.map((q) => {
+    const t = quotationTotals(q);
+    return [
+      q.quotation_no,
+      q.customer_name || '',
+      q.phone || '',
+      q.customer_gstin || '',
+      day(q.quotation_date),
+      day(q.valid_until),
+      normalizeSaleType(q.sale_type) === 'WHOLESALE' ? 'Wholesale' : 'Retail',
+      q.coupon_code || '',
+      r2(t.subtotal),
+      r2(t.manualDiscount),
+      r2(t.couponDiscount),
+      r2(t.gstAmount),
+      r2(t.deliveryFee),
+      r2(Number(q.grand_total) || t.grandTotal),
+      quotationDisplayStatus(q, today),
+      q.converted_invoice_no || '',
+    ];
+  });
 }

@@ -190,8 +190,8 @@ export default function StockMovements() {
   const exportMovements = () =>
     downloadCsv(
       `stock-movements-${today()}.csv`,
-      ['Date & Time', 'Product', 'Selling Type', 'Movement', 'Change', 'Stock Before → After', 'Reference', 'User', 'Note'],
-      visible.map(r => [fmtDateTime(r.created_at), r.product_name, r.kind, TYPE_META[r.type].label, r.changeLabel, r.levelLabel, r.reference_id, r.actor, r.note]),
+      ['Date & Time', 'Product', 'Selling Type', 'Movement', 'Retail/Wholesale', 'Change', 'Stock Before → After', 'Reference', 'User', 'Note'],
+      visible.map(r => [fmtDateTime(r.created_at), r.product_name, r.kind, TYPE_META[r.type].label, r.sale_type === 'WHOLESALE' ? 'Wholesale' : r.sale_type === 'RETAIL' ? 'Retail' : '', r.changeLabel, r.levelLabel, r.reference_id, r.actor, r.note]),
     );
 
   const cards = [
@@ -303,6 +303,12 @@ export default function StockMovements() {
                     <span className={`rounded-md border px-2 py-1 text-[10px] font-bold uppercase tracking-wider ${TYPE_META[r.type].cls}`}>
                       {TYPE_META[r.type].label}
                     </span>
+                    {r.sale_type && (r.type === 'SALE' || r.type === 'VOID') && (
+                      // Which price list the bill used; the stock itself is one shared pool.
+                      <span className={`ml-1.5 rounded px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider ${r.sale_type === 'WHOLESALE' ? 'bg-[#EDE7F6] text-[#4527A0]' : 'bg-[#EAF3FF] text-[#0A3780]'}`}>
+                        {r.sale_type === 'WHOLESALE' ? 'Wholesale' : 'Retail'}
+                      </span>
+                    )}
                   </td>
                   <td className={`whitespace-nowrap px-4 py-3 text-right font-black ${r.sign > 0 ? 'text-emerald-600' : r.sign < 0 ? 'text-red-600' : 'text-gray-500'}`}>
                     {r.changeLabel}

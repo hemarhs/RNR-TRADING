@@ -35,6 +35,10 @@ export interface OrderMeta {
   settle: SettlementInfo | null;
   /** How a UPI payment arrived (Counter QR, WhatsApp payment link, ...) */
   upiVia: string;
+  /** RETAIL / WHOLESALE ('' on bills made before 2026-12-20: those count as Retail). */
+  saleType: string;
+  /** Customer GSTIN typed on the bill ('' when none). */
+  gstin: string;
 }
 
 function parseDetails(raw: any): Record<string, any> {
@@ -71,6 +75,8 @@ export function readOrderMeta(row: any): OrderMeta {
     advanceGpay: num(d.advance_gpay) ?? 0,
     taxMode: String(d.tax_mode || '').toLowerCase(),
     upiVia: String(d.upi_via || ''),
+    saleType: String(row?.sale_type || d.sale_type || '').toUpperCase(),
+    gstin: String(row?.customer_gstin || d.customer_gstin || ''),
     settle: s
       ? {
           mode: (String(s.mode || 'CASH').toUpperCase() as SettleMode),
@@ -97,6 +103,8 @@ export function buildSplitDetails(input: {
   taxMode?: string;
   settle?: SettlementInfo;
   upiVia?: string;
+  saleType?: string | null;
+  gstin?: string | null;
 }): Record<string, any> {
   const base = { ...parseDetails(input.existing) };
   if (input.cash !== undefined) base.cash = Number(input.cash) || 0;
@@ -111,6 +119,8 @@ export function buildSplitDetails(input: {
   if (input.taxMode) base.tax_mode = String(input.taxMode).toLowerCase();
   if (input.settle) base.settle = input.settle;
   if (input.upiVia) base.upi_via = String(input.upiVia);
+  if (input.saleType) base.sale_type = String(input.saleType).toUpperCase();
+  if (input.gstin) base.customer_gstin = String(input.gstin).toUpperCase();
   return base;
 }
 
@@ -132,6 +142,8 @@ export function metaToOrderFields(row: any) {
     advance_cash: m.advanceCash,
     advance_gpay: m.advanceGpay,
     upi_via: m.upiVia || null,
+    sale_type: m.saleType === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL',
+    customer_gstin: m.gstin || null,
   };
   if (m.taxMode) {
     out.tax_mode = m.taxMode;

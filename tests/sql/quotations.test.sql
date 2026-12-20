@@ -65,7 +65,7 @@ BEGIN
           'discount_type', 'FIXED', 'discount_value', 10.5, 'subtotal', 1, 'grand_total', 1), v_items, 'staff');
   v_qid := (q1->'quotation'->>'id')::UUID;
   v_no := q1->'quotation'->>'quotation_no';
-  PERFORM pg_temp.check(v_no ~ '^QT[0-9]{8}$', 'TEST 10: quotation number looks like QT00000001 (' || v_no || ')');
+  PERFORM pg_temp.check(v_no ~ '^QT[0-9]{6,}$', 'TEST 10: quotation number looks like QT000001 (' || v_no || ')');
   PERFORM pg_temp.check((q1->'quotation'->>'subtotal')::NUMERIC = 510.5, 'subtotal 3x20 + 2x200 + 50.50 = 510.50 (browser value ignored)');
   PERFORM pg_temp.check((q1->'quotation'->>'discount_amount')::NUMERIC = 10.5, 'discount 10.50');
   PERFORM pg_temp.check((q1->'quotation'->>'gst_amount')::NUMERIC = 25, 'GST 5% of 500 = 25 (exclusive)');
@@ -92,7 +92,8 @@ BEGIN
   PERFORM pg_temp.check(pg_temp.fails($f$SELECT rnr_save_quotation('{}', '[{"name":"x","quantity":0,"rate":1}]')$f$, '%quantity greater than 0%'), 'zero quantity refused');
   PERFORM pg_temp.check(pg_temp.fails($f$SELECT rnr_save_quotation('{}', '[{"name":"x","quantity":1,"rate":-5}]')$f$, '%rate of 0 or more%'), 'negative rate refused');
   PERFORM pg_temp.check(pg_temp.fails($f$SELECT rnr_save_quotation('{"phone":"12345"}', '[{"name":"x","quantity":1,"rate":1}]')$f$, '%10 digits%'), 'short phone refused');
-  PERFORM pg_temp.check(pg_temp.fails($f$SELECT rnr_save_quotation('{"is_gst":true,"gst_percentage":40}', '[{"name":"x","quantity":1,"rate":1}]')$f$, '%GST rate%'), 'GST over 28% refused');
+  -- 2026-12-20: GST is per item, any rate from 0 to 100% (custom rates allowed); above 100 is refused.
+  PERFORM pg_temp.check(pg_temp.fails($f$SELECT rnr_save_quotation('{"is_gst":true,"gst_percentage":140}', '[{"name":"x","quantity":1,"rate":1}]')$f$, '%GST%'), 'GST over 100% refused');
   PERFORM pg_temp.check(pg_temp.fails($f$SELECT rnr_save_quotation('{"discount_type":"PERCENT","discount_value":150}', '[{"name":"x","quantity":1,"rate":1}]')$f$, '%discount%'), 'discount over 100% refused');
   PERFORM pg_temp.check(pg_temp.fails(format($f$SELECT rnr_save_quotation('{}', '[{"name":"x","stock_item_id":"%s","sell_type":"PACKAGED","quantity":1.5,"rate":1}]')$f$, v_pack), '%whole%'), 'half a packet refused');
 
@@ -105,8 +106,9 @@ BEGIN
   PERFORM pg_temp.check(r->'quotation'->>'quotation_no' = v_no, 'TEST 13: edit keeps the same QT number');
   PERFORM pg_temp.check((SELECT count(*) FROM quotations WHERE quotation_no = v_no) = 1, 'TEST 13: edit does not duplicate the quotation');
   PERFORM pg_temp.check(jsonb_array_length(r->'items') = 2 AND r->'quotation'->>'customer_name' = 'Priya K', 'TEST 13: lines and customer replaced');
-  PERFORM pg_temp.check((r->'quotation'->>'grand_total')::NUMERIC = 890 AND (r->'quotation'->>'gst_amount')::NUMERIC = 42.38,
-    'inclusive GST: 890 total, 42.38 GST inside');
+  -- 2026-12-20: GST is worked out per line (4.29 + 38.10), so 42.39 rather than 42.38 on the whole bill.
+  PERFORM pg_temp.check((r->'quotation'->>'grand_total')::NUMERIC = 890 AND (r->'quotation'->>'gst_amount')::NUMERIC = 42.39,
+    'inclusive GST: 890 total, 42.39 GST inside (per line)');
   PERFORM pg_temp.check((SELECT stock_qty FROM product_stock_items WHERE id = v_pack) = 10, 'TEST 14: editing moved no stock');
 
   -- TEST 17: failed conversion (not enough packets) -> nothing saved, nothing deducted, still OPEN

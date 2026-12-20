@@ -37,8 +37,6 @@ export default function QuotationDocument({ quotation: q }: { quotation: Quotati
   const subtotal = q.subtotal || t.subtotal;
   const coupon = Number(q.coupon_discount) || 0;
   const discount = Math.max(0, Math.round((q.discount_amount - coupon) * 100) / 100); // manual part only
-  const gst = q.gst_amount;
-  const half = Math.floor(Math.round(gst * 100) / 2) / 100;
   const status = quotationDisplayStatus(q);
 
   return (
@@ -71,6 +69,8 @@ export default function QuotationDocument({ quotation: q }: { quotation: Quotati
             <span className="text-right font-semibold">{fmtQuoteDate(q.quotation_date)}</span>
             <span className="text-zinc-600">Valid until</span>
             <span className="text-right font-semibold">{fmtQuoteDate(q.valid_until)}</span>
+            <span className="text-zinc-600">Type</span>
+            <span className="text-right font-semibold">{q.sale_type === "WHOLESALE" ? "Wholesale" : "Retail"}</span>
             {status !== "Open" && (
               <>
                 <span className="text-zinc-600">Status</span>
@@ -125,6 +125,11 @@ export default function QuotationDocument({ quotation: q }: { quotation: Quotati
                       <div className="min-w-0 break-words">
                         <p className="font-semibold text-black">{l.name}</p>
                         {l.description && <p className="text-[11px] text-zinc-600">{l.description}</p>}
+                        {(l.hsn_code || Number(l.gst_rate) > 0) && (
+                          <p className="text-[10px] text-zinc-600">
+                            {[l.hsn_code ? `HSN ${l.hsn_code}` : "", Number(l.gst_rate) > 0 ? `GST ${Number(l.gst_rate)}% ${l.tax_mode === "exclusive" ? "excl." : "incl."}` : ""].filter(Boolean).join(" · ")}
+                          </p>
+                        )}
                       </div>
                     </div>
                   </td>
@@ -161,7 +166,7 @@ export default function QuotationDocument({ quotation: q }: { quotation: Quotati
             <p className="font-semibold text-zinc-800">Terms</p>
             <p>• This is a quotation, not a tax invoice. Prices are valid until {fmtQuoteDate(q.valid_until)}.</p>
             <p>• Items are subject to availability on the day of purchase.</p>
-            {q.is_gst && <p>• GST shown at {q.gst_percentage}% ({q.tax_mode === "inclusive" ? "included in the prices" : "added to the prices"}).</p>}
+            {t.gstAmount > 0 && <p>• GST is shown per item (rate and whether it is included in the price).</p>}
           </div>
         </div>
         <div className="w-full shrink-0 rounded-xl border border-zinc-200 bg-[#F8FAFD] px-4 py-3 text-xs sm:w-[270px]">
@@ -181,21 +186,26 @@ export default function QuotationDocument({ quotation: q }: { quotation: Quotati
               <span className="font-mono font-semibold">-{money(coupon)}</span>
             </div>
           )}
-          {q.is_gst && gst > 0 && (
+          {t.gstAmount > 0 && (
             <>
               <div className="flex justify-between py-0.5">
-                <span className="text-zinc-700">Taxable value</span>
-                <span className="font-mono font-semibold">{money(q.taxable_amount)}</span>
+                <span className="text-zinc-700">{t.lineTaxMode === "exclusive" ? "GST (added)" : t.lineTaxMode === "mixed" ? "GST (per item)" : "GST (incl. in total)"}</span>
+                <span className="font-mono font-semibold">{money(t.gstAmount)}</span>
               </div>
-              <div className="flex justify-between py-0.5">
-                <span className="text-zinc-700">CGST @ {q.gst_percentage / 2}%</span>
-                <span className="font-mono font-semibold">{money(half)}</span>
-              </div>
-              <div className="flex justify-between py-0.5">
-                <span className="text-zinc-700">SGST @ {q.gst_percentage / 2}%</span>
-                <span className="font-mono font-semibold">{money(Math.round((gst - half) * 100) / 100)}</span>
-              </div>
+              {t.gstBreakdown.map((r) => (
+                <div key={r.rate} className="pl-2 text-[11px] text-zinc-600">
+                  <div className="flex justify-between"><span>Taxable value @ {r.rate}%</span><span className="font-mono">{money(r.taxable)}</span></div>
+                  <div className="flex justify-between"><span>CGST @ {r.rate / 2}%</span><span className="font-mono">{money(r.cgst)}</span></div>
+                  <div className="flex justify-between"><span>SGST @ {r.rate / 2}%</span><span className="font-mono">{money(r.sgst)}</span></div>
+                </div>
+              ))}
             </>
+          )}
+          {t.deliveryFee > 0 && (
+            <div className="flex justify-between py-0.5">
+              <span className="text-zinc-700">Delivery</span>
+              <span className="font-mono font-semibold">{money(t.deliveryFee)}</span>
+            </div>
           )}
           <div className="mt-1.5 flex justify-between border-t-2 border-[#0D47A1] pt-2 text-sm">
             <span className="font-black text-black">Grand Total</span>

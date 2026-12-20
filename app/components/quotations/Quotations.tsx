@@ -1,10 +1,12 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { ArrowRightLeft, ExternalLink, Eye, FileText, Loader2, MessageCircle, Pencil, Printer, RefreshCw, Search, X } from "lucide-react";
+import { ArrowRightLeft, Download, ExternalLink, Eye, FileText, Loader2, MessageCircle, Pencil, Printer, RefreshCw, Search, X } from "lucide-react";
+import { downloadCsv } from "@/lib/csv";
+import { todayIST } from "@/lib/istDate";
 import DateParts from "@/app/components/DateParts";
 import QuotationDocument from "./QuotationDocument";
-import { fmtQuoteDate, quotationDisplayStatus, type Quotation } from "@/lib/quotations";
+import { fmtQuoteDate, QUOTATION_CSV_HEADER, quotationCsvRows, quotationDisplayStatus, type Quotation } from "@/lib/quotations";
 
 const money = (n: number) => `₹${(Number(n) || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -166,6 +168,15 @@ export default function Quotations({
               <DateParts value={toDate} onChange={(v) => (setToDate(v), setPreset("custom"))} />
             </label>
           </div>
+          <button
+            type="button"
+            onClick={() => downloadCsv(`quotations-${todayIST()}.csv`, QUOTATION_CSV_HEADER, quotationCsvRows(list))}
+            disabled={list.length === 0}
+            title="Download the quotations shown (with the filters above) as a CSV file"
+            className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-black/10 bg-white px-3 text-[10px] font-black uppercase tracking-wider text-[#0A3780] hover:bg-[#EAF3FF] disabled:opacity-50 cursor-pointer"
+          >
+            <Download className="h-4 w-4" /> Export CSV ({list.length})
+          </button>
           <button type="button" onClick={onRefresh} title="Reload quotations" className="flex h-10 w-10 items-center justify-center rounded-xl border border-black/10 bg-white text-[#0A3780] hover:bg-[#EAF3FF] cursor-pointer">
             {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
           </button>
@@ -177,7 +188,7 @@ export default function Quotations({
           <span className="mb-1.5 block text-[9px] font-black uppercase tracking-wider text-black">Search QT No</span>
           <div className="relative">
             <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-black/65" />
-            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="e.g. QT00000001" className={`${input} pl-9`} />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="e.g. QT000001" className={`${input} pl-9`} />
           </div>
         </label>
         <label className="block">
@@ -219,6 +230,7 @@ export default function Quotations({
                   <th className="px-4 py-4">Customer</th>
                   <th className="px-4 py-4">Quotation Date</th>
                   <th className="px-4 py-4">Valid Until</th>
+                  <th className="px-4 py-4">Type</th>
                   <th className="px-4 py-4 text-right">Amount</th>
                   <th className="px-4 py-4">Status</th>
                   <th className="px-4 py-4 text-center">Actions</th>
@@ -237,6 +249,11 @@ export default function Quotations({
                       </td>
                       <td className="px-4 py-4 font-black text-black">{fmtQuoteDate(q.quotation_date)}</td>
                       <td className={`px-4 py-4 font-black ${st === "Expired" ? "text-amber-700" : "text-black"}`}>{fmtQuoteDate(q.valid_until)}</td>
+                      <td className="px-4 py-4">
+                        <span className={`rounded px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider ${q.sale_type === "WHOLESALE" ? "bg-[#EDE7F6] text-[#4527A0]" : "bg-[#EAF3FF] text-[#0A3780]"}`}>
+                          {q.sale_type === "WHOLESALE" ? "Wholesale" : "Retail"}
+                        </span>
+                      </td>
                       <td className="px-4 py-4 text-right text-sm font-black text-[#0D47A1]">{money(q.grand_total)}</td>
                       <td className="px-4 py-4">
                         <span className={`whitespace-nowrap rounded-md border px-2 py-0.5 text-[9px] font-black uppercase tracking-wider ${STATUS_CLS[st]}`}>{st}</span>

@@ -74,6 +74,8 @@ import {
 } from "lucide-react";
 import {
   verifyPasscode,
+  sessionRole,
+  previewNextInvoiceNo,
   setAdvanceDeliveryDate,
   advanceOrderIdExists,
   fetchProducts,
@@ -115,14 +117,14 @@ import { CreateBarcodeModal } from "@/app/components/barcode/CreateBarcodeModal"
 import CatalogPicker, { type PickedItem, type PickerEntry } from "@/app/components/billing/CatalogPicker";
 import Quotations, { QuotationViewModal } from "@/app/components/quotations/Quotations";
 import QuotationEditor from "@/app/components/quotations/QuotationEditor";
-import { QuotationPrinter } from "@/app/components/quotations/printQuotation";
 import { billTimestampIST, todayIST } from "@/lib/istDate";
 import LangToggle, { L, useUiLang } from "@/app/components/i18n/LangToggle";
-import { addDaysIso, buildQuotationMessage, isoToday, QUOTATION_VALID_DAYS, type Quotation, type QuotationInput } from "@/lib/quotations";
+import { addDaysIso, buildQuotationMessage, fmtQuoteDate, isoToday, quotationAsPrintOrder, QUOTATION_VALID_DAYS, type Quotation, type QuotationInput } from "@/lib/quotations";
 import { siteBaseUrl } from "@/lib/upi";
 import { whatsappUrl as waChatUrl } from "@/lib/whatsapp";
 import { cleanUpAfterSave, discardUnsavedUploads, imageUrlsOfItems, imageUrlsOfVariants, uploadsInFlight } from "@/lib/productImages";
-import SellingOptionsEditor, { draftFromVariants, draftToStockItems, emptyOptionsDraft, type OptionsDraft } from "@/app/components/inventory/SellingOptionsEditor";
+import { GST_PRESETS, MAX_GST_RATE, fmtRate, gstinProblem, lineTaxFields, parseGstRate, productTax, saleTypeLabel, type SaleType, type TaxMode } from "@/lib/gst";
+import SellingOptionsEditor, { draftFromVariants, draftGst, draftToStockItems, emptyOptionsDraft, type OptionsDraft } from "@/app/components/inventory/SellingOptionsEditor";
 import {
   cartRequirements,
   convert,
@@ -141,6 +143,8 @@ import {
   type SellType,
   type Unit,
 } from "@/lib/inventory";
+import LineGstControl from "@/app/components/billing/LineGstControl";
+import GstSummary from "@/app/components/billing/GstSummary";
 import { BarcodeScannerInput, type ScannedItemPayload } from "@/app/components/barcode/BarcodeScannerInput";
 import { BarcodeRedirectDialog } from "@/app/components/barcode/BarcodeRedirectDialog";
 import { useHardwareBarcodeScanner } from "@/lib/useHardwareBarcodeScanner";
@@ -234,7 +238,8 @@ type CatalogItem = {
   desc?: string;
   category?: string;
   price?: number;
-  gstRate?: number;
+  gstRate?: number | null; // the product's own GST %; null = not set (shop default)
+  gstMode?: "inclusive" | "exclusive" | null;
   hsnCode?: string;
   productId?: string;
   sku?: string;
@@ -261,6 +266,8 @@ type CatalogItem = {
   priceLabel?: string; // "₹700.00 / kg" / "₹80.00 / packet"
   pricingMode?: PricingMode; // LOOSE: FIXED = sold only in set quantities, each with its own price
   priceTiers?: PriceTier[]; // FIXED loose: the set quantities and their prices
+  priceType?: SaleType; // billing-only: which price list this entry's prices come from
+  wholesaleMissing?: boolean; // billing-only: Wholesale bill, but this option has no wholesale price (retail shown)
 };
 
 // Shared classes for the product form.
@@ -274,6 +281,26 @@ const custLabel = "flex h-4 items-center gap-2 text-[10px] font-bold text-[#0000
 const custBox =
   "w-full h-11 bg-white border border-black/15 hover:border-black/25 focus:border-[#64B5F6] rounded-lg px-4 text-[#000000] text-sm font-semibold focus:outline-none transition-colors placeholder:text-black/60 placeholder:font-normal shadow-sm";
 const WALK_IN_NAME = "Walk-in Customer";
+
+/** Item-level GST on a bill view: the GST total, then per rate its taxable value, CGST and SGST. */
+function gstRateLines(
+  bt: { gstAmount: number; lineTaxMode: "inclusive" | "exclusive" | "mixed" | null; gstBreakdown: { rate: number; taxable: number; cgst: number; sgst: number }[] },
+  render: (label: string, value: number) => React.ReactNode,
+): React.ReactNode {
+  const title = bt.lineTaxMode === "exclusive" ? "GST (added)" : bt.lineTaxMode === "mixed" ? "GST (per item)" : "GST (incl. in total)";
+  return (
+    <>
+      {render(title, bt.gstAmount)}
+      {bt.gstBreakdown.map((r) => (
+        <React.Fragment key={r.rate}>
+          {render(`Taxable value @ ${r.rate}%`, r.taxable)}
+          {render(`CGST @ ${r.rate / 2}%`, r.cgst)}
+          {render(`SGST @ ${r.rate / 2}%`, r.sgst)}
+        </React.Fragment>
+      ))}
+    </>
+  );
+}
 
 type OrderItem = {
   id: string;
@@ -290,6 +317,11 @@ type OrderItem = {
   price_tier_id?: string | null; // FIXED loose: the chosen set quantity (qty is then a count of it)
   tier_qty_base?: number | null; // FIXED loose: that quantity in mg / ml
   fixed_tiers?: PriceTier[]; // FIXED loose: the quantities the cashier can pick from (billing screen only)
+  gst_rate?: number | null; // this line's GST %, from the product (or the shop default); can be changed on the bill
+  tax_mode?: TaxMode; // whether `price` already includes GST
+  hsn_code?: string | null;
+  price_type?: SaleType; // the price list the line's price came from (Retail / Wholesale)
+  price_manual?: boolean; // the cashier typed this price: a Retail/Wholesale switch leaves it alone
 };
 
 type CompletedOrder = {
@@ -524,13 +556,18 @@ const SearchableItemInput = ({
   );
 };
 
-// A new bill number for a cart; reused while the same cart is retried so a sale is never saved twice.
-const newInvoiceId = () => `INV-${new Date().getFullYear()}-${Math.random().toString(36).substr(2, 5).toUpperCase()}`;
+// One reference per cart: reused while the same cart is retried so a sale is never saved twice.
+// The invoice number (INV-YYYY-000001) is given by the database only when the sale is saved.
+const newClientRef = () =>
+  typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? `POS:${crypto.randomUUID()}`
+    : `POS:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 
 export default function POSBilling() {
   const router = useRouter();
   const [isAuthorized, setIsAuthorized] = useState<boolean>(false);
-  const [role, setRole] = useState<"staff" | "admin" | null>(null);
+  const [role, setRole] = useState<"staff" | "admin" | "sales" | null>(null);
+  const isSales = role === "sales";
   const [passcode, setPasscode] = useState<string>("");
   const [passcodeError, setPasscodeError] = useState<string>("");
   const [showPasscode, setShowPasscode] = useState<boolean>(false);
@@ -635,10 +672,11 @@ export default function POSBilling() {
   // Split payment: cash + gpay portions (only used when paymentMode === "SPLIT")
   const [splitCash, setSplitCash] = useState<number>(0);
   const [splitGpay, setSplitGpay] = useState<number>(0);
-  const [applyGST, setApplyGST] = useState<boolean>(false);
-  const [gstPercentage, setGstPercentage] = useState<number>(18);
-  // Inclusive: GST is inside the price. Exclusive: GST is added on top. Saved with every bill.
-  const [taxMode, setTaxMode] = useState<"exclusive" | "inclusive">("inclusive");
+  // Retail / Wholesale: which price list the bill uses (saved with the bill). Default Retail.
+  const [saleType, setSaleType] = useState<SaleType>("RETAIL");
+  const [customerGstin, setCustomerGstin] = useState<string>("");
+  // The next invoice number, shown as a preview only; the real number is given when the sale is saved.
+  const [nextInvoicePreview, setNextInvoicePreview] = useState<string>("");
   const [activeInvoiceId, setActiveInvoiceId] = useState<string | null>(null);
   const [activeInvoiceData, setActiveInvoiceData] = useState<CompletedOrder | any | null>(null);
   const [completedBillData, setCompletedBillData] =
@@ -650,14 +688,15 @@ export default function POSBilling() {
     const apply = () => {
       const p = getPrefs();
       setShopPrefs(p);
-      setApplyGST(p.gstDefault);
-      setTaxMode(p.taxMode);
-      setGstPercentage(p.gstRate);
     };
     apply();
     window.addEventListener(PREFS_EVENT, apply);
     return () => window.removeEventListener(PREFS_EVENT, apply);
   }, []);
+  const shopTax = useMemo(
+    () => ({ gstOn: shopPrefs.gstDefault, rate: Number(shopPrefs.gstRate) || 0, mode: (shopPrefs.taxMode === "exclusive" ? "exclusive" : "inclusive") as TaxMode }),
+    [shopPrefs.gstDefault, shopPrefs.gstRate, shopPrefs.taxMode],
+  );
   const [printModalData, setPrintModalData] = useState<{ id: string, type: "invoice" | "advance" } | null>(null);
   const [printPrefs, setPrintPrefs] = useState<{ paper: "thermal" | "a4", size: "58" | "80" | "a4" | "a5" }>({ paper: "thermal", size: "80" });
 
@@ -684,7 +723,7 @@ export default function POSBilling() {
   >("revenue");
   // Which revenue dashboard is shown: all bills, GST invoices only, or non-GST bills only
   const [analyticsGstFilter, setAnalyticsGstFilter] = useState<
-    "all" | "gst" | "nongst"
+    "all" | "retail" | "wholesale" | "gst" | "nongst"
   >("all");
   const [analyticsSearchPhone, setAnalyticsSearchPhone] = useState("");
   const [productSearchQuery, setProductSearchQuery] = useState("");
@@ -820,17 +859,44 @@ export default function POSBilling() {
       sessionStorage.setItem("pos_authorized", "true");
       if (storedRole) {
         sessionStorage.setItem("pos_role", storedRole);
-        setRole(storedRole as "staff" | "admin");
-        if (storedRole === "staff") {
+        setRole(storedRole as "staff" | "admin" | "sales");
+        if (storedRole === "staff" || storedRole === "sales") {
           setActiveTab("billing");
         }
       } else {
         setRole("admin");
       }
       setIsAuthorized(true);
+      // The signed login cookie is the real role: a Sales login stays Sales whatever the browser storage says.
+      void sessionRole()
+        .then((r) => {
+          if (r === "sales") {
+            sessionStorage.setItem("pos_role", "sales");
+            setRole("sales");
+            setActiveTab("billing");
+          }
+        })
+        .catch(() => {});
     }
     setIsCheckingAuth(false);
   }, []);
+
+  // Next invoice number, shown as a preview only: the real number is given when the sale is saved.
+  const refreshInvoicePreview = React.useCallback(() => {
+    void previewNextInvoiceNo()
+      .then((n) => setNextInvoicePreview(n || ""))
+      .catch(() => setNextInvoicePreview(""));
+  }, []);
+  useEffect(() => {
+    if (isAuthorized && activeTab === "billing" && !completedBillData) refreshInvoicePreview();
+  }, [isAuthorized, activeTab, completedBillData, refreshInvoicePreview]);
+
+  // Sales login: the Billing panel only. Every other page is closed here and refused by the server.
+  useEffect(() => {
+    // Sales may only see Billing: snap back if any link or saved tab points elsewhere.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (role === "sales" && activeTab !== "billing") setActiveTab("billing");
+  }, [role, activeTab]);
 
   const handleVerifyPasscode = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -838,8 +904,8 @@ export default function POSBilling() {
     if (result && result.success) {
       sessionStorage.setItem("pos_authorized", "true");
       sessionStorage.setItem("pos_role", result.role || "admin");
-      setRole(result.role as "staff" | "admin");
-      if (result.role === "staff") {
+      setRole(result.role as "staff" | "admin" | "sales");
+      if (result.role === "staff" || result.role === "sales") {
         setActiveTab("billing");
       }
       setIsAuthorized(true);
@@ -870,7 +936,8 @@ export default function POSBilling() {
       desc: p.description || undefined,
       category: p.category || undefined,
       price: Number(p.selling_price) || 0,
-      gstRate: Number(p.gst_rate) || 0,
+      gstRate: p.gst_rate === null || p.gst_rate === undefined ? null : Number(p.gst_rate),
+      gstMode: p.gst_mode || null,
       hsnCode: p.hsn_code || undefined,
       sku: p.sku || undefined,
       barcode: p.barcode || undefined,
@@ -892,10 +959,11 @@ export default function POSBilling() {
     try {
       const [productsData, ordersData, expensesData, categoriesData, advanceData] = await Promise.all([
         fetchProducts(),
-        fetchOrders(),
-        fetchExpenses(),
+        // A Sales login can't read bills, expenses or advance orders (the server refuses): billing still loads.
+        fetchOrders().catch(() => [] as Awaited<ReturnType<typeof fetchOrders>>),
+        fetchExpenses().catch(() => [] as Awaited<ReturnType<typeof fetchExpenses>>),
         fetchCategories(),
-        fetchAdvanceOrders(),
+        fetchAdvanceOrders().catch(() => [] as Awaited<ReturnType<typeof fetchAdvanceOrders>>),
       ]);
       setAdvanceOrders(
         advanceData.map((a) => ({
@@ -944,6 +1012,7 @@ export default function POSBilling() {
               price_tier_id: i.price_tier_id ?? null,
               tier_qty_base: i.tier_qty_base ?? null,
               image_url: i.image_url ?? null,
+              ...lineTaxFields(i),
             })),
             subtotal: Number(o.subtotal) || 0,
             discount: Number(o.discount_amount) || 0,
@@ -1012,6 +1081,7 @@ export default function POSBilling() {
   const [newCatDesc, setNewCatDesc] = useState("");
   const [newCatCategory, setNewCatCategory] = useState<string>("");
   const [newCatNameTa, setNewCatNameTa] = useState<string>("");
+  const [newCatHsn, setNewCatHsn] = useState<string>("");
   // How the product is sold: Loose / Packaged / Both, with pricing + stock per selling option.
   const [optionsDraft, setOptionsDraft] = useState<OptionsDraft>(emptyOptionsDraft);
   const [newCatShowInBilling, setNewCatShowInBilling] = useState<boolean>(true);
@@ -1346,10 +1416,16 @@ export default function POSBilling() {
   );
 
   /** One billing entry per selling option: "Turmeric Powder – Loose", "Turmeric Powder – 100 g Packet". */
-  const billingEntryFor = (c: CatalogItem, v: ProductVariant): CatalogItem => {
+  const billingEntryFor = (c: CatalogItem, v: ProductVariant, st: SaleType = "RETAIL"): CatalogItem => {
     const sellType: SellType = v.sellType === "LOOSE" ? "LOOSE" : "PACKAGED";
-    const view = { sellType, unit: (v.unit || (sellType === "LOOSE" ? "kg" : "piece")) as Unit, packType: v.packType ?? null, stockBase: v.stockBase ?? v.stock, price: Number(v.price ?? c.price ?? 0) };
     const fixed = sellType === "LOOSE" && v.pricingMode === "FIXED" && (v.priceTiers?.length ?? 0) > 0;
+    // Wholesale bill: the option's wholesale prices. Inventory prices are only read, never changed here.
+    const wTiers = fixed ? (v.wholesaleTiers || []) : [];
+    const wPrice = Number(v.wholesalePrice) || 0;
+    const hasWholesale = !v.sellType ? false : fixed ? wTiers.length > 0 : wPrice > 0;
+    const useWholesale = st === "WHOLESALE" && hasWholesale;
+    const tiersForBill = fixed ? (useWholesale ? wTiers : v.priceTiers || []) : [];
+    const view = { sellType, unit: (v.unit || (sellType === "LOOSE" ? "kg" : "piece")) as Unit, packType: v.packType ?? null, stockBase: v.stockBase ?? v.stock, price: useWholesale && !fixed ? wPrice : Number(v.price ?? c.price ?? 0) };
     return {
       ...c,
       id: `${c.id}::${v.id}`,
@@ -1371,12 +1447,63 @@ export default function POSBilling() {
       priceLabel: !v.sellType
         ? undefined
         : fixed
-          ? fixedPriceSummary(v.priceTiers || [], view.unit)
+          ? fixedPriceSummary(tiersForBill, view.unit)
           : formatItemPrice(view),
       pricingMode: fixed ? "FIXED" : sellType === "LOOSE" ? "PER_UNIT" : undefined,
-      priceTiers: fixed ? v.priceTiers : undefined,
+      priceTiers: fixed ? tiersForBill : undefined,
+      priceType: useWholesale ? "WHOLESALE" : "RETAIL",
+      wholesaleMissing: st === "WHOLESALE" && !hasWholesale,
       imageUrl: v.imageUrl || c.imageUrl, // the variant's own photo first
     };
+  };
+
+  /** GST of a new bill line: the product's own GST % and Inclusive/Exclusive, else the shop default. */
+  const lineTaxFor = (c: CatalogItem | null | undefined): Pick<OrderItem, "gst_rate" | "tax_mode" | "hsn_code" | "price_type"> => {
+    const t = productTax(c ? { gstRate: c.gstRate, gstMode: c.gstMode } : null, shopTax);
+    return { gst_rate: t.gst_rate, tax_mode: t.tax_mode, hsn_code: c?.hsnCode || null, price_type: c?.priceType || "RETAIL" };
+  };
+
+  /**
+   * Retail ↔ Wholesale: re-prices the bill's catalog lines from the other price list.
+   * Prices the cashier typed stay as typed; custom lines are left alone; inventory prices are never changed.
+   * Items with no wholesale price are listed and the cashier confirms billing them at the retail price.
+   */
+  const changeSaleType = (next: SaleType) => {
+    if (next === saleType) return;
+    const list = catalogForSale(next);
+    const byStock = new Map(list.filter((c) => c.stockItemId).map((c) => [c.stockItemId as string, c]));
+    const missing: string[] = [];
+    const repriced = items.map((it): OrderItem => {
+      if (!it.name.trim() || it.price_manual) return it;
+      const c = it.stock_item_id
+        ? byStock.get(it.stock_item_id)
+        : list.find((x) => !x.stockItemId && (x.productId || x.baseId || x.id) === it.product_id);
+      if (!c) return it; // a typed custom line keeps its price
+      if (it.price_tier_id) {
+        const tiers = [...(c.priceTiers || [])].sort((a, b) => a.qtyBase - b.qtyBase);
+        const t = tiers.find((x) => x.qtyBase === it.tier_qty_base);
+        if (!t) {
+          // This size has no price in the other list: keep its current (retail) price.
+          if (next === "WHOLESALE") missing.push(it.name);
+          return { ...it, price_type: "RETAIL" };
+        }
+        if (next === "WHOLESALE" && c.wholesaleMissing) missing.push(it.name);
+        return { ...it, price: Number(t.price) || 0, price_tier_id: t.id, tier_qty_base: t.qtyBase, fixed_tiers: tiers, price_type: c.priceType || "RETAIL" };
+      }
+      if (next === "WHOLESALE" && c.wholesaleMissing) missing.push(it.name);
+      return { ...it, price: Number(c.price) || 0, price_type: c.priceType || "RETAIL" };
+    });
+    if (
+      missing.length > 0 &&
+      !window.confirm(
+        `No wholesale price is set for:\n• ${missing.join("\n• ")}\n\nOK: bill these at their retail price (marked Retail on the bill).\nCancel: stay on Retail.`,
+      )
+    ) {
+      return;
+    }
+    setSaleType(next);
+    setItems(repriced);
+    if (missing.length > 0) toast.info(`${missing.length} item${missing.length === 1 ? "" : "s"} kept at the retail price.`);
   };
 
   /** Sets several fields of a bill line at once. */
@@ -1404,6 +1531,8 @@ export default function POSBilling() {
         price_tier_id: first.id,
         tier_qty_base: first.qtyBase,
         fixed_tiers: tiers,
+        price_manual: false,
+        ...lineTaxFor(c),
       });
       setTimeout(() => document.getElementById(`fixed-tier-${rowId}`)?.focus(), 50);
       return;
@@ -1422,6 +1551,8 @@ export default function POSBilling() {
       qty: loose ? 0 : 1,
       entry_value: loose ? "" : undefined,
       entry_unit: loose ? (c.unit === "kg" ? "g" : c.unit === "l" ? "ml" : (c.unit as Unit)) : undefined,
+      price_manual: false,
+      ...lineTaxFor(c),
     });
     if (loose) {
       setTimeout(() => document.getElementById(`loose-qty-${rowId}`)?.focus(), 50);
@@ -1465,6 +1596,7 @@ export default function POSBilling() {
         sell_type: c.sellType || null,
         price: Number(c.price) || 0,
         qty: count,
+        ...lineTaxFor(c),
       };
       let line: OrderItem;
       if (loose && tier) {
@@ -1530,11 +1662,18 @@ export default function POSBilling() {
       if (existing >= 0) {
         return prev.map((i, idx) => (idx === existing ? { ...i, qty: (Number(i.qty) || 0) + 1 } : i));
       }
+      const entry = billingCatalog.find((c) =>
+        scanned.stock_item_id ? c.stockItemId === scanned.stock_item_id : (c.productId || c.baseId || c.id) === scanned.product_id,
+      ) || catalog.find((c) => c.id === scanned.product_id);
+      // A packet's price follows the bill's Retail / Wholesale choice.
+      const price = entry && entry.sellType === "PACKAGED" && entry.stockItemId === scanned.stock_item_id ? Number(entry.price) || scanned.price : scanned.price;
       const line: OrderItem = {
         id: Math.random().toString(),
         name: scanned.product_name,
         desc: scanned.description || "",
-        price: scanned.price,
+        price,
+        ...lineTaxFor(entry),
+        price_type: entry?.priceType || "RETAIL",
         qty: 1,
         product_id: scanned.product_id,
         stock_item_id: scanned.stock_item_id || null,
@@ -1563,6 +1702,7 @@ export default function POSBilling() {
     setNewCatDesc("");
     setNewCatCategory("");
     setNewCatNameTa("");
+    setNewCatHsn("");
     setOptionsDraft(emptyOptionsDraft());
     setNewCatShowInBilling(true);
   };
@@ -1573,7 +1713,8 @@ export default function POSBilling() {
     setNewCatDesc(catItem.desc || "");
     setNewCatCategory(catItem.category || "");
     setNewCatNameTa(catItem.nameTa || "");
-    setOptionsDraft(draftFromVariants(catItem.variants));
+    setNewCatHsn(catItem.hsnCode || "");
+    setOptionsDraft(draftFromVariants(catItem.variants, { rate: catItem.gstRate ?? null, mode: catItem.gstMode ?? "inclusive" }));
     setNewCatShowInBilling(catItem.showInBilling !== false);
 
     setCatalogTargetRowId(targetRowId || null);
@@ -1671,6 +1812,16 @@ export default function POSBilling() {
       toast.error(built.error || "Check the selling options.");
       return;
     }
+    const hsn = newCatHsn.replace(/\s/g, "");
+    if (hsn && !/^[0-9]{2,8}$/.test(hsn)) {
+      toast.error("HSN code must be 2 to 8 digits (for example 0910 or 09103020).");
+      return;
+    }
+    const gst = draftGst(optionsDraft.gst);
+    if (gst.error) {
+      toast.error(gst.error);
+      return;
+    }
 
     setIsSavingCatalog(true);
     try {
@@ -1696,6 +1847,9 @@ export default function POSBilling() {
         show_in_billing: newCatShowInBilling,
         stock_items: built.items,
         actor: role,
+        hsn_code: hsn || null,
+        gst_rate: gst.rate,
+        gst_mode: gst.rate === null ? null : gst.mode,
       });
       if (res.error || !res.product) {
         toast.error(res.error || "Could not save the product.");
@@ -1727,17 +1881,29 @@ export default function POSBilling() {
     setCatalog((prev) => prev.filter((c) => c.id !== id));
   };
 
+  // Every line carries its own GST % and Inclusive / Exclusive; a typed custom line uses the shop default.
+  const shopDefaultRate = shopTax.gstOn ? shopTax.rate : 0;
+  const withLineTax = (list: OrderItem[]): OrderItem[] =>
+    list.map((i) => ({
+      ...i,
+      gst_rate: i.gst_rate ?? shopDefaultRate,
+      tax_mode: i.tax_mode ?? shopTax.mode,
+      price_type: i.price_type ?? saleType,
+    }));
+  const billLines = withLineTax(items);
   const currentBillTotals = calculateBillTotals({
-    items,
+    items: billLines,
     discountType: discountType === "percent" ? "PERCENT" : "FIXED",
     discountValue: Number(discountValue) || 0,
     couponDiscount: appliedCoupon ? Number(appliedCoupon.discountAmount) || 0 : 0,
-    isGst: applyGST,
-    gstPercentage: applyGST ? Number(gstPercentage) || 0 : 0,
-    taxMode,
     deliveryFee: Number(deliveryFee) || 0,
   });
 
+  // The bill's GST comes only from its lines. These summary values are what the bill header saves
+  // (is_gst / one rate / mode) for older screens and reports; the per-line GST is the real record.
+  const applyGST = currentBillTotals.gstAmount > 0;
+  const gstPercentage = currentBillTotals.gstPercent || 0;
+  const taxMode: TaxMode = currentBillTotals.lineTaxMode === "exclusive" ? "exclusive" : "inclusive";
   const subtotal = currentBillTotals.subtotal;
   const manualDiscount = currentBillTotals.manualDiscount;
   const couponDiscount = currentBillTotals.couponDiscount;
@@ -1905,9 +2071,9 @@ export default function POSBilling() {
               imageUrl: t.imageUrl || null,
               kind: "Loose size",
               stock: `${count.toLocaleString("en-IN")} × ${formatBaseQty(t.qtyBase, measureOf(unit))}`,
-              stockSub: `Shared stock: ${optionStockLabel(v)}`,
-              stockTone: count <= 0 ? "text-[#DC2626]" : low ? "text-[#0D47A1]" : "text-black",
-              valueNote: "In shared stock value",
+              stockSub: `of ${optionStockLabel(v)} shared`,
+              stockTone: "text-black",
+              valueNote: "Shared",
               status: statusFor(count <= 0, low),
             });
           });
@@ -1922,7 +2088,7 @@ export default function POSBilling() {
           imageUrl: v.imageUrl || null,
           kind: "Loose",
           stock: optionStockLabel(v),
-          stockTone: out ? "text-[#DC2626]" : low ? "text-[#0D47A1]" : "text-black",
+          stockTone: "text-black",
           value: Math.max(0, v.stock) * variantPrice(p, v), // this row IS the whole loose pool
           status: statusFor(out, low),
         });
@@ -1935,7 +2101,7 @@ export default function POSBilling() {
           price: optionPrice(v),
           priceNum: variantPrice(p, v),
           stock: optionStockLabel(v),
-          stockTone: out ? "text-[#DC2626]" : vLow ? "text-[#0D47A1]" : "text-black",
+          stockTone: "text-black",
           kind: "Pack",
           value: Math.max(0, v.stock) * variantPrice(p, v),
           status: out
@@ -2009,31 +2175,6 @@ export default function POSBilling() {
   // Suggest a GST % from the products currently in the cart (their per-product
   // default rate). Used to pre-fill the changeable GST field when a GST invoice
   // is switched on. Falls back to the current value or 18%.
-  const suggestGstRate = (): number => {
-    for (const item of items) {
-      if (!item.name) continue;
-      const catItem = catalog.find(
-        (c) =>
-          (item.product_id &&
-            (c.id === item.product_id || c.productId === item.product_id)) ||
-          c.name.trim().toLowerCase() === item.name.trim().toLowerCase(),
-      );
-      if (catItem && typeof catItem.gstRate === "number" && catItem.gstRate > 0) {
-        return catItem.gstRate;
-      }
-    }
-    return gstPercentage || 18;
-  };
-
-  // Toggle between a GST invoice and a non-GST bill. When switching a GST
-  // invoice on, pre-fill the (still editable) rate from the cart's products.
-  const setGstBill = (on: boolean) => {
-    setApplyGST(on);
-    if (on) {
-      setGstPercentage(suggestGstRate());
-    }
-  };
-
   // ─────────────────────────────────────────
   // ADVANCE ORDERS — deposit-only holds
   // ─────────────────────────────────────────
@@ -2129,7 +2270,13 @@ export default function POSBilling() {
         depositSplitCash: advDepositPaymentMode === "SPLIT" ? Number(advSplitCash) || 0 : 0,
         depositSplitGpay: advDepositPaymentMode === "SPLIT" ? Number(advSplitGpay) || 0 : 0,
         deliveryFee: Number(deliveryFee) || 0,
-        items: items.map((i) => ({
+        saleType,
+        customerGstin: customerGstin.trim().toUpperCase() || null,
+        items: withLineTax(items).map((i) => ({
+          gst_rate: Number(i.gst_rate) || 0,
+          tax_mode: i.tax_mode,
+          hsn_code: i.hsn_code || null,
+          price_type: i.price_type,
           product_id: i.product_id || null,
           snapshot_name: i.name,
           snapshot_desc: i.desc || null,
@@ -2148,13 +2295,17 @@ export default function POSBilling() {
       // Capture receipt details before clearing the form.
       const receiptCustomerName = customerName || "Guest";
       const receiptCustomerPhone = customerPhone;
-      const receiptItems = items.map((i) => ({
+      const receiptItems = withLineTax(items).map((i) => ({
         snapshot_name: i.name,
         snapshot_price: i.price,
         quantity: i.qty,
         unit: i.unit || null,
         sell_type: i.sell_type || null,
         tier_qty_base: i.tier_qty_base ?? null,
+        gst_rate: Number(i.gst_rate) || 0,
+        tax_mode: i.tax_mode,
+        hsn_code: i.hsn_code || null,
+        price_type: i.price_type,
       }));
       const receiptSubtotal = subtotal;
       const receiptDiscount = calculatedDiscount;
@@ -2177,6 +2328,8 @@ export default function POSBilling() {
       setCashReceived(0);
       setSplitCash(0);
       setSplitGpay(0);
+      setSaleType("RETAIL");
+      setCustomerGstin("");
       setShowAdvanceSaveModal(false);
       await fetchData();
       try {
@@ -2246,10 +2399,9 @@ export default function POSBilling() {
     if (!selectedAdvance || isFinalizing) return;
     setIsFinalizing(true);
     try {
-      const existingInv = (selectedAdvance as any).invoice_number || (selectedAdvance as any).invoice_no || selectedAdvance.id;
-      const invoiceId = (existingInv && String(existingInv).startsWith("DEP-"))
-        ? String(existingInv).replace(/^DEP-/i, "INV-")
-        : (existingInv && String(existingInv).startsWith("INV-") ? existingInv : `INV-${new Date().getFullYear()}-${Math.random().toString(36).substr(2, 5).toUpperCase()}`);
+      // The final invoice number (INV-YYYY-000001) is given by the database at settlement; the advance
+      // keeps its own DEP reference. Settling twice returns the same invoice (no second number).
+      let invoiceId = "AUTO";
 
       const advTotals = getOrderTotals(selectedAdvance);
       const cappedDiscount = advTotals.discount;
@@ -2266,7 +2418,8 @@ export default function POSBilling() {
       const depMode = String((selectedAdvance as any).deposit_payment_mode || "CASH").toUpperCase();
 
       const advItems = selectedAdvance.items.map((i, idx) => ({
-        id: `oi-${invoiceId}-${idx}`,
+        ...lineTaxFields(i),
+        id: `oi-${selectedAdvance.id}-${idx}`,
         product_id: i.product_id || null,
         name: i.snapshot_name,
         snapshot_name: i.snapshot_name,
@@ -2296,11 +2449,14 @@ export default function POSBilling() {
         actor: role,
       });
       if (finalizeResult?.error) throw new Error(finalizeResult.error);
+      invoiceId = finalizeResult.orderId || invoiceId;
 
       const mappedOrder: any = normalizeOrder({
         id: invoiceId,
         invoice_no: invoiceId,
         invoiceNo: invoiceId,
+        sale_type: (selectedAdvance as any).sale_type || "RETAIL",
+        customer_gstin: (selectedAdvance as any).customer_gstin || null,
         customerName: (selectedAdvance.customer_name || "Guest").trim(),
         customer_name: (selectedAdvance.customer_name || "Guest").trim(),
         customerPhone: selectedAdvance.customer_phone || "",
@@ -2480,18 +2636,24 @@ export default function POSBilling() {
       alert(cartIssue);
       return null;
     }
-    const itemsToSave = items;
+    const gstinIssue = customerGstin.trim() ? gstinProblem(customerGstin) : null;
+    if (gstinIssue) {
+      alert(gstinIssue);
+      return null;
+    }
+    // Every line goes with its own GST % and Inclusive / Exclusive; the database works the totals out again.
+    const itemsToSave = withLineTax(items);
 
     const localTotals = calculateBillTotals({
       items: itemsToSave,
       discountType: discountType === "percent" ? "PERCENT" : "FIXED",
       discountValue: Number(discountValue) || 0,
       couponDiscount: appliedCoupon ? Number(appliedCoupon.discountAmount) || 0 : 0,
-      isGst: applyGST,
-      gstPercentage: applyGST ? Number(gstPercentage) || 0 : 0,
-      taxMode,
       deliveryFee: Number(deliveryFee) || 0,
     });
+    const billIsGst = localTotals.gstAmount > 0;
+    const billGstRate = localTotals.gstPercent || 0;
+    const billTaxMode: TaxMode = localTotals.lineTaxMode === "exclusive" ? "exclusive" : "inclusive";
     const localSubtotal = localTotals.subtotal;
     const localCalculatedDiscount = localTotals.discount;
     const localNetDiscounted = localTotals.taxableAmount;
@@ -2558,21 +2720,31 @@ export default function POSBilling() {
       if (customerPhone.length === 10 && customerBirthday) {
         void saveCustomerBirthday({ phone: customerPhone, name: customerName, birthDate: customerBirthday });
       }
-      const cartKey = JSON.stringify(itemsToSave.map((i) => [i.stock_item_id || i.name, i.qty, i.price, i.price_tier_id || null]));
+      const cartKey = JSON.stringify([
+        saleType,
+        customerGstin,
+        deliveryFee,
+        itemsToSave.map((i) => [i.stock_item_id || i.name, i.qty, i.price, i.price_tier_id || null, i.gst_rate, i.tax_mode]),
+      ]);
       if (!pendingInvoiceRef.current || pendingInvoiceRef.current.cartKey !== cartKey) {
+        // A retry of the same cart reuses this reference, so the database returns the same invoice
+        // instead of making a second one. The invoice number itself is given by the database.
         pendingInvoiceRef.current = {
-          id: newInvoiceId(),
+          id: newClientRef(),
           cartKey,
         };
       }
       const saleResult = await submitOrder({
-        orderId: pendingInvoiceRef.current.id,
+        orderId: "AUTO",
+        clientRef: convertingQuotation ? `QT:${convertingQuotation.id}` : pendingInvoiceRef.current.id,
+        saleType,
+        customerGstin: customerGstin.trim().toUpperCase() || null,
         actor: role,
         customerName: customerName || "Guest",
         customerPhone: customerPhone,
         customerAddress: customerAddress || null,
         source: isOnline ? "ONLINE" : "OFFLINE",
-        isGst: applyGST,
+        isGst: billIsGst,
         billDate: orderTimestamp,
         items: itemsToSave.map((i) => ({
           id: i.id,
@@ -2587,12 +2759,16 @@ export default function POSBilling() {
           price_tier_id: i.price_tier_id || null,
           tier_qty_base: i.tier_qty_base ?? null,
           image_url: imageForLine(i),
+          gst_rate: Number(i.gst_rate) || 0,
+          tax_mode: i.tax_mode,
+          hsn_code: i.hsn_code || null,
+          price_type: i.price_type,
         })),
         quotationId: convertingQuotation?.id || null,
         discountType: discountType === "percent" ? "PERCENT" : "FIXED",
         discountValue: discountValue,
         discountAmount: localCalculatedDiscount,
-        gstPercentage: applyGST ? gstPercentage : 0,
+        gstPercentage: billGstRate,
         gstAmount: localGstAmount,
         deliveryFee: deliveryFee,
         grandTotal: localGrandTotal,
@@ -2603,7 +2779,7 @@ export default function POSBilling() {
         creditDueDate: paymentMode === "CREDIT" ? (creditDueDate || null) : null,
         upiVia: paymentMode === "GPAY" ? upiVia : null,
         couponCode: appliedCoupon?.code || null,
-        taxMode,
+        taxMode: billTaxMode,
         manualDiscountAmount: localTotals.manualDiscount,
         couponDiscountAmount: localTotals.couponDiscount,
       });
@@ -2642,7 +2818,11 @@ export default function POSBilling() {
         customer_address: customerAddress.trim() || null,
         upi_via: paymentMode === "GPAY" ? upiVia : null,
         source: isOnline ? "ONLINE" : "OFFLINE",
-        isGst: Boolean(applyGST),
+        isGst: billIsGst,
+        sale_type: saleType,
+        saleType,
+        customer_gstin: customerGstin.trim().toUpperCase() || null,
+        customerGstin: customerGstin.trim().toUpperCase() || null,
         items: itemsToSave.map((i, idx) => ({
           id: `oi-${newOrderId}-${idx}`,
           name: i.name,
@@ -2658,6 +2838,10 @@ export default function POSBilling() {
           price_tier_id: i.price_tier_id || null,
           tier_qty_base: i.tier_qty_base ?? null,
           image_url: imageForLine(i),
+          gst_rate: Number(i.gst_rate) || 0,
+          tax_mode: i.tax_mode,
+          hsn_code: i.hsn_code || null,
+          price_type: i.price_type,
         })),
         quotation_no: fromQuotation,
         subtotal: Number(localSubtotal) || 0,
@@ -2665,13 +2849,13 @@ export default function POSBilling() {
         discount_amount: Number(localCalculatedDiscount) || 0,
         manualDiscount: localTotals.manualDiscount,
         couponDiscount: localTotals.couponDiscount,
-        tax_mode: taxMode,
+        tax_mode: billTaxMode,
         split_cash: splitCashVal,
         split_gpay: splitGpayVal,
         discountType: discountType === "percent" ? "PERCENT" : "FIXED",
         discountValue: discountValue ? Number(discountValue) : undefined,
-        gstPercentage: applyGST ? Number(gstPercentage) : 0,
-        gst_percentage: applyGST ? Number(gstPercentage) : 0,
+        gstPercentage: billGstRate,
+        gst_percentage: billGstRate,
         gstAmount: Number(localGstAmount) || 0,
         gst_amount: Number(localGstAmount) || 0,
         deliveryFee: Number(deliveryFee) || 0,
@@ -2724,9 +2908,8 @@ export default function POSBilling() {
       setSplitCash(0);
       setSplitGpay(0);
       setPaymentMode("CASH");
-      setApplyGST(shopPrefs.gstDefault);
-      setTaxMode(shopPrefs.taxMode);
-      setGstPercentage(shopPrefs.gstRate);
+      setSaleType("RETAIL");
+      setCustomerGstin("");
 
       return mappedOrder;
     } catch (err: any) {
@@ -3234,6 +3417,7 @@ export default function POSBilling() {
 
   // Real-time analytics derived from orders with period filtering
   const {
+    scopeCards,
     analyticsFilteredOrders,
     totalOrdersCount,
     totalRevenueAmount,
@@ -3276,9 +3460,16 @@ export default function POSBilling() {
     const now = new Date();
 
     // GST dashboard scope: "all" bills, GST invoices only, or non-GST bills only.
+    const isWholesale = (o: any) => String(o?.sale_type ?? o?.saleType ?? "").toUpperCase() === "WHOLESALE";
     const passesGst = (o: CompletedOrder) =>
       analyticsGstFilter === "all" ||
-      (analyticsGstFilter === "gst" ? o.isGst : !o.isGst);
+      (analyticsGstFilter === "retail"
+        ? !isWholesale(o)
+        : analyticsGstFilter === "wholesale"
+          ? isWholesale(o)
+          : analyticsGstFilter === "gst"
+            ? o.isGst
+            : !o.isGst);
 
     const passesPeriod = (dateStr: string): boolean => {
     const orderDate = new Date(dateStr);
@@ -3323,6 +3514,39 @@ export default function POSBilling() {
       return true;
     }
     return true; // "all"
+    };
+
+    // Completed invoices only (no quotations, no open advances or unpaid credit), each counted once.
+    const isRealizedSale = (o: CompletedOrder) => {
+      if (o.is_advance === true && o.status.toUpperCase() !== "COMPLETED") return false;
+      const credit = Boolean(
+        (o as any).is_credit ||
+        String(o.payment_mode || (o as any).payment_method || o.paymentMode || "").toUpperCase() === "CREDIT" ||
+        (o as any).credit_status
+      );
+      if (credit && !(String(o.status || "").toUpperCase() === "COMPLETED" || (o as any).credit_status === "paid")) return false;
+      return String(o.status || "").toUpperCase() === "COMPLETED";
+    };
+    const scopeBase = dedupeAdvance(
+      orders.filter(
+        (o) =>
+          isRealizedSale(o) &&
+          (!analyticsSearchPhone || o.customerPhone.includes(analyticsSearchPhone)) &&
+          passesPeriod(o.date),
+      ),
+      orders,
+    );
+    const sumOf = (list: CompletedOrder[]) => Math.round(list.reduce((n, o) => n + (Number(o.grandTotal) || 0), 0) * 100) / 100;
+    const pick = (f: (o: CompletedOrder) => boolean) => {
+      const l = scopeBase.filter(f);
+      return { count: l.length, revenue: sumOf(l) };
+    };
+    const scopeCards = {
+      all: pick(() => true),
+      retail: pick((o) => !isWholesale(o)),
+      wholesale: pick((o) => isWholesale(o)),
+      gst: pick((o) => Boolean(o.isGst)),
+      nongst: pick((o) => !o.isGst),
     };
 
     const analyticsFilteredOrders = dedupeAdvance(orders.filter((o) => {
@@ -3632,6 +3856,7 @@ export default function POSBilling() {
         : "None";
     const topProduct = topItems[0]?.name || "None";
     return {
+      scopeCards,
       analyticsFilteredOrders,
       totalOrdersCount,
       totalRevenueAmount,
@@ -3807,41 +4032,57 @@ export default function POSBilling() {
 
   // Billing picks: products switched off for billing are left out, and every selling option
   // (Loose, each package size) is its own entry: "Turmeric Powder – Loose", "Turmeric Powder – 100 g Packet".
+  const catalogForSale = (st: SaleType): CatalogItem[] =>
+    catalog
+      .filter((c) => c.showInBilling !== false)
+      .flatMap((c): CatalogItem[] =>
+        c.variants && c.variants.length
+          ? c.variants.filter((v) => v.showInBilling !== false).map((v) => billingEntryFor(c, v, st))
+          : [{ ...c, baseId: c.id, priceType: "RETAIL", wholesaleMissing: st === "WHOLESALE" }],
+      );
   const billingCatalog = useMemo<CatalogItem[]>(
-    () =>
-      catalog
-        .filter((c) => c.showInBilling !== false)
-        .flatMap((c): CatalogItem[] =>
-          c.variants && c.variants.length
-            ? c.variants.filter((v) => v.showInBilling !== false).map((v) => billingEntryFor(c, v))
-            : [{ ...c, baseId: c.id }],
-        ),
+    () => catalogForSale(saleType),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [catalog],
+    [catalog, saleType],
   );
-  /** Billing → Catalog entries (also used by the quotation editor's "Add products"). */
+  const toPickerEntries = (list: CatalogItem[]): PickerEntry[] =>
+    list.map((c) => ({
+      id: c.id,
+      baseId: c.baseId,
+      name: c.name,
+      variantName: c.variantName,
+      productName: catalog.find((p) => p.id === (c.baseId ?? c.id))?.name ?? c.name,
+      category: c.category || "General",
+      sellType: c.sellType,
+      unit: c.unit,
+      price: c.price,
+      // Wholesale bill without a wholesale price for this option: say so where the price is shown.
+      priceLabel: c.wholesaleMissing ? `${c.priceLabel || ""}${c.priceLabel ? " · " : ""}Retail price (no wholesale price)` : c.priceLabel,
+      stockBase: c.stockBase,
+      stockLabel: c.stockLabel,
+      pricingMode: c.pricingMode,
+      priceTiers: c.priceTiers,
+      imageUrl: c.imageUrl,
+      stockItemId: c.stockItemId,
+      packType: c.packType ?? null,
+      ...(() => {
+        const t = lineTaxFor(c);
+        return { gstRate: Number(t.gst_rate) || 0, taxMode: t.tax_mode, hsnCode: t.hsn_code || null };
+      })(),
+      priceType: c.priceType || "RETAIL",
+      wholesaleMissing: Boolean(c.wholesaleMissing),
+    }));
+  /** Billing → Catalog entries, priced for the bill's Retail / Wholesale choice. */
   const pickerEntries = useMemo<PickerEntry[]>(
-    () =>
-      billingCatalog.map((c) => ({
-        id: c.id,
-        baseId: c.baseId,
-        name: c.name,
-        variantName: c.variantName,
-        productName: catalog.find((p) => p.id === (c.baseId ?? c.id))?.name ?? c.name,
-        category: c.category || "General",
-        sellType: c.sellType,
-        unit: c.unit,
-        price: c.price,
-        priceLabel: c.priceLabel,
-        stockBase: c.stockBase,
-        stockLabel: c.stockLabel,
-        pricingMode: c.pricingMode,
-        priceTiers: c.priceTiers,
-        imageUrl: c.imageUrl,
-        stockItemId: c.stockItemId,
-        packType: c.packType ?? null,
-      })),
-    [billingCatalog, catalog],
+    () => toPickerEntries(billingCatalog),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [billingCatalog, catalog, shopTax],
+  );
+  /** Quotation editor: the catalog priced for the quotation's own Retail / Wholesale choice. */
+  const quotePickerEntries = useMemo<Record<SaleType, PickerEntry[]>>(
+    () => ({ RETAIL: toPickerEntries(catalogForSale("RETAIL")), WHOLESALE: toPickerEntries(catalogForSale("WHOLESALE")) }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [catalog, shopTax],
   );
 
   // ── Quotations ──────────────────────────────────────────────────────────
@@ -3897,6 +4138,9 @@ export default function POSBilling() {
         is_gst: applyGST,
         gst_percentage: applyGST ? Number(gstPercentage) || 0 : 0,
         tax_mode: taxMode,
+        sale_type: saleType,
+        customer_gstin: customerGstin.trim().toUpperCase() || null,
+        delivery_charge: Number(deliveryFee) || 0,
         discount_type: discountType === "percent" ? "PERCENT" : "FIXED",
         discount_value: Number(discountValue) || 0,
         // The coupon applied on the bill goes onto the quotation (not counted as used until it is invoiced).
@@ -3914,6 +4158,10 @@ export default function POSBilling() {
           unit: i.unit || null,
           rate: Number(i.price) || 0,
           image_url: imageForLine(i),
+          gst_rate: Number(i.gst_rate ?? shopDefaultRate) || 0,
+          tax_mode: i.tax_mode ?? shopTax.mode,
+          hsn_code: i.hsn_code || null,
+          price_type: i.price_type ?? saleType,
         })),
       },
     });
@@ -3942,6 +4190,8 @@ export default function POSBilling() {
         discount_value: q.discount_value,
         coupon_code: q.coupon_code || null,
         coupon_percentage: q.coupon_percentage || 0,
+        sale_type: q.sale_type === "WHOLESALE" ? "WHOLESALE" : "RETAIL",
+        delivery_charge: Number(q.delivery_charge) || 0,
         notes: q.notes || "",
         items: q.items.map((l) => ({ ...l })),
       },
@@ -3998,18 +4248,23 @@ export default function POSBilling() {
           fixed_tiers: l.price_tier_id ? tiers : undefined,
           entry_value: weighed ? String(l.quantity) : undefined,
           entry_unit: weighed ? ((l.unit as Unit) || "kg") : undefined,
+          // The quoted rate and GST stay exactly as quoted.
+          gst_rate: Number(l.gst_rate) || 0,
+          tax_mode: l.tax_mode === "exclusive" ? "exclusive" : "inclusive",
+          hsn_code: l.hsn_code || null,
+          price_type: l.price_type === "WHOLESALE" ? "WHOLESALE" : l.price_type === "RETAIL" ? "RETAIL" : (q.sale_type === "WHOLESALE" ? "WHOLESALE" : "RETAIL"),
+          price_manual: true,
         };
       }),
     );
     setCustomerName(q.customer_name);
     setCustomerPhone(q.phone);
     setCustomerAddress(q.address || "");
-    setApplyGST(q.is_gst);
-    setGstPercentage(q.is_gst ? q.gst_percentage : shopPrefs.gstRate);
-    setTaxMode(q.tax_mode);
+    setCustomerGstin(q.customer_gstin || "");
+    setSaleType(q.sale_type === "WHOLESALE" ? "WHOLESALE" : "RETAIL");
     setDiscountType(q.discount_type === "PERCENT" ? "percent" : "fixed");
     setDiscountValue(q.discount_value);
-    setDeliveryFee(0);
+    setDeliveryFee(Number(q.delivery_charge) || 0);
     setAppliedCoupon(null);
     setCouponValidationMessage(null);
     setSelectedCoupon("none");
@@ -4769,10 +5024,10 @@ export default function POSBilling() {
               {/* 1. Basic details */}
               <section className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm">
                 <div className="flex items-start justify-between gap-3">
-                  {section("1", <L lang={pl} k="basicDetails">Basic Details</L>, "Name, category and a short note")}
+                  {section("1", <L lang={pl} k="basicDetails">Basic Details</L>, "Name, HSN code, category and a short note")}
                   <LangToggle lang={pl} onChange={setProductLang} />
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="sm:col-span-2">
                     <label className={pfLabel}>
                       <L lang={pl} k="productName">Product Name</L> <span className="text-[#DC2626]">*</span>
@@ -4784,6 +5039,19 @@ export default function POSBilling() {
                       value={newCatName}
                       onChange={(e) => setNewCatName(e.target.value)}
                       autoFocus
+                    />
+                  </div>
+                  <div>
+                    <label className={pfLabel} htmlFor="product-hsn"><L lang={pl} k="hsnCode">HSN Code</L></label>
+                    <input
+                      id="product-hsn"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={8}
+                      placeholder="e.g., 0910"
+                      className={`${pfInput} font-bold tracking-wider ${newCatHsn && !/^[0-9]{2,8}$/.test(newCatHsn.replace(/\s/g, "")) ? "border-[#DC2626]" : ""}`}
+                      value={newCatHsn}
+                      onChange={(e) => setNewCatHsn(e.target.value.replace(/[^0-9]/g, ""))}
                     />
                   </div>
                   <div>
@@ -4803,7 +5071,7 @@ export default function POSBilling() {
                     </datalist>
                     <p className={pfHint}>Pick one or type a new category.</p>
                   </div>
-                  <div>
+                  <div className="sm:col-span-2">
                     <label className={pfLabel}><L lang={pl} k="description">Description / Notes</L></label>
                     <input
                       type="text"
@@ -4824,6 +5092,7 @@ export default function POSBilling() {
                 section={section}
                 isEdit={Boolean(editingCatalogId)}
                 lang={pl}
+                shopGst={{ on: shopPrefs.gstDefault, rate: shopPrefs.gstRate, mode: shopPrefs.taxMode }}
               />
 
               {/* Visibility */}
@@ -4926,6 +5195,7 @@ export default function POSBilling() {
               <Receipt className="w-5 h-5 shrink-0" />
               Billing Panel
             </button>
+            {!isSales && (
             <button
               onClick={() => {
                 setActiveTab("advance");
@@ -4947,6 +5217,7 @@ export default function POSBilling() {
                 </span>
               )}
             </button>
+            )}
             {(role === "admin" || role === "staff") && (
               <button
                 onClick={() => {
@@ -4965,6 +5236,7 @@ export default function POSBilling() {
                 Quotations
               </button>
             )}
+            {!isSales && (
             <button
               onClick={() => {
                 setActiveTab("orders");
@@ -4981,6 +5253,7 @@ export default function POSBilling() {
               <History className="w-5 h-5 shrink-0" />
               Order History
             </button>
+            )}
             {(role === "admin" || role === "staff") && (
               <button
                 onClick={() => {
@@ -5125,11 +5398,11 @@ export default function POSBilling() {
             </button>
             <div className="p-2.5 rounded-xl bg-white/10 border border-white/20 flex items-center gap-2.5">
               <div className="w-7 h-7 rounded-full bg-white/20 border border-white/30 flex items-center justify-center text-white font-black text-xs uppercase shrink-0">
-                {role === "admin" ? "A" : "S"}
+                {role === "admin" ? "A" : role === "sales" ? "SL" : "S"}
               </div>
               <div className="min-w-0">
                 <span className="text-[11px] font-bold text-white block uppercase tracking-wider truncate">
-                  {role === "admin" ? "Admin Access" : "Staff Access"}
+                  {role === "admin" ? "Admin Access" : role === "sales" ? "Sales Access" : "Staff Access"}
                 </span>
               </div>
             </div>
@@ -5250,7 +5523,9 @@ export default function POSBilling() {
                           `-${money(bt.couponDiscount)}`,
                           "text-shop",
                         )}
-                      {bt.gstAmount > 0 ? (
+                      {bt.gstAmount > 0 && bt.lineTax && bt.gstBreakdown.length > 0 ? (
+                        gstRateLines(bt, (l, v) => row(l, money(v)))
+                      ) : bt.gstAmount > 0 ? (
                         <>
                           {row(bt.taxMode === "exclusive" ? "Taxable Amount (before GST)" : "Taxable Amount", money(bt.taxableAmount))}
                           {row(`GST @ ${bt.gstPercent}% (${bt.taxMode === "exclusive" ? "added" : "included"})`, money(bt.gstAmount))}
@@ -5465,7 +5740,9 @@ export default function POSBilling() {
                         {line("Subtotal", money(bt.subtotal))}
                         {bt.manualDiscount > 0 && line(`Manual Discount${bt.discountType === "PERCENT" && bt.discountValue > 0 ? ` (${bt.discountValue}%)` : ""}`, `-${money(bt.manualDiscount)}`, "text-shop")}
                         {bt.couponDiscount > 0 && line(`Coupon${advanceReceipt.couponCode ? ` (${advanceReceipt.couponCode})` : ""}`, `-${money(bt.couponDiscount)}`, "text-shop")}
-                        {bt.gstAmount > 0 ? (
+                        {bt.gstAmount > 0 && bt.lineTax && bt.gstBreakdown.length > 0 ? (
+                          gstRateLines(bt, (l, v) => line(l, money(v)))
+                        ) : bt.gstAmount > 0 ? (
                           <>
                             {line(bt.taxMode === "exclusive" ? "Taxable Amount (before GST)" : "Taxable Amount", money(bt.taxableAmount))}
                             {line(`GST @ ${bt.gstPercent}% (${bt.taxMode === "exclusive" ? "added" : "included"})`, money(bt.gstAmount))}
@@ -5540,8 +5817,28 @@ export default function POSBilling() {
                     Quick Invoice generator &amp; database synced checkout
                   </p>
                 </div>
-                {/* English / தமிழ்: billing labels only; nothing typed or saved changes */}
-                <LangToggle lang={billingLang} onChange={setBillingLang} />
+                <div className="flex flex-wrap items-center justify-end gap-3">
+                  {/* Invoice number of THIS bill, shown before saving (preview: the number is only taken when the sale is saved) */}
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    title="Preview: the number is given when the sale is saved, so it moves on if another counter saves a bill first."
+                    className="rounded-xl border border-[#0D47A1]/30 bg-[#EAF3FF] px-4 py-2 text-right"
+                  >
+                    <p className="text-[9px] font-black uppercase tracking-[0.18em] text-[#0A3780]">
+                      {convertingQuotation ? `Invoice no. · from ${convertingQuotation.quotation_no}` : "Invoice no."}
+                      {saleType === "WHOLESALE" ? <span className="ml-2 rounded bg-[#EDE7F6] px-1.5 py-px text-[9px] font-black text-[#4527A0]">Wholesale</span> : null}
+                    </p>
+                    <p className="font-mono text-lg font-black leading-tight text-[#0A3780]">
+                      {nextInvoicePreview || `INV-${new Date().getFullYear()}-······`}
+                    </p>
+                    <p className="text-[9px] font-bold text-black/65">
+                      {nextInvoicePreview ? "Given when the sale is saved" : "Number appears after the database update"}
+                    </p>
+                  </div>
+                  {/* English / தமிழ்: billing labels only; nothing typed or saved changes */}
+                  <LangToggle lang={billingLang} onChange={setBillingLang} />
+                </div>
               </div>
 
               {convertingQuotation && (
@@ -5572,13 +5869,35 @@ export default function POSBilling() {
                 <div className="w-full lg:w-[60%] xl:w-[65%] flex flex-col gap-6 h-auto lg:h-full">
                   {/* Customer Details */}
                   <div className="flex-shrink-0 bg-white border border-black/10 rounded-xl p-4 sm:p-6 shadow-sm hover:shadow-[0_8px_30px_rgb(0,0,0,0.06)] transition-all duration-300 relative z-20 group">
-                    <h2 className="text-base font-black flex items-center gap-3 text-[#000000] mb-6 tracking-tight">
-                      <User className="w-4 h-4 text-shop" />
-                      <L lang={billingLang} k="customerDetails">Customer Details</L>
-                    </h2>
+                    <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+                      <h2 className="text-base font-black flex items-center gap-3 text-[#000000] tracking-tight">
+                        <User className="w-4 h-4 text-shop" />
+                        <L lang={billingLang} k="customerDetails">Customer Details</L>
+                      </h2>
+                      {/* Retail / Wholesale: which price list this bill uses */}
+                      <div role="radiogroup" aria-label="Selling type" className="flex items-center gap-2">
+                        <span className="text-[10px] font-black uppercase tracking-[0.15em] text-black">
+                          <L lang={billingLang} k="sellingTypeBill">Selling Type</L>
+                        </span>
+                        <div className="flex rounded-full border border-black/15 bg-white p-0.5">
+                          {(["RETAIL", "WHOLESALE"] as SaleType[]).map((t) => (
+                            <button
+                              key={t}
+                              type="button"
+                              role="radio"
+                              aria-checked={saleType === t}
+                              onClick={() => changeSaleType(t)}
+                              className={`rounded-full px-3.5 py-1.5 text-[10px] font-black uppercase tracking-wider transition-colors cursor-pointer ${saleType === t ? (t === "WHOLESALE" ? "bg-[#4527A0] text-white" : "bg-[#0D47A1] text-white") : "text-black hover:bg-black/5"}`}
+                            >
+                              <L lang={billingLang} k={t === "RETAIL" ? "retail" : "wholesale"}>{saleTypeLabel(t)}</L>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
 
-                    {/* One aligned row: every label is one line high and every box is the same height. */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-5">
+                    {/* One aligned grid: every label is one line high and every box is the same height. */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-x-5 gap-y-5">
                       <div className="relative min-w-0">
                         <label className={custLabel}>
                           <span><L lang={billingLang} k="customerName">Customer Name</L></span>
@@ -5668,6 +5987,26 @@ export default function POSBilling() {
                           onChange={(v: string) => setCustomerBirthday(v)}
                         />
                       </div>
+                      <div className="min-w-0">
+                        <label className={custLabel} htmlFor="customer-gstin">
+                          <span><L lang={billingLang} k="gstin">GSTIN</L> (Optional)</span>
+                        </label>
+                        <input
+                          id="customer-gstin"
+                          type="text"
+                          autoComplete="off"
+                          maxLength={15}
+                          placeholder="e.g. 33ABCDE1234F1Z5"
+                          className={`${custBox} uppercase font-mono ${customerGstin && gstinProblem(customerGstin) ? "border-red-500 focus:border-red-500" : ""}`}
+                          value={customerGstin}
+                          onChange={(e) => setCustomerGstin(e.target.value.toUpperCase().replace(/\s/g, ""))}
+                          aria-invalid={Boolean(customerGstin && gstinProblem(customerGstin))}
+                          aria-describedby="customer-gstin-msg"
+                        />
+                        {customerGstin && gstinProblem(customerGstin) ? (
+                          <p id="customer-gstin-msg" className="mt-1 text-[10px] font-bold text-red-600">{gstinProblem(customerGstin)}</p>
+                        ) : null}
+                      </div>
                     </div>
                   </div>
 
@@ -5720,9 +6059,10 @@ export default function POSBilling() {
                         <div className="col-span-6 pl-2">
                           {billingLang === "ta" ? <L lang={billingLang} k="product">Item</L> : "Item Name / Description"}
                         </div>
-                        <div className="col-span-6 grid grid-cols-[minmax(0,1fr)_90px_80px] gap-4">
+                        <div className="col-span-6 grid grid-cols-[minmax(0,1fr)_90px_84px_40px] gap-3">
                           <div className="text-center"><L lang={billingLang} k="price">Price</L> (₹)</div>
                           <div className="text-center"><L lang={billingLang} k="quantity">Qty</L></div>
+                          <div className="text-center">GST</div>
                           <div></div>
                         </div>
                       </div>
@@ -5735,7 +6075,8 @@ export default function POSBilling() {
                             className="flex flex-col sm:grid sm:grid-cols-12 gap-3 sm:gap-4 items-stretch sm:items-center group border-b border-transparent pb-4 pt-1 overflow-visible relative"
                           >
                             {/* Item Name / Description Input + Catalog Button */}
-                            <div className="col-span-6 relative flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full">
+                            <div className="col-span-6 flex flex-col gap-1 w-full min-w-0">
+                            <div className="relative flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full">
                               {imageForLine(item) ? (
                                 // eslint-disable-next-line @next/next/no-img-element
                                 <img src={imageForLine(item) as string} alt="" className="hidden sm:block h-9 w-9 shrink-0 rounded-lg border border-black/10 bg-white object-cover" />
@@ -5763,9 +6104,23 @@ export default function POSBilling() {
                               </button>
 
                             </div>
+                            {item.name.trim() && (item.desc || item.hsn_code || item.price_type) ? (
+                              <p className="pl-1 text-[10px] font-semibold text-black/70 truncate">
+                                {[
+                                  item.desc,
+                                  item.hsn_code ? `HSN ${item.hsn_code}` : "",
+                                ].filter(Boolean).join(" · ")}
+                                {item.price_type ? (
+                                  <span className={`ml-1.5 inline-block rounded px-1.5 py-px text-[9px] font-black uppercase tracking-wider ${item.price_type === "WHOLESALE" ? "bg-[#EDE7F6] text-[#4527A0]" : "bg-[#EAF3FF] text-[#0A3780]"}`}>
+                                    {saleTypeLabel(item.price_type)}{item.price_manual ? " · edited" : ""}
+                                  </span>
+                                ) : null}
+                              </p>
+                            ) : null}
+                            </div>
 
-                            {/* Price, Qty, and Trash (Grid on mobile to prevent overflow, grid on desktop) */}
-                            <div className="col-span-6 grid grid-cols-[minmax(0,1fr)_auto_auto] sm:grid-cols-[minmax(0,1fr)_90px_80px] gap-2 sm:gap-4 w-full items-center">
+                            {/* Price, Qty, GST and Trash (Grid on mobile to prevent overflow, grid on desktop) */}
+                            <div className="col-span-6 grid grid-cols-[minmax(0,1fr)_auto_auto] sm:grid-cols-[minmax(0,1fr)_90px_84px_40px] gap-2 sm:gap-3 w-full items-center">
                               {/* Price Input */}
                               <div className="flex items-center gap-1.5 sm:gap-2 sm:block min-w-0 w-full">
                                 <span className="text-[10px] font-bold text-[#000000] uppercase sm:hidden shrink-0">
@@ -5777,11 +6132,8 @@ export default function POSBilling() {
                                   className="w-full min-w-0 text-center bg-white border border-black/10 focus:border-[#64B5F6] rounded-lg px-2 sm:px-3 py-2 text-xs font-semibold text-[#000000] focus:outline-none transition-colors"
                                   value={item.price || ""}
                                   onChange={(e) =>
-                                    updateItem(
-                                      item.id,
-                                      "price",
-                                      Math.max(0, parseFloat(e.target.value) || 0),
-                                    )
+                                    // A typed price is the cashier's: a Retail/Wholesale switch keeps it.
+                                    patchItem(item.id, { price: Math.max(0, parseFloat(e.target.value) || 0), price_manual: true })
                                   }
                                   onWheel={(e) => e.currentTarget.blur()}
                                   placeholder="0"
@@ -5797,7 +6149,7 @@ export default function POSBilling() {
                                   >
                                     {item.fixed_tiers.map((t) => (
                                       <option key={t.id} value={t.id}>
-                                        {formatBaseQty(t.qtyBase, measureOf((item.unit as Unit) || "kg"))} · ₹{Number(t.price).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                        {formatBaseQty(t.qtyBase, measureOf((item.unit as Unit) || "kg"))}
                                       </option>
                                     ))}
                                   </select>
@@ -5871,6 +6223,21 @@ export default function POSBilling() {
                                 </div>
                               </div>
                               )}
+
+                              {/* GST of this line: rate + Inclusive / Exclusive (changes the bill line only) */}
+                              <div className="order-last col-span-3 sm:order-none sm:col-span-1 flex items-center gap-2 sm:block">
+                                <span className="text-[10px] font-bold text-[#000000] uppercase sm:hidden shrink-0">GST:</span>
+                                <div className="w-28 sm:w-auto">
+                                  <LineGstControl
+                                    key={`${item.id}-${item.product_id || ""}-${item.stock_item_id || ""}`}
+                                    idPrefix={`line-${item.id}`}
+                                    rate={item.gst_rate ?? shopTax.rate * (shopTax.gstOn ? 1 : 0)}
+                                    mode={item.tax_mode ?? shopTax.mode}
+                                    readOnly={isSales}
+                                    onChange={(t) => patchItem(item.id, t)}
+                                  />
+                                </div>
+                              </div>
 
                               {/* Trash Button */}
                               <div className="flex justify-end gap-1.5 shrink-0">
@@ -6035,7 +6402,7 @@ export default function POSBilling() {
                             items){" "}
                             {applyGST && (
                               <span className="text-[9px] font-bold text-[#546E7A] uppercase">
-                                ({taxMode === "inclusive" ? "incl. GST" : "excl. GST"})
+                                ({currentBillTotals.lineTaxMode === "mixed" ? "GST per item" : taxMode === "inclusive" ? "incl. GST" : "excl. GST"})
                               </span>
                             )}
                           </span>
@@ -6047,6 +6414,12 @@ export default function POSBilling() {
                             })}
                           </span>
                         </div>
+                        {manualDiscount > 0 && (
+                          <div className="flex justify-between items-center text-xs font-semibold text-shop">
+                            <span>Discount</span>
+                            <span className="font-bold font-mono">-₹{manualDiscount.toFixed(2)}</span>
+                          </div>
+                        )}
                         {appliedCoupon && (
                           <div className="flex justify-between items-center text-xs font-semibold text-shop">
                             <span>Coupon Discount ({appliedCoupon.code})</span>
@@ -6070,111 +6443,9 @@ export default function POSBilling() {
                           />
                         </div>
 
-                        {/* Bill Type: GST Invoice vs Non-GST Bill */}
-                        <div className="pt-2 space-y-2.5">
-                          <div className="flex items-center bg-[#FFFFFF] border border-black/10 rounded-full p-1 w-full">
-                            <button
-                              type="button"
-                              onClick={() => setGstBill(false)}
-                              className={`flex-1 py-1.5 rounded-full text-[10px] font-bold tracking-wider uppercase transition-all cursor-pointer ${!applyGST ? "bg-[#0D47A1] text-white shadow-sm" : "text-[#000000]"}`}
-                            >
-                              <L lang={billingLang} k="nonGstBill">Non-GST Bill</L>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setGstBill(true)}
-                              className={`flex-1 py-1.5 rounded-full text-[10px] font-bold tracking-wider uppercase transition-all cursor-pointer ${applyGST ? "bg-[#0D47A1] text-white shadow-sm" : "text-[#000000]"}`}
-                            >
-                              <L lang={billingLang} k="gstInvoice">GST Invoice</L>
-                            </button>
-                          </div>
-
-                          {applyGST && (
-                            <div className="space-y-2 p-2.5 bg-gray-50/80 border border-black/10 rounded-xl">
-                              {/* Tax Mode Selector */}
-                              <div className="flex items-center bg-white border border-black/10 rounded-lg p-0.5 w-full gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => setTaxMode("exclusive")}
-                                  className={`flex-1 py-1 rounded-md text-[10px] font-bold tracking-wider uppercase transition-all cursor-pointer ${
-                                    taxMode === "exclusive"
-                                      ? "bg-[#0D47A1] text-white shadow-xs"
-                                      : "text-[#000000] hover:bg-black/5"
-                                  }`}
-                                >
-                                  Exclusive (+GST)
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setTaxMode("inclusive")}
-                                  className={`flex-1 py-1 rounded-md text-[10px] font-bold tracking-wider uppercase transition-all cursor-pointer ${
-                                    taxMode === "inclusive"
-                                      ? "bg-[#0D47A1] text-white shadow-xs"
-                                      : "text-[#000000] hover:bg-black/5"
-                                  }`}
-                                >
-                                  Inclusive (Tax incl.)
-                                </button>
-                              </div>
-
-                              <div className="flex justify-between items-center">
-                                <span className="text-xs font-bold text-[#000000] uppercase tracking-wider">
-                                  GST Rate
-                                </span>
-                                <div className="flex items-center gap-1">
-                                  <input
-                                    type="number"
-                                    className="w-14 text-right bg-white border border-black/10 rounded-lg px-2 py-1 text-xs font-bold text-[#000000] focus:outline-none focus:border-[#64B5F6] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                                    value={gstPercentage || ""}
-                                    onChange={(e) =>
-                                      setGstPercentage(
-                                        parseFloat(e.target.value) || 0,
-                                      )
-                                    }
-                                    placeholder="%"
-                                  />
-                                  <span className="text-xs font-bold text-[#000000]">
-                                    %
-                                  </span>
-                                </div>
-                              </div>
-
-                              <div className="flex justify-between items-center text-xs text-gray-600">
-                                <span>{taxMode === "inclusive" ? "Taxable Base Value" : "Taxable Amount (before GST)"}</span>
-                                <span className="font-bold text-black font-mono">
-                                  ₹{taxableAmount.toLocaleString("en-IN", {
-                                    minimumFractionDigits: 2,
-                                    maximumFractionDigits: 2,
-                                  })}
-                                </span>
-                              </div>
-
-                              <div className="flex justify-between items-center text-xs font-semibold">
-                                <span className="text-[#000000]">
-                                  GST Total ({taxMode === "inclusive" ? `included @ ${gstPercentage || 0}%` : `+${gstPercentage || 0}% added`})
-                                </span>
-                                <span className="text-xs font-bold text-shop font-mono">
-                                  ₹{gstAmount.toLocaleString("en-IN", {
-                                    minimumFractionDigits: 2,
-                                    maximumFractionDigits: 2,
-                                  })}
-                                </span>
-                              </div>
-
-                              {gstPercentage > 0 && gstAmount > 0 && (
-                                <div className="flex justify-between items-center text-[10px] font-semibold text-gray-500 pl-1 border-t border-black/5 pt-1">
-                                  <span>
-                                    CGST ({(gstPercentage / 2).toFixed(1)}%) ₹
-                                    {cgstAmount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                  </span>
-                                  <span className="font-mono">
-                                    SGST ({(gstPercentage / 2).toFixed(1)}%) ₹
-                                    {sgstAmount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                  </span>
-                                </div>
-                              )}
-                            </div>
-                          )}
+                        {/* GST from each line's own rate and Inclusive / Exclusive (no bill-level GST switch) */}
+                        <div className="pt-2">
+                          <GstSummary breakdown={currentBillTotals.gstBreakdown} />
                         </div>
                       </div>
 
@@ -6183,8 +6454,8 @@ export default function POSBilling() {
                         <span className="block text-[9px] font-bold text-[#000000] uppercase tracking-wider">
                           <L lang={billingLang} k="financialOptions">Financial Option</L>
                         </span>
-                        <div className="grid grid-cols-4 gap-1.5">
-                          {POS_PAYMENT_MODES.map((mode) => (
+                        <div className={`grid ${isSales ? "grid-cols-3" : "grid-cols-4"} gap-1.5`}>
+                          {POS_PAYMENT_MODES.filter((mode) => !(isSales && mode === "CREDIT")).map((mode) => (
                             <button
                               key={mode}
                               type="button"
@@ -6219,6 +6490,7 @@ export default function POSBilling() {
                           ))}
                         </div>
                         {/* Quotation: a price offer from this bill (no payment, no stock) */}
+                        {!isSales && (
                         <button
                           type="button"
                           onClick={openQuotationFromBill}
@@ -6228,6 +6500,7 @@ export default function POSBilling() {
                           <FileText className="w-3.5 h-3.5" />
                           <L lang={billingLang} k="quotation">Quotation</L>
                         </button>
+                        )}
                       </div>
 
                       {/* Grand Total */}
@@ -6416,8 +6689,8 @@ export default function POSBilling() {
                         )}
                       </button>
 
-                      {/* Save as Advance Order — conditionally hidden when CREDIT financial option is selected */}
-                      {paymentMode !== "CREDIT" && (
+                      {/* Save as Advance Order — hidden for CREDIT, and for a Sales login (billing only) */}
+                      {paymentMode !== "CREDIT" && !isSales && (
                         <button
                           onClick={openAdvanceSaveModal}
                           disabled={isSubmittingOrder}
@@ -6853,7 +7126,7 @@ export default function POSBilling() {
       )}
 
         {/* ── Advance Orders tab ─────────────────────────────────── */}
-        {activeTab === "advance" && (
+        {activeTab === "advance" && !isSales && (
           <div className="flex-1 flex flex-col max-w-[1400px] mx-auto w-full pb-8 pr-2 animate-in fade-in duration-300">
             {/* Header */}
             <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 mb-6">
@@ -7140,7 +7413,7 @@ export default function POSBilling() {
           </div>
         )}
 
-        {activeTab === "orders" && (
+        {activeTab === "orders" && !isSales && (
           <div className="flex-1 flex flex-col max-w-[1400px] mx-auto w-full pb-8 pr-2 animate-in fade-in duration-300">
             {/* Header Panel */}
             <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 mb-6">
@@ -7532,38 +7805,56 @@ export default function POSBilling() {
                         ? "GST Revenue"
                         : analyticsGstFilter === "nongst"
                           ? "Non-GST Revenue"
-                          : "Revenue Analytics"}
+                          : analyticsGstFilter === "retail"
+                            ? "Retail Revenue"
+                            : analyticsGstFilter === "wholesale"
+                              ? "Wholesale Revenue"
+                              : "Revenue Analytics"}
                     </h2>
                     <p className="text-xs text-black/70 font-semibold mt-1">
                       {analyticsGstFilter === "gst"
-                        ? "GST invoices only — taxable sales dashboard"
+                        ? "Bills with GST only"
                         : analyticsGstFilter === "nongst"
-                          ? "Non-GST bills only — retail sales dashboard"
-                          : "All bills — full store & channel insights"}
+                          ? "Bills without GST only"
+                          : analyticsGstFilter === "retail"
+                            ? "Retail bills only"
+                            : analyticsGstFilter === "wholesale"
+                              ? "Wholesale bills only"
+                              : "All completed invoices — full store & channel insights"}
                     </p>
                   </div>
                 </div>
-                <div className="inline-flex flex-wrap max-w-full items-center gap-0.5 rounded-2xl border border-black/10 bg-white p-1.5 shadow-xs">
-                  {(
-                    [
-                      ["all", "All Bills"],
-                      ["gst", "GST Invoices"],
-                      ["nongst", "Non-GST Bills"],
-                    ] as const
-                  ).map(([key, label]) => (
+              </div>
+              {/* Bill scope cards: count + revenue of completed invoices in the period (tap to open that view) */}
+              <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5" role="tablist" aria-label="Bill type">
+                {(
+                  [
+                    ["all", "All Bills"],
+                    ["retail", "Retail"],
+                    ["wholesale", "Wholesale"],
+                    ["gst", "GST"],
+                    ["nongst", "Non-GST"],
+                  ] as const
+                ).map(([key, label]) => {
+                  const c = scopeCards[key];
+                  const on = analyticsGstFilter === key;
+                  return (
                     <button
                       key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={on}
                       onClick={() => setAnalyticsGstFilter(key)}
-                      className={`px-3.5 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
-                        analyticsGstFilter === key
-                          ? "bg-[#0D47A1] text-white shadow-sm"
-                          : "text-black hover:bg-black/5"
-                      }`}
+                      className={`rounded-2xl border p-3 text-left transition-all cursor-pointer ${on ? "border-[#0D47A1] bg-[#0D47A1] text-white shadow-md" : "border-black/10 bg-white text-black hover:border-[#64B5F6]"}`}
                     >
-                      {label}
+                      <p className={`text-[10px] font-black uppercase tracking-wider ${on ? "text-white/90" : "text-black/70"}`}>{label}</p>
+                      <p className="mt-1 font-mono text-base font-black leading-tight">
+                        ₹{c.revenue.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </p>
+                      <p className={`text-[10px] font-bold ${on ? "text-white/85" : "text-black/70"}`}>{c.count} bill{c.count === 1 ? "" : "s"}</p>
                     </button>
-                  ))}
-                </div>
+                  );
+                })}
               </div>
             </div>
             <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 mb-5">
@@ -7996,7 +8287,7 @@ export default function POSBilling() {
                           })}
                         </div>
                         <div className="text-[9px] text-[#000000] font-semibold mt-1">
-                          {nonGstOrdersCount} retail bills
+                          {nonGstOrdersCount} non-GST bills
                         </div>
                       </div>
 
@@ -9761,7 +10052,7 @@ export default function POSBilling() {
                               <div key={v.id} className="flex items-center justify-between gap-3">
                                 <span className="font-bold text-black">{optionName(v)}</span>
                                 <span className="text-right">
-                                  <span className={`block font-black ${(v.stockBase ?? v.stock) <= 0 ? "text-[#DC2626]" : optionIsLow(p, v) ? "text-[#0D47A1]" : "text-black"}`}>{optionStockLabel(v)}</span>
+                                  <span className={`block font-black text-black`}>{optionStockLabel(v)}</span>
                                   <span className="block text-[11px] font-black text-[#0D47A1]">{optionPrice(v)}</span>
                                 </span>
                               </div>
@@ -9912,19 +10203,19 @@ export default function POSBilling() {
                               ) : showVariants ? (
                                 <div className="flex flex-col items-end gap-0.5">
                                   {stockSummary.map((t) => (
-                                    <span key={t} className={`whitespace-nowrap text-xs font-black ${stock <= 0 ? "text-[#DC2626]" : low ? "text-[#0D47A1]" : "text-black"}`}>{t}</span>
+                                    <span key={t} className={`whitespace-nowrap text-xs font-black text-black`}>{t}</span>
                                   ))}
                                 </div>
                               ) : hasOptions ? (
                                 <div className="flex flex-col items-end gap-0.5">
                                   {options.map((v) => (
-                                    <span key={v.id} className={`whitespace-nowrap text-xs font-black ${(v.stockBase ?? v.stock) <= 0 ? "text-[#DC2626]" : optionIsLow(p, v) ? "text-[#0D47A1]" : "text-black"}`}>
+                                    <span key={v.id} className={`whitespace-nowrap text-xs font-black text-black`}>
                                       {optionStockLabel(v)}
                                     </span>
                                   ))}
                                 </div>
                               ) : (
-                                <span className={`text-sm font-black ${stock <= 0 ? "text-[#DC2626]" : low ? "text-[#0D47A1]" : "text-black"}`}>{stock}</span>
+                                <span className={`text-sm font-black text-black`}>{stock}</span>
                               )}
                             </td>
                             <td className="px-4 py-3.5 text-right">
@@ -10032,7 +10323,7 @@ export default function POSBilling() {
                                   {r.value !== undefined
                                     ? `₹${r.value.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`
                                     : r.valueNote
-                                      ? <span className="text-[10px] font-bold text-black/70 whitespace-nowrap">{r.valueNote}</span>
+                                      ? <span title="Counted once in the loose stock value (all sizes share one stock)" className="rounded bg-black/5 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-black/70 whitespace-nowrap">{r.valueNote}</span>
                                       : "—"}
                                 </td>
                                 <td className="px-4 py-2.5">
@@ -10219,7 +10510,9 @@ export default function POSBilling() {
                           line(`Manual Discount${bt.discountType === "PERCENT" && bt.discountValue > 0 ? ` (${bt.discountValue}%)` : ""}`, `-${money(bt.manualDiscount)}`, "text-shop")}
                         {bt.couponDiscount > 0 &&
                           line(`Coupon${(selectedOrder as any).coupon_code ? ` (${(selectedOrder as any).coupon_code})` : ""}`, `-${money(bt.couponDiscount)}`, "text-shop")}
-                        {bt.gstAmount > 0 ? (
+                        {bt.gstAmount > 0 && bt.lineTax && bt.gstBreakdown.length > 0 ? (
+                          gstRateLines(bt, (l, v) => line(l, money(v)))
+                        ) : bt.gstAmount > 0 ? (
                           <>
                             {line(excl ? "Taxable Amount (before GST)" : "Taxable Amount", money(bt.taxableAmount))}
                             {line(`GST @ ${bt.gstPercent}% (${excl ? "added" : "included"})`, `${excl ? "+" : ""}${money(bt.gstAmount)}`)}
@@ -10393,7 +10686,8 @@ export default function POSBilling() {
             initial={quotationEditor.initial}
             quotationNo={quotationEditor.no}
             lang={quotationEditor.no ? "en" : billingLang}
-            pickerEntries={pickerEntries}
+            pickerEntriesBySaleType={quotePickerEntries}
+            shopGst={shopTax}
             categories={categories.map((c) => c.name)}
             onSaved={onQuotationSaved}
             onClose={() => setQuotationEditor(null)}
@@ -10415,7 +10709,22 @@ export default function POSBilling() {
             }}
           />
         )}
-        <QuotationPrinter quotation={printQuotation} onDone={closeQuotationPrint} />
+        {/* Quotation print: same printout as invoices / advance orders (Thermal or A4), titled QUOTATION */}
+        <PrintSettingsModal
+          isOpen={Boolean(printQuotation)}
+          onClose={closeQuotationPrint}
+          order={printQuotation ? quotationAsPrintOrder(printQuotation) : null}
+          doc={
+            printQuotation
+              ? {
+                  title: "QUOTATION",
+                  meta: [{ label: "Valid until", value: fmtQuoteDate(printQuotation.valid_until) }],
+                  hidePayment: true,
+                  notes: printQuotation.notes || null,
+                }
+              : null
+          }
+        />
         {(role === "admin" || role === "staff") && activeTab === "outstanding_credits" && (
           <div className="max-w-7xl mx-auto w-full pb-8">
             <OutstandingCredits

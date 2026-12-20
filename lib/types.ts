@@ -13,8 +13,11 @@ export type Product = {
   name: string;
   description: string | null;
   category: string;
-  gst_rate: number; // Default GST % for this product (editable at billing)
-  hsn_code: string | null; // HSN/SAC code shown on GST invoices
+  /** The product's GST % (editable per bill line). null = not set yet: billing uses the shop default. */
+  gst_rate: number | null;
+  /** GST Inclusive (price already has GST) or Exclusive (GST added on top). null = shop default. */
+  gst_mode?: 'inclusive' | 'exclusive' | null;
+  hsn_code: string | null; // HSN code (goods classification) shown on GST invoices; not the product ID
   selling_price: number; // GST-inclusive catalog price
   created_at: string;
 
@@ -63,6 +66,10 @@ export type ProductVariant = {
   /** LOOSE only: PER_UNIT = ₹ per kg / L for any weight; FIXED = a price for each set quantity. */
   pricingMode?: PricingMode;
   priceTiers?: PriceTier[];
+  /** Wholesale price per pack (PACKAGED) or per unit (old per-kg LOOSE). null = none set. */
+  wholesalePrice?: number | null;
+  /** FIXED loose: wholesale quantity -> price rows, set independently of the retail rows. */
+  wholesaleTiers?: PriceTier[];
   /** Photo of this option (a package size, or the loose item); a public Storage link. */
   imageUrl?: string | null;
 };
@@ -112,6 +119,8 @@ export type OrderRow = {
   remarks?: string | null;
   reference_number?: string | null;
   quotation_no?: string | null;
+  sale_type?: 'RETAIL' | 'WHOLESALE' | null;
+  customer_gstin?: string | null;
   is_credit?: boolean;
   credit_status?: 'outstanding' | 'paid' | null;
   credit_due_date?: string | null;
@@ -133,6 +142,10 @@ export type OrderItemRow = {
   price_tier_id?: string | null;
   tier_qty_base?: number | null;
   image_url?: string | null;
+  gst_rate?: number | null;
+  tax_mode?: string | null;
+  hsn_code?: string | null;
+  price_type?: string | null;
 };
 
 export type OrderWithRelations = OrderRow & {
@@ -200,6 +213,10 @@ export type AdvanceOrderItemRow = {
   unit?: string | null;
   price_tier_id?: string | null;
   tier_qty_base?: number | null;
+  gst_rate?: number | null;
+  tax_mode?: string | null;
+  hsn_code?: string | null;
+  price_type?: string | null;
 };
 
 export type AdvanceOrderWithRelations = AdvanceOrderRow & {
@@ -225,6 +242,12 @@ export type CartItem = {
   tier_qty_base?: number | null;
   /** Photo of this exact variant when the line was billed (kept with the bill so invoices show it). */
   image_url?: string | null;
+  /** This line's GST rate (%) and whether its price includes GST. */
+  gst_rate?: number | null;
+  tax_mode?: 'inclusive' | 'exclusive' | null;
+  hsn_code?: string | null;
+  /** Which price list the line's price came from (RETAIL / WHOLESALE). */
+  price_type?: 'RETAIL' | 'WHOLESALE' | null;
 };
 
 /** A selling option as the product form sends it (amounts in base units: mg / ml / packs). */
@@ -243,6 +266,10 @@ export type StockItemInput = {
   sort_order?: number;
   pricing_mode?: PricingMode;
   price_tiers?: { qty_base: number; price: number; image_url?: string | null }[];
+  /** Wholesale price per pack / per unit (null = none). */
+  wholesale_price?: number | null;
+  /** FIXED loose: wholesale quantity -> price rows. */
+  wholesale_tiers?: { qty_base: number; price: number; image_url?: string | null }[];
   /** Omitted = keep the saved photo; null = remove it. */
   image_url?: string | null;
 };

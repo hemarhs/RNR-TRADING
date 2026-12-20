@@ -350,7 +350,7 @@ export default function StoreSettings({ productsCount = 221, categoriesList = []
   };
 
   // Passcodes
-  const [pcTarget, setPcTarget] = useState<'staff' | 'admin'>('staff');
+  const [pcTarget, setPcTarget] = useState<'staff' | 'admin' | 'sales'>('staff');
   const [pcCurrent, setPcCurrent] = useState('');
   const [pcNew, setPcNew] = useState('');
   const [pcAgain, setPcAgain] = useState('');
@@ -365,7 +365,7 @@ export default function StoreSettings({ productsCount = 221, categoriesList = []
     try {
       const res = await changePasscode(pcTarget, pcCurrent, pcNew);
       if (res.success) {
-        setPcMsg({ type: 'success', text: `${pcTarget === 'admin' ? 'Admin' : 'Staff'} passcode changed. Use the new one next time you sign in.` });
+        setPcMsg({ type: 'success', text: `${pcTarget === 'admin' ? 'Admin' : pcTarget === 'sales' ? 'Sales' : 'Staff'} passcode changed. The old one no longer works; use the new one from the next sign-in.` });
         setPcCurrent('');
         setPcNew('');
         setPcAgain('');
@@ -434,8 +434,9 @@ export default function StoreSettings({ productsCount = 221, categoriesList = []
         </div>
       )}
 
-      <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-2">
-        <div className="flex flex-col gap-5">
+      {/* Two equal columns that never push each other wider (min-w-0); each card keeps its contents inside. */}
+      <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <div className="flex min-w-0 flex-col gap-5">
         {/* SHOP PROFILE */}
         <div className="rounded-2xl border border-black/10 bg-white p-5 shadow-sm">
           <SectionTitle icon={<Store size={18} />} title="Shop Profile" hint="Brand emblem, owner, and business title" />
@@ -518,13 +519,13 @@ export default function StoreSettings({ productsCount = 221, categoriesList = []
         </div>
 
           <div className="rounded-2xl border border-black/10 bg-white p-5 shadow-sm">
-            <SectionTitle icon={<Receipt size={18} />} title="Billing Defaults" hint="Every new bill starts with these. Staff can still change them on a single bill." />
+            <SectionTitle icon={<Receipt size={18} />} title="Default GST" hint="Used for products with no GST of their own and for typed custom items. A product's own GST (Inventory) always wins, and each bill line can be changed." />
             <div className="space-y-5">
               <div>
-                <span className="mb-1.5 block text-[9px] font-black uppercase tracking-wider text-black">Bill Type</span>
+                <span className="mb-1.5 block text-[9px] font-black uppercase tracking-wider text-black">Default</span>
                 <div className="flex rounded-xl border border-black/10 bg-white p-1">
-                <button type="button" onClick={() => set('gstDefault', false)} className={`flex-1 rounded-lg px-3 py-2 text-[10px] font-black uppercase tracking-wider transition-colors ${!form.gstDefault ? 'bg-[#0D47A1] text-white shadow' : 'text-gray-800 hover:bg-gray-50'}`}>Non-GST Bill</button>
-                <button type="button" onClick={() => set('gstDefault', true)} className={`flex-1 rounded-lg px-3 py-2 text-[10px] font-black uppercase tracking-wider transition-colors ${form.gstDefault ? 'bg-[#0D47A1] text-white shadow' : 'text-gray-800 hover:bg-gray-50'}`}>GST Invoice</button>
+                <button type="button" onClick={() => set('gstDefault', false)} className={`flex-1 rounded-lg px-3 py-2 text-[10px] font-black uppercase tracking-wider transition-colors ${!form.gstDefault ? 'bg-[#0D47A1] text-white shadow' : 'text-gray-800 hover:bg-gray-50'}`}>No GST</button>
+                <button type="button" onClick={() => set('gstDefault', true)} className={`flex-1 rounded-lg px-3 py-2 text-[10px] font-black uppercase tracking-wider transition-colors ${form.gstDefault ? 'bg-[#0D47A1] text-white shadow' : 'text-gray-800 hover:bg-gray-50'}`}>Apply GST</button>
                 </div>
               </div>
               <div>
@@ -540,14 +541,66 @@ export default function StoreSettings({ productsCount = 221, categoriesList = []
               </Field>
               {form.gstDefault && (
                 <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-800">
-                  GST is applied automatically to every new bill ({form.taxMode === 'exclusive' ? 'added on top' : 'included in the price'} at {form.gstRate || 0}%).
+                  Items without their own GST get {form.gstRate || 0}% ({form.taxMode === 'exclusive' ? 'added on top' : 'included in the price'}).
                 </p>
               )}
             </div>
           </div>
+
+        {/* PASSCODES */}
+        <div className="rounded-2xl border border-black/10 bg-white p-5 shadow-sm">
+          <SectionTitle icon={<KeyRound size={18} />} title="Passcodes" hint="Change the passcode that admin, staff or sales use to sign in. Confirm with the current admin passcode. People already signed in stay signed in." />
+          <div className="grid grid-cols-1 gap-5">
+            <div className="space-y-4">
+              <div>
+                <span className="mb-1.5 block text-[9px] font-black uppercase tracking-wider text-black">Change the passcode for</span>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Passcode to change">
+                  {([
+                    ['staff', 'Staff', 'Billing, history, credits'],
+                    ['sales', 'Sales', 'Billing only'],
+                    ['admin', 'Admin', 'Full access'],
+                  ] as const).map(([k, t, sub]) => (
+                    <button key={k} type="button" role="radio" aria-checked={pcTarget === k} onClick={() => { setPcTarget(k); setPcMsg(null); }}
+                      className={`min-w-0 rounded-xl border px-3 py-2 text-left transition-colors ${pcTarget === k ? 'border-[#0D47A1] bg-[#64B5F6]/10 text-shop' : 'border-gray-200 text-gray-800 hover:bg-gray-50'}`}>
+                      <span className="block text-[10px] font-black uppercase tracking-wider">{t}</span>
+                      <span className="block truncate text-[10px] font-semibold text-black/65">{sub}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <Field label="Current admin passcode *">
+                <PasswordInput autoComplete="off" value={pcCurrent} onChange={v => { setPcCurrent(v); setPcMsg(null); }} />
+              </Field>
+            </div>
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <Field label={`New ${pcTarget} passcode *`}>
+                  <PasswordInput autoComplete="new-password" value={pcNew} onChange={v => { setPcNew(v); setPcMsg(null); }} />
+                </Field>
+                <Field label="Type it again *">
+                  <PasswordInput autoComplete="new-password" value={pcAgain} onChange={v => { setPcAgain(v); setPcMsg(null); }} />
+                </Field>
+              </div>
+              <p className="text-[11px] font-medium text-gray-500">
+                At least 4 characters, no spaces.{pcAgain && pcNew !== pcAgain ? ' The two entries do not match yet.' : ''}
+              </p>
+              <button
+                type="button"
+                onClick={handleChangePasscode}
+                disabled={!pcReady || pcBusy}
+                className="inline-flex items-center gap-2 rounded-xl bg-[#0D47A1] px-5 py-3 text-xs font-black uppercase tracking-wider text-white shadow transition-all hover:brightness-110 disabled:cursor-not-allowed disabled:bg-gray-400"
+              >
+                <KeyRound size={14} /> {pcBusy ? 'Changing…' : `Change ${pcTarget} passcode`}
+              </button>
+              {pcMsg && (
+                <p className={`rounded-xl border px-3.5 py-2 text-xs font-bold ${pcMsg.type === 'success' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-red-200 bg-red-50 text-red-800'}`}>{pcMsg.text}</p>
+              )}
+            </div>
+          </div>
+        </div>
         </div>
 
-        <div className="flex flex-col gap-5">
+        <div className="flex min-w-0 flex-col gap-5">
         {/* SHOP ADDRESS */}
         <div className="rounded-2xl border border-black/10 bg-white p-5 shadow-sm">
           <SectionTitle icon={<MapPin size={18} />} title="Shop Address" hint="Printed on invoices, receipts, coupons and WhatsApp messages" />
@@ -626,7 +679,7 @@ export default function StoreSettings({ productsCount = 221, categoriesList = []
             </div>
           </div>
 
-          <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="mt-4 grid grid-cols-1 gap-4 2xl:grid-cols-2">
             <Field label="WhatsApp Payment Message">
               <textarea
                 rows={10}
@@ -662,48 +715,6 @@ export default function StoreSettings({ productsCount = 221, categoriesList = []
           </div>
         </div>
 
-        {/* PASSCODES */}
-        <div className="rounded-2xl border border-black/10 bg-white p-5 shadow-sm">
-          <SectionTitle icon={<KeyRound size={18} />} title="Passcodes" hint="Change the passcode that admin or staff use to sign in. You confirm with the current admin passcode. People already signed in stay signed in." />
-          <div className="grid grid-cols-1 gap-5">
-            <div className="space-y-4">
-              <div>
-                <span className="mb-1.5 block text-[9px] font-black uppercase tracking-wider text-black">Change the passcode for</span>
-                <div className="flex gap-2">
-                  <button type="button" onClick={() => setPcTarget('staff')} className={`flex-1 rounded-xl border px-3 py-2.5 text-[10px] font-black uppercase tracking-wider transition-colors ${pcTarget === 'staff' ? 'border-[#0D47A1] bg-[#64B5F6]/10 text-shop' : 'border-gray-200 text-gray-800 hover:bg-gray-50'}`}>Staff (billing only)</button>
-                  <button type="button" onClick={() => setPcTarget('admin')} className={`flex-1 rounded-xl border px-3 py-2.5 text-[10px] font-black uppercase tracking-wider transition-colors ${pcTarget === 'admin' ? 'border-[#0D47A1] bg-[#64B5F6]/10 text-shop' : 'border-gray-200 text-gray-800 hover:bg-gray-50'}`}>Admin (full access)</button>
-                </div>
-              </div>
-              <Field label="Current admin passcode *">
-                <PasswordInput autoComplete="off" value={pcCurrent} onChange={v => { setPcCurrent(v); setPcMsg(null); }} />
-              </Field>
-            </div>
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <Field label={`New ${pcTarget} passcode *`}>
-                  <PasswordInput autoComplete="new-password" value={pcNew} onChange={v => { setPcNew(v); setPcMsg(null); }} />
-                </Field>
-                <Field label="Type it again *">
-                  <PasswordInput autoComplete="new-password" value={pcAgain} onChange={v => { setPcAgain(v); setPcMsg(null); }} />
-                </Field>
-              </div>
-              <p className="text-[11px] font-medium text-gray-500">
-                At least 4 characters, no spaces.{pcAgain && pcNew !== pcAgain ? ' The two entries do not match yet.' : ''}
-              </p>
-              <button
-                type="button"
-                onClick={handleChangePasscode}
-                disabled={!pcReady || pcBusy}
-                className="inline-flex items-center gap-2 rounded-xl bg-[#0D47A1] px-5 py-3 text-xs font-black uppercase tracking-wider text-white shadow transition-all hover:brightness-110 disabled:cursor-not-allowed disabled:bg-gray-400"
-              >
-                <KeyRound size={14} /> {pcBusy ? 'Changing…' : `Change ${pcTarget} passcode`}
-              </button>
-              {pcMsg && (
-                <p className={`rounded-xl border px-3.5 py-2 text-xs font-bold ${pcMsg.type === 'success' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-red-200 bg-red-50 text-red-800'}`}>{pcMsg.text}</p>
-              )}
-            </div>
-          </div>
-        </div>
         </div>
       </div>
     </div>
