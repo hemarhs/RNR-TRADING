@@ -900,7 +900,22 @@ export default function POSBilling() {
 
   const handleVerifyPasscode = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    const result = await verifyPasscode(passcode);
+    let result: Awaited<ReturnType<typeof verifyPasscode>> | null = null;
+    try {
+      result = await verifyPasscode(passcode);
+    } catch (err) {
+      // Usually a page left open from before an update: its login call no longer matches the
+      // server. Reload once to fetch the new version; if that already happened, say so.
+      console.error("Login call failed:", err);
+      if (!sessionStorage.getItem("pos_login_reloaded")) {
+        sessionStorage.setItem("pos_login_reloaded", "1");
+        window.location.reload();
+        return;
+      }
+      setPasscodeError("Could not reach the server. Check the internet connection and try again.");
+      return;
+    }
+    sessionStorage.removeItem("pos_login_reloaded");
     if (result && result.success) {
       sessionStorage.setItem("pos_authorized", "true");
       sessionStorage.setItem("pos_role", result.role || "admin");
