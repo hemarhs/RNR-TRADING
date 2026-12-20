@@ -44,6 +44,13 @@ export interface PrintableReceiptItem {
   tier_qty_base?: number | null;
   /** Photo of the billed variant (A4 / PDF invoice only; thermal slips stay text-only). */
   image_url?: string | null;
+  /** Item-level GST (bills from 2026-12-20): this line's rate, Inclusive / Exclusive and HSN. */
+  gst_rate?: number | null;
+  tax_mode?: string | null;
+  hsn_code?: string | null;
+  price_type?: string | null;
+  description?: string | null;
+  desc?: string | null;
 }
 
 /** Small item photo on the A4 invoice. A photo that fails to load is simply left out. */
@@ -93,12 +100,38 @@ export interface PrintableReceiptProps {
     invoice_number?: string;
     invoiceNo?: string;
     items?: PrintableReceiptItem[];
+    sale_type?: string | null;
+    customer_gstin?: string | null;
   };
   paper?: string;
   size?: string;
+  /** Another document printed in this same design (e.g. "QUOTATION"): replaces the invoice title. */
+  docTitle?: string;
+  /** Extra lines under the number and date (e.g. Valid until). */
+  docMeta?: { label: string; value: string }[];
+  /** A quotation has no payment: leave out the payment lines and mode. */
+  hidePayment?: boolean;
+  /** Line under "Terms & Notes" (e.g. quotation notes). */
+  notes?: string | null;
 }
 
-export default function PrintableReceipt({ order, paper, size }: PrintableReceiptProps) {
+/** "HSN 0910 · GST 5% incl." for a line that carries its own GST. */
+function lineTaxNote(item: PrintableReceiptItem): string {
+  const parts: string[] = [];
+  if (item.hsn_code) parts.push(`HSN ${item.hsn_code}`);
+  if (item.gst_rate !== undefined && item.gst_rate !== null && String(item.gst_rate) !== "") {
+    const r = Number(item.gst_rate) || 0;
+    parts.push(r > 0 ? `GST ${r}% ${String(item.tax_mode).toLowerCase() === "exclusive" ? "excl." : "incl."}` : "No GST");
+  }
+  return parts.join(" · ");
+}
+
+const QUOTATION_TERMS = [
+  "This is a quotation, not a tax invoice. Prices and stock are confirmed when the invoice is made.",
+  "GST is shown per item as quoted.",
+];
+
+export default function PrintableReceipt({ order, paper, size, docTitle, docMeta, hidePayment = false, notes }: PrintableReceiptProps) {
   // Thermal: measure the slip so the printed page is exactly one strip of roll, not an A4 sheet.
   const thermalRef = React.useRef<HTMLDivElement>(null);
   const [rollMm, setRollMm] = React.useState(0);
@@ -137,7 +170,11 @@ export default function PrintableReceipt({ order, paper, size }: PrintableReceip
     order.credit_status === "paid" ||
     totals.balance === 0;
   const isUnsettledCredit = isCredit && !isSettled;
-  const title = invoiceTitleFor({ isAdvance, isSettled });
+  const title = docTitle || invoiceTitleFor({ isAdvance, isSettled });
+  // A quotation is an offer, not a bill: no "Bill No", no time of sale, offer terms instead of receipt terms.
+  const isQuote = String(order.status || "").toUpperCase() === "QUOTATION";
+  const saleType = String(order.sale_type || "").toUpperCase() === "WHOLESALE" ? "Wholesale" : String(order.sale_type || "").toUpperCase() === "RETAIL" ? "Retail" : "";
+  const customerGstin = String(order.customer_gstin || "").trim();
 
   const formattedDate = order.created_at
     ? new Date(order.created_at).toLocaleDateString("en-IN", {
@@ -185,7 +222,7 @@ export default function PrintableReceipt({ order, paper, size }: PrintableReceip
       : [];
 
 
-  const payRows = buildPaymentRows(order);
+  const payRows = hidePayment ? [] : buildPaymentRows(order);
 
   if (paper === "thermal") {
     const roll = size === "58" ? 58 : 80;
@@ -206,6 +243,7 @@ export default function PrintableReceipt({ order, paper, size }: PrintableReceip
         qtyLabel: formatLineQty(qty, item.unit, item.sell_type, item.tier_qty_base),
         rateSuffix: lineRateSuffix(item.unit, item.sell_type, item.tier_qty_base),
         total: Math.round(unitPrice * qty * 100) / 100,
+        taxNote: lineTaxNote(item),
       };
     });
     // Loose lines count as one item each; weights are never added to piece counts.
@@ -268,12 +306,17 @@ export default function PrintableReceipt({ order, paper, size }: PrintableReceip
         {line}
 
         {/* Bill details */}
-        {row(`Bill No: ${displayInvoiceId}`, "")}
-        {row(`Date: ${date}`, time)}
+        {row(`${isQuote ? "Quotation No" : "Bill No"}: ${displayInvoiceId}`, "")}
+        {row(`Date: ${date}`, isQuote ? "" : time)}
+        {(docMeta || []).map((m) => (
+          <div key={m.label}>{row(`${m.label}: ${m.value}`, "")}</div>
+        ))}
+        {saleType && row(`Type: ${saleType}`, "")}
         <p className="break-words">
           Name: {order.customer_name?.trim() || "Walk-in"}
           {order.customer_phone ? ` · ${order.customer_phone}` : ""}
         </p>
+        {customerGstin && <p className="break-words">Cust. GSTIN: {customerGstin}</p>}
 
         {line}
         {/* Item table */}
@@ -296,7 +339,10 @@ export default function PrintableReceipt({ order, paper, size }: PrintableReceip
           <tbody>
             {lines.map((l, i) => (
               <tr key={i} className="align-top">
-                <td className="break-words pr-1 py-0.5">{l.name}</td>
+                <td className="break-words pr-1 py-0.5">
+                  {l.name}
+                  {l.taxNote ? <span className="block text-[0.85em]">{l.taxNote}</span> : null}
+                </td>
                 <td className="text-center tabular-nums py-0.5">{l.qtyLabel}</td>
                 <td className="text-right tabular-nums py-0.5">{num(l.unitPrice)}{l.rateSuffix}</td>
                 <td className="text-right tabular-nums py-0.5">{num(l.total)}</td>
@@ -309,16 +355,27 @@ export default function PrintableReceipt({ order, paper, size }: PrintableReceip
         {totals.manualDiscount > 0 && row(`Discount${totals.discountType === "PERCENT" && totals.discountValue > 0 ? ` (${totals.discountValue}%)` : ""}`, `-${money(totals.manualDiscount)}`)}
         {totals.couponDiscount > 0 && row(`Coupon${(order as any).coupon_code ? ` ${(order as any).coupon_code}` : ""}`, `-${money(totals.couponDiscount)}`)}
         {totals.discount > 0 && totals.manualDiscount === 0 && totals.couponDiscount === 0 && row("Discount", `-${money(totals.discount)}`)}
-        {totals.gstAmount > 0 && (
+        {totals.gstAmount > 0 && totals.lineTax && totals.gstBreakdown.length > 0 ? (
+          <>
+            {row(totals.lineTaxMode === "exclusive" ? "GST (added)" : totals.lineTaxMode === "mixed" ? "GST (per item)" : "GST (incl. in total)", money(totals.gstAmount))}
+            {totals.gstBreakdown.map((r) => (
+              <div key={r.rate}>
+                {row(`  Taxable @ ${r.rate}%`, money(r.taxable))}
+                {row(`  CGST @ ${r.rate / 2}%`, money(r.cgst))}
+                {row(`  SGST @ ${r.rate / 2}%`, money(r.sgst))}
+              </div>
+            ))}
+          </>
+        ) : totals.gstAmount > 0 ? (
           <>
             {row(`CGST @ ${totals.gstPercent / 2}%`, money(totals.cgst))}
             {row(`SGST @ ${totals.gstPercent / 2}%`, money(totals.sgst))}
           </>
-        )}
+        ) : null}
         {totals.deliveryFee > 0 && row("Delivery", money(totals.deliveryFee))}
 
         {dbl}
-        {row(totals.gstAmount > 0 ? (totals.taxMode === "exclusive" ? "TOTAL (GST added)" : "TOTAL (incl. GST)") : "TOTAL", money(totals.grandTotal), "text-[1.35em] font-black")}
+        {row(totals.gstAmount > 0 ? (totals.lineTax && totals.lineTaxMode === "mixed" ? "TOTAL" : totals.taxMode === "exclusive" ? "TOTAL (GST added)" : "TOTAL (incl. GST)") : "TOTAL", money(totals.grandTotal), "text-[1.35em] font-black")}
         {dbl}
 
         {/* Payment */}
@@ -330,6 +387,7 @@ export default function PrintableReceipt({ order, paper, size }: PrintableReceip
         </div>
 
         {line}
+        {notes ? <p className="break-words whitespace-pre-wrap">Note: {notes}</p> : null}
         <div className="text-center">
           <p className="font-bold">thank you — come again</p>
         </div>
@@ -410,9 +468,15 @@ export default function PrintableReceipt({ order, paper, size }: PrintableReceip
             #{displayInvoiceId}
           </p>
           <p className="text-xs text-zinc-500 mt-0.5">{formattedDate}</p>
-          <p className="text-xs text-zinc-500 mt-0.5 uppercase">
-            Mode: {paymentModeLabel(order)}{upiViaOf(order) ? ` · via ${upiViaOf(order)}` : ""}
-          </p>
+          {(docMeta || []).map((m) => (
+            <p key={m.label} className="text-xs text-zinc-600 mt-0.5 font-semibold">{m.label}: {m.value}</p>
+          ))}
+          {saleType && <p className="text-xs text-zinc-600 mt-0.5 font-semibold uppercase">{saleType} sale</p>}
+          {!hidePayment && (
+            <p className="text-xs text-zinc-500 mt-0.5 uppercase">
+              Mode: {paymentModeLabel(order)}{upiViaOf(order) ? ` · via ${upiViaOf(order)}` : ""}
+            </p>
+          )}
         </div>
       </div>
 
@@ -438,6 +502,9 @@ export default function PrintableReceipt({ order, paper, size }: PrintableReceip
             <div className="text-xs text-zinc-600 mt-0.5 max-w-[240px]">
               {order.customer_address}
             </div>
+          )}
+          {customerGstin && (
+            <div className="text-xs text-zinc-800 mt-0.5 font-mono font-semibold">GSTIN: {customerGstin}</div>
           )}
         </div>
 
@@ -465,7 +532,10 @@ export default function PrintableReceipt({ order, paper, size }: PrintableReceip
                 <div className="flex items-start justify-between gap-2">
                   <span className="flex min-w-0 items-center gap-2 font-semibold text-xs text-zinc-900 leading-snug break-words">
                     <ItemPhoto url={item.image_url} />
-                    <span className="min-w-0">{index + 1}. {name}</span>
+                    <span className="min-w-0">
+                      {index + 1}. {name}
+                      {lineTaxNote(item) ? <span className="block text-[10px] font-medium text-zinc-500">{lineTaxNote(item)}</span> : null}
+                    </span>
                   </span>
                   <span className="font-mono font-bold text-xs text-zinc-900 tabular-nums whitespace-nowrap">
                     ₹{formatINR(itemTotal)}
@@ -507,7 +577,13 @@ export default function PrintableReceipt({ order, paper, size }: PrintableReceip
                   <td className="py-2.5 px-2 text-left w-[44%] break-words">
                     <div className="flex items-center gap-2 font-medium text-zinc-900">
                       <ItemPhoto url={item.image_url} />
-                      <span className="min-w-0">{name}</span>
+                      <span className="min-w-0">
+                        {name}
+                        {(item.description || item.desc) && !String(name).includes(String(item.description || item.desc)) ? (
+                          <span className="block text-[10px] font-normal text-zinc-500">{item.description || item.desc}</span>
+                        ) : null}
+                        {lineTaxNote(item) ? <span className="block text-[10px] font-normal text-zinc-500">{lineTaxNote(item)}</span> : null}
+                      </span>
                     </div>
                   </td>
                   <td className="py-2.5 px-2 text-center text-zinc-800 font-medium w-[12%]">
@@ -558,7 +634,8 @@ export default function PrintableReceipt({ order, paper, size }: PrintableReceip
           {/* Terms & Notes */}
           <div className="text-[11px] text-slate-500 leading-relaxed pt-2 space-y-0.5 border-t border-zinc-100">
             <p className="font-semibold text-slate-700 mb-0.5">Terms &amp; Notes:</p>
-            {DEFAULT_INVOICE_TERMS.map((term, idx) => (
+            {notes ? <p className="whitespace-pre-wrap text-slate-700">{notes}</p> : null}
+            {(isQuote ? QUOTATION_TERMS : DEFAULT_INVOICE_TERMS).map((term, idx) => (
               <p key={idx}>• {term}</p>
             ))}
           </div>

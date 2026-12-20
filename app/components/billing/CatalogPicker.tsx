@@ -24,6 +24,14 @@ export type PickerEntry = {
   imageUrl?: string; // this selling option's photo (falls back to the product photo)
   stockItemId?: string; // the selling option (product_stock_items.id) stock comes off
   packType?: string | null; // "Packet", "Bottle" ... for packaged options
+  /** The product's GST for a new line (its own rate, else the shop default) and HSN code. */
+  gstRate?: number;
+  taxMode?: "inclusive" | "exclusive";
+  hsnCode?: string | null;
+  /** RETAIL / WHOLESALE: which price list `price` / `priceTiers` come from. */
+  priceType?: "RETAIL" | "WHOLESALE";
+  /** Wholesale list asked for, but this option has no wholesale price (retail shown). */
+  wholesaleMissing?: boolean;
 };
 
 /** What the cashier ticked: a selling option, the fixed loose size (if any) and how many. */
@@ -253,7 +261,7 @@ export default function CatalogPicker({
   );
 
   const listEl = (
-        <div className="min-h-[10rem] flex-1 overflow-y-auto overflow-x-hidden overscroll-contain divide-y divide-black/5">
+        <div className={`min-h-[10rem] flex-1 overflow-y-auto overflow-x-hidden divide-y divide-black/5 ${embedded ? "" : "overscroll-contain"}`}>
           {list.length === 0 && (
             <div className="p-6 text-center">
               <p className="text-xs font-semibold text-black/70">{onlyPicked && !search ? "Nothing ticked yet." : <>No items match &quot;{search}&quot;.</>}</p>
@@ -386,7 +394,8 @@ export default function CatalogPicker({
     return (
       <div className="flex flex-col overflow-hidden rounded-xl border border-black/10 bg-white" aria-label="Catalog">
         {searchBar}
-        <div className="flex max-h-[30rem] min-h-[12rem] flex-col">{listEl}</div>
+        {/* A short list that hands the scroll back to the page at its ends (no scroll trap). */}
+        <div className="flex max-h-[min(22rem,45dvh)] min-h-[10rem] flex-col">{listEl}</div>
       </div>
     );
   }

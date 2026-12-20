@@ -4,6 +4,8 @@ import { isSupabaseConfigured, supabase } from './supabase';
 import { friendlyQuotationError, quotationFromRow, type Quotation, type QuotationInput } from './quotations';
 
 const NOT_CONNECTED = 'Database not connected.';
+const QUOTATION_V3_HINT =
+  'Quotations with item GST and delivery charges need the 2026-12-20 database update: run supabase_migrations/2026-12-20_retail_wholesale_gst_invoices.sql in Supabase, then try again.';
 
 export async function listQuotations(): Promise<Quotation[]> {
   if (!isSupabaseConfigured) return [];
@@ -43,6 +45,8 @@ export async function saveQuotation(input: QuotationInput, actor: string | null)
     discount_value: Number(input.discount_value) || 0,
     coupon_code: (input.coupon_code || '').trim().toUpperCase() || null,
     notes: input.notes || null,
+    sale_type: input.sale_type === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL',
+    delivery_charge: Math.max(0, Math.round((Number(input.delivery_charge) || 0) * 100) / 100),
   };
   const items = (input.items || []).map((l) => ({
     product_id: l.product_id || null,
@@ -56,9 +60,19 @@ export async function saveQuotation(input: QuotationInput, actor: string | null)
     unit: l.unit || null,
     rate: Number(l.rate),
     image_url: l.image_url || null,
+    gst_rate: Number(l.gst_rate) || 0,
+    tax_mode: l.tax_mode === 'exclusive' ? 'exclusive' : 'inclusive',
+    hsn_code: l.hsn_code || null,
+    price_type: l.price_type === 'WHOLESALE' ? 'WHOLESALE' : l.price_type === 'RETAIL' ? 'RETAIL' : header.sale_type,
   }));
+  // Item GST / delivery / Retail-Wholesale need the 2026-12-20 update: check before saving anything.
+  const probe = await supabase.from('quotations').select('delivery_charge, sale_type').limit(1);
+  if (probe.error && /delivery_charge|sale_type|column|schema cache/i.test(probe.error.message || '')) {
+    throw new Error(QUOTATION_V3_HINT);
+  }
   const { data, error } = await supabase.rpc('rnr_save_quotation', { p_quotation: header, p_items: items, p_actor: actor });
   if (error || !data) throw new Error(friendlyQuotationError(error || 'The quotation could not be saved.'));
+  // An older database ignores item GST / delivery / Retail-Wholesale: say so instead of dropping them.
   // An older database ignores the coupon: say so instead of silently dropping it.
   if (header.coupon_code && !('coupon_code' in ((data as any).quotation || {}))) {
     throw new Error('Coupons on quotations need a database update: run supabase_migrations/2026-12-19_coupons_quotations.sql in Supabase, then try again.');

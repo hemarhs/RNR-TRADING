@@ -4,7 +4,8 @@ import React, { useState } from "react";
 import { L } from "@/app/components/i18n/LangToggle";
 import type { UiLang } from "@/lib/i18n";
 import { flushSync } from "react-dom";
-import { Plus, Trash2, Info, ChevronDown, CornerDownLeft } from "lucide-react";
+import { Plus, Trash2, Info, ChevronDown, CornerDownLeft, Copy } from "lucide-react";
+import { GST_PRESETS, fmtRate, parseGstRate, type TaxMode } from "@/lib/gst";
 import type { ProductVariant, StockItemInput } from "@/lib/types";
 import VariantImageField from "@/app/components/inventory/VariantImageField";
 import {
@@ -45,7 +46,9 @@ export type LooseDraft = {
   showInBilling: boolean;
   stockBase?: number; // existing option: current stock (read-only here)
   pricingMode: "PER_UNIT" | "FIXED"; // PER_UNIT only on loose items saved before fixed prices became the only option
-  priceRows: PriceRow[]; // fixed prices: quantity (in `unit`) + its own selling price
+  priceRows: PriceRow[]; // RETAIL fixed prices: quantity (in `unit`) + its own selling price
+  wholesaleRows: PriceRow[]; // WHOLESALE fixed prices, set on their own (may use other quantities)
+  wholesalePrice: string; // PER_UNIT (old) loose items only: wholesale price per unit
 };
 
 /** One quantity + price row of a loose item (quantity typed in the item's unit). */
@@ -61,6 +64,7 @@ export type PackDraft = {
   opening: string;
   cost: string;
   price: string;
+  wholesale: string; // wholesale price per pack ("" = none)
   alert: string; // packs
   showInBilling: boolean;
   stockBase?: number;
@@ -68,7 +72,24 @@ export type PackDraft = {
   imageUrl: string | null; // this package size's own photo (Storage link)
 };
 
-export type OptionsDraft = { mode: SellMode; loose: LooseDraft; packs: PackDraft[] };
+/** GST of the product: rate "" = not set (billing uses the shop default), "custom" lets the admin type one. */
+export type GstDraft = { choice: string; custom: string; mode: TaxMode };
+export type OptionsDraft = { mode: SellMode; loose: LooseDraft; packs: PackDraft[]; gst: GstDraft };
+
+export const emptyGstDraft = (rate: number | null = null, mode: TaxMode = "inclusive"): GstDraft => {
+  if (rate === null || rate === undefined || !Number.isFinite(Number(rate))) return { choice: "", custom: "", mode };
+  const preset = (GST_PRESETS as readonly number[]).includes(Number(rate));
+  return { choice: preset ? String(Number(rate)) : "custom", custom: preset ? "" : String(Number(rate)), mode };
+};
+
+/** The GST the form will save: null rate = not set (shop default in billing). */
+export function draftGst(g: GstDraft): { rate: number | null; mode: TaxMode; error?: string } {
+  if (g.choice === "") return { rate: null, mode: g.mode };
+  const raw = g.choice === "custom" ? g.custom : g.choice;
+  const rate = parseGstRate(raw);
+  if (rate === null) return { rate: null, mode: g.mode, error: "GST rate must be a number from 0 to 100 (for example 5 or 18)." };
+  return { rate, mode: g.mode };
+}
 
 export const newKey = () => `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
@@ -81,6 +102,8 @@ export const emptyLoose = (): LooseDraft => ({
   showInBilling: true,
   pricingMode: "FIXED",
   priceRows: [emptyPriceRow()],
+  wholesaleRows: [emptyPriceRow()],
+  wholesalePrice: "",
 });
 export const emptyPriceRow = (): PriceRow => ({ key: newKey(), qty: "", price: "", imageUrl: null });
 export const emptyPack = (): PackDraft => ({
@@ -92,16 +115,32 @@ export const emptyPack = (): PackDraft => ({
   opening: "",
   cost: "",
   price: "",
+  wholesale: "",
   alert: "",
   showInBilling: true,
   imageUrl: null,
 });
-export const emptyOptionsDraft = (): OptionsDraft => ({ mode: "LOOSE", loose: emptyLoose(), packs: [emptyPack()] });
+export const emptyOptionsDraft = (gst?: { rate: number | null; mode: TaxMode }): OptionsDraft => ({
+  mode: "LOOSE",
+  loose: emptyLoose(),
+  packs: [emptyPack()],
+  gst: emptyGstDraft(gst?.rate ?? null, gst?.mode ?? "inclusive"),
+});
 
 const str = (n: number | null | undefined) => (n === null || n === undefined || !Number.isFinite(Number(n)) ? "" : String(Number(n)));
 
-/** Builds the form draft from a product's saved selling options. */
-export function draftFromVariants(variants: ProductVariant[] | undefined): OptionsDraft {
+const tierRows = (tiers: { qtyBase: number; price: number; imageUrl?: string | null }[] | undefined, unit: Unit): PriceRow[] => [
+  ...[...(tiers || [])]
+    .sort((a, b) => a.qtyBase - b.qtyBase)
+    .map((t) => ({ key: newKey(), qty: str(Math.round(fromBase(t.qtyBase, unit) * 1000) / 1000), price: str(t.price), imageUrl: t.imageUrl || null })),
+  emptyPriceRow(),
+];
+
+/** Builds the form draft from a product's saved selling options (and its GST, when given). */
+export function draftFromVariants(
+  variants: ProductVariant[] | undefined,
+  tax?: { rate: number | null | undefined; mode: TaxMode | null | undefined },
+): OptionsDraft {
   const list = variants || [];
   const looseV = list.find((v) => v.sellType === "LOOSE");
   const packsV = list.filter((v) => v.sellType !== "LOOSE");
@@ -117,12 +156,9 @@ export function draftFromVariants(variants: ProductVariant[] | undefined): Optio
         showInBilling: looseV.showInBilling !== false,
         stockBase: looseV.stockBase ?? 0,
         pricingMode: looseV.pricingMode === "FIXED" ? "FIXED" : "PER_UNIT",
-        priceRows: [
-          ...[...(looseV.priceTiers || [])]
-            .sort((a, b) => a.qtyBase - b.qtyBase)
-            .map((t) => ({ key: newKey(), qty: str(Math.round(fromBase(t.qtyBase, (looseV.unit || "kg") as Unit) * 1000) / 1000), price: str(t.price), imageUrl: t.imageUrl || null })),
-          emptyPriceRow(),
-        ],
+        priceRows: tierRows(looseV.priceTiers, (looseV.unit || "kg") as Unit),
+        wholesaleRows: tierRows(looseV.wholesaleTiers, (looseV.unit || "kg") as Unit),
+        wholesalePrice: looseV.wholesalePrice ? str(looseV.wholesalePrice) : "",
       }
     : emptyLoose();
   const packs: PackDraft[] = packsV.length
@@ -136,6 +172,7 @@ export function draftFromVariants(variants: ProductVariant[] | undefined): Optio
         opening: "",
         cost: str(v.cost),
         price: str(v.price),
+        wholesale: v.wholesalePrice ? str(v.wholesalePrice) : "",
         alert: v.lowStockAlert ? str(v.lowStockAlert) : "",
         showInBilling: v.showInBilling !== false,
         stockBase: v.stockBase ?? 0,
@@ -143,7 +180,7 @@ export function draftFromVariants(variants: ProductVariant[] | undefined): Optio
         imageUrl: v.imageUrl || null,
       }))
     : [emptyPack()];
-  return { mode, loose, packs };
+  return { mode, loose, packs, gst: emptyGstDraft(tax?.rate ?? null, tax?.mode || "inclusive") };
 }
 
 /** Checks the draft and turns it into what the database function takes (base units). */
@@ -164,9 +201,13 @@ export function draftToStockItems(draft: OptionsDraft): { items?: StockItemInput
     let price: number | string = 0;
     let tiers: { qty_base: number; price: number }[] | undefined;
     const parsed = priceRowsToTiers(l.priceRows, l.unit);
-    if (parsed.error) return { error: `Loose selling price · ${parsed.error}` };
+    if (parsed.error) return { error: `Loose retail price · ${parsed.error}` };
     const photoOnly = l.priceRows.findIndex((r) => r.imageUrl && !r.qty.trim() && !r.price.trim());
-    if (photoOnly >= 0) return { error: `Loose selling price · Row ${photoOnly + 1}: enter the quantity and price for this image, or remove the image.` };
+    if (photoOnly >= 0) return { error: `Loose retail price · Row ${photoOnly + 1}: enter the quantity and price for this image, or remove the image.` };
+    const parsedW = priceRowsToTiers(l.wholesaleRows || [], l.unit);
+    if (parsedW.error) return { error: `Loose wholesale price · ${parsedW.error}` };
+    const photoOnlyW = (l.wholesaleRows || []).findIndex((r) => r.imageUrl && !r.qty.trim() && !r.price.trim());
+    if (photoOnlyW >= 0) return { error: `Loose wholesale price · Row ${photoOnlyW + 1}: enter the quantity and price for this image, or remove the image.` };
     // An item saved with a per-kg / per-L rate keeps it until fixed prices are entered for it.
     const keepPerUnit = Boolean(l.id) && l.pricingMode === "PER_UNIT" && (parsed.tiers?.length ?? 0) === 0;
     const pricingMode: "PER_UNIT" | "FIXED" = keepPerUnit ? "PER_UNIT" : "FIXED";
@@ -185,6 +226,12 @@ export function draftToStockItems(draft: OptionsDraft): { items?: StockItemInput
     if (!l.id && opening === null) return { error: "Loose opening quantity must be 0 or more." };
     const alert = parseNonNegative(l.alert);
     if (alert === null) return { error: "Loose low-stock alert must be 0 or more." };
+    let wholesalePrice: number | null = null;
+    if (pricingMode === "PER_UNIT" && l.wholesalePrice.trim()) {
+      const w = money(l.wholesalePrice, `loose wholesale price (per ${unitLabel(l.unit)})`, true);
+      if (typeof w === "string") return { error: w };
+      wholesalePrice = w;
+    }
     items.push({
       id: l.id,
       sell_type: "LOOSE",
@@ -197,6 +244,8 @@ export function draftToStockItems(draft: OptionsDraft): { items?: StockItemInput
       sort_order: 0,
       pricing_mode: pricingMode,
       price_tiers: tiers,
+      wholesale_price: wholesalePrice,
+      wholesale_tiers: pricingMode === "FIXED" ? parsedW.tiers || [] : undefined,
     });
   }
 
@@ -213,6 +262,12 @@ export function draftToStockItems(draft: OptionsDraft): { items?: StockItemInput
       if (typeof price === "string") return { error: price };
       const cost = money(p.cost, `cost price per ${p.packType || "pack"} for ${name}`, false);
       if (typeof cost === "string") return { error: cost };
+      let wholesale: number | null = null;
+      if ((p.wholesale || "").trim()) {
+        const w = money(p.wholesale, `wholesale price per ${p.packType || "pack"} for ${name}`, true);
+        if (typeof w === "string") return { error: w };
+        wholesale = w;
+      }
       const opening = parseNonNegative(p.opening);
       if (!p.id && (opening === null || !Number.isInteger(opening))) return { error: `${name}: opening stock must be a whole number of packs.` };
       const alert = parseNonNegative(p.alert);
@@ -229,6 +284,7 @@ export function draftToStockItems(draft: OptionsDraft): { items?: StockItemInput
         label: p.label.trim() || null,
         cost_price: cost,
         selling_price: price,
+        wholesale_price: wholesale,
         low_stock_qty: alert,
         opening_qty: p.id ? undefined : opening || 0,
         show_in_billing: p.showInBilling,
@@ -258,9 +314,20 @@ const Toggle = ({ on, onChange, label }: { on: boolean; onChange: (v: boolean) =
  * Loose selling prices: one row per quantity the shop sells (1 kg = ₹700, 2 kg = ₹1,300 ...).
  * The admin types only the number; the unit comes from the Measurement Unit. Enter on the price adds the next row.
  */
-function PriceRowsEditor({ l, setLoose }: { l: LooseDraft; setLoose: (patch: Partial<LooseDraft>) => void }) {
+function PriceRowsEditor({
+  l,
+  rows: rowsIn,
+  setRows,
+  kind,
+}: {
+  l: LooseDraft;
+  rows: PriceRow[];
+  setRows: (rows: PriceRow[]) => void;
+  kind: "retail" | "wholesale";
+}) {
   const lu = unitLabel(l.unit);
-  const rows = l.priceRows.length ? l.priceRows : [emptyPriceRow()];
+  const rows = rowsIn.length ? rowsIn : [emptyPriceRow()];
+  const setLoose = (patch: { priceRows: PriceRow[] }) => setRows(patch.priceRows);
   const [imgErr, setImgErr] = useState<Record<string, string>>({});
   const setRowImgErr = (key: string, msg: string | null) =>
     setImgErr((prev) => {
@@ -270,7 +337,7 @@ function PriceRowsEditor({ l, setLoose }: { l: LooseDraft; setLoose: (patch: Par
       return next;
     });
   // Focus moves at once (no delay) so fast typing after Enter never lands in the wrong box.
-  const focusCell = (key: string, cell: "qty" | "price") => document.getElementById(`price-row-${cell}-${key}`)?.focus();
+  const focusCell = (key: string, cell: "qty" | "price") => document.getElementById(`price-row-${kind}-${cell}-${key}`)?.focus();
   const addRowAndFocus = () => {
     const fresh = emptyPriceRow();
     flushSync(() => setLoose({ priceRows: [...rows, fresh] }));
@@ -329,7 +396,7 @@ function PriceRowsEditor({ l, setLoose }: { l: LooseDraft; setLoose: (patch: Par
           <span>Image</span>
           <span>Quantity</span>
           <span>Unit</span>
-          <span>Selling Price</span>
+          <span>{kind === "wholesale" ? "Wholesale Price" : "Retail Price"}</span>
           <span />
         </div>
         <div className="divide-y divide-black/5">
@@ -345,7 +412,7 @@ function PriceRowsEditor({ l, setLoose }: { l: LooseDraft; setLoose: (patch: Par
                     onError={(msg) => setRowImgErr(r.key, msg)}
                   />
                   <input
-                    id={`price-row-qty-${r.key}`}
+                    id={`price-row-${kind}-qty-${r.key}`}
                     type="number"
                     min="0"
                     step="any"
@@ -362,13 +429,13 @@ function PriceRowsEditor({ l, setLoose }: { l: LooseDraft; setLoose: (patch: Par
                   <div className="relative">
                     <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-black text-black/65">₹</span>
                     <input
-                      id={`price-row-price-${r.key}`}
+                      id={`price-row-${kind}-price-${r.key}`}
                       type="number"
                       min="0"
                       step="any"
                       inputMode="decimal"
                       placeholder="Enter price"
-                      aria-label={`Selling price for row ${i + 1}`}
+                      aria-label={`${kind === "wholesale" ? "Wholesale" : "Retail"} price for row ${i + 1}`}
                       className={`${pfInput} py-1.5 pl-7 font-bold`}
                       value={r.price}
                       onWheel={(e) => e.currentTarget.blur()}
@@ -409,6 +476,93 @@ function PriceRowsEditor({ l, setLoose }: { l: LooseDraft; setLoose: (patch: Par
   );
 }
 
+/** GST of the product: a rate (presets, custom, or "shop default") and Inclusive / Exclusive. */
+function GstConfig({
+  gst,
+  onChange,
+  shopGst,
+  lang,
+  lbl,
+}: {
+  gst: GstDraft;
+  onChange: (g: GstDraft) => void;
+  shopGst: { on: boolean; rate: number; mode: TaxMode };
+  lang: UiLang;
+  lbl: string;
+}) {
+  const shopText = shopGst.on ? `${fmtRate(shopGst.rate)} ${shopGst.mode === "exclusive" ? "exclusive" : "inclusive"}` : "No GST";
+  const bad = gst.choice === "custom" && gst.custom.trim() !== "" && parseGstRate(gst.custom) === null;
+  return (
+    <div className="mt-3 rounded-xl border border-black/10 bg-[#F7FAFF] p-3">
+      <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)_minmax(0,1.3fr)] gap-3 items-end">
+        <div>
+          <label className={lbl}><span><L lang={lang} k="gstRate">GST Rate</L></span></label>
+          <select
+            aria-label="GST rate"
+            className={`${pfInput} font-bold cursor-pointer`}
+            value={gst.choice}
+            onChange={(e) => onChange({ ...gst, choice: e.target.value })}
+          >
+            <option value="">Shop default ({shopText})</option>
+            {GST_PRESETS.map((r) => (
+              <option key={r} value={String(r)}>{r === 0 ? "No GST (0%)" : fmtRate(r)}</option>
+            ))}
+            <option value="custom">Custom rate…</option>
+          </select>
+        </div>
+        <div>
+          <label className={lbl}><span>Custom %</span></label>
+          <div className="relative">
+            <input
+              type="number"
+              min="0"
+              max="100"
+              step="0.01"
+              inputMode="decimal"
+              aria-label="Custom GST rate"
+              placeholder={gst.choice === "custom" ? "e.g. 2.5" : "—"}
+              disabled={gst.choice !== "custom"}
+              className={`${pfInput} pr-7 font-bold ${bad ? "border-[#DC2626]" : ""}`}
+              value={gst.choice === "custom" ? gst.custom : ""}
+              onWheel={(e) => e.currentTarget.blur()}
+              onChange={(e) => onChange({ ...gst, custom: e.target.value })}
+            />
+            <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-black text-black/65">%</span>
+          </div>
+        </div>
+        <div>
+          <label className={lbl}><span>Prices are</span></label>
+          <div className="grid h-10 grid-cols-2 gap-1 rounded-xl border border-black/10 bg-white p-1" role="radiogroup" aria-label="GST inclusive or exclusive">
+            {(["inclusive", "exclusive"] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                role="radio"
+                aria-checked={gst.mode === m}
+                disabled={gst.choice === ""}
+                onClick={() => onChange({ ...gst, mode: m })}
+                className={`rounded-lg text-[10px] font-black uppercase tracking-wider transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${
+                  gst.mode === m && gst.choice !== "" ? "bg-[#0D47A1] text-white" : "text-black hover:bg-[#EAF3FF]"
+                }`}
+              >
+                {m === "inclusive" ? <L lang={lang} k="inclusive">Inclusive</L> : <L lang={lang} k="exclusive">Exclusive</L>}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+      <p className={pfHint}>
+        {gst.choice === ""
+          ? `Not set: billing uses the shop default (${shopText}, Settings → Billing defaults). Pick a rate to save it with this product.`
+          : gst.mode === "inclusive"
+            ? "Inclusive: the selling prices already contain GST; the bill shows the GST inside them."
+            : "Exclusive: GST is added on top of the selling prices on the bill."}
+        {bad ? " Custom rate must be 0 – 100." : ""}
+      </p>
+    </div>
+  );
+}
+
 /** Sections 2 + 3 of the product form: how the product is sold, with pricing and stock per option. */
 export default function SellingOptionsEditor({
   draft,
@@ -416,6 +570,7 @@ export default function SellingOptionsEditor({
   section,
   isEdit,
   lang = "en",
+  shopGst = { on: false, rate: 0, mode: "inclusive" },
 }: {
   draft: OptionsDraft;
   onChange: (next: OptionsDraft) => void;
@@ -423,7 +578,10 @@ export default function SellingOptionsEditor({
   isEdit: boolean;
   /** English / தமிழ் for the fixed labels only (Inventory → Add New Product switch). */
   lang?: UiLang;
+  /** The shop's billing default, used by products whose GST is not set. */
+  shopGst?: { on: boolean; rate: number; mode: TaxMode };
 }) {
+  const setGst = (gst: GstDraft) => onChange({ ...draft, gst });
   const setLoose = (patch: Partial<LooseDraft>) => onChange({ ...draft, loose: { ...draft.loose, ...patch } });
   const setPack = (key: string, patch: Partial<PackDraft>) =>
     onChange({ ...draft, packs: draft.packs.map((p) => (p.key === key ? { ...p, ...patch } : p)) });
@@ -443,16 +601,31 @@ export default function SellingOptionsEditor({
   const lbl = lang === "ta" ? pfLabel.replace("min-h-[24px]", "min-h-[40px]") : pfLabel;
   const lu = unitLabel(l.unit);
   const [priceOpen, setPriceOpen] = useState(false);
-  const pricedTiers = l.priceRows
-    .map((r) => ({ qtyBase: toBase(parsePositive(r.qty) ?? 0, l.unit), price: parsePositive(r.price) ?? 0 }))
-    .filter((t) => t.qtyBase > 0 && t.price > 0);
+  const [priceTab, setPriceTab] = useState<"retail" | "wholesale">("retail");
+  const priced = (rows: PriceRow[]) =>
+    (rows || [])
+      .map((r) => ({ qtyBase: toBase(parsePositive(r.qty) ?? 0, l.unit), price: parsePositive(r.price) ?? 0 }))
+      .filter((t) => t.qtyBase > 0 && t.price > 0);
+  const pricedTiers = priced(l.priceRows);
+  const pricedWholesale = priced(l.wholesaleRows);
+  const copyRetailQtys = () =>
+    setLoose({
+      wholesaleRows: [
+        ...l.priceRows.filter((r) => r.qty.trim()).map((r) => ({ key: newKey(), qty: r.qty, price: "", imageUrl: null })),
+        emptyPriceRow(),
+      ],
+    });
 
   // Rows are typed in the unit, so they follow it: 1 kg stays "1" and now reads 1 g. Switching between
   // weight and volume would mislabel prices, so that asks first.
   const changeUnit = (unit: Unit) => {
-    const priced = l.priceRows.some((r) => r.qty.trim() !== "" || r.price.trim() !== "");
-    if (priced && !window.confirm("Changing the unit changes what each quantity row means (1 kg becomes 1 g). The rows you typed will be cleared. Continue?")) return;
-    setLoose({ unit, priceRows: priced ? [emptyPriceRow()] : l.priceRows });
+    const typed = [...l.priceRows, ...(l.wholesaleRows || [])].some((r) => r.qty.trim() !== "" || r.price.trim() !== "");
+    if (typed && !window.confirm("Changing the unit changes what each quantity row means (1 kg becomes 1 g). The rows you typed will be cleared. Continue?")) return;
+    setLoose({
+      unit,
+      priceRows: typed ? [emptyPriceRow()] : l.priceRows,
+      wholesaleRows: typed ? [emptyPriceRow()] : l.wholesaleRows,
+    });
   };
 
   return (
@@ -548,7 +721,7 @@ export default function SellingOptionsEditor({
               >
                 <span className={`truncate font-bold ${pricedTiers.length ? "text-black" : "text-black/65"}`}>
                   {pricedTiers.length
-                    ? `${pricedTiers.length} price${pricedTiers.length === 1 ? "" : "s"} set`
+                    ? `R ${pricedTiers.length} · W ${pricedWholesale.length}`
                     : l.pricingMode === "PER_UNIT" && l.id
                       ? `₹${l.price || "0"} / ${lu}`
                       : "Set prices"}
@@ -563,19 +736,70 @@ export default function SellingOptionsEditor({
             </div>
           </div>
 
-          {/* Selling Price (Fixed): opens under the row when the Selling Price field is clicked */}
+          {/* Selling Price (Fixed): opens under the row when the Selling Price field is clicked.
+              Retail and Wholesale each have their own quantity -> price rows. */}
           {priceOpen && (
             <div className="mt-3 rounded-xl border border-[#64B5F6]/40 bg-[#F7FAFF] p-3">
-              <p className={`${pfLabel} mb-0 text-[#0A3780]`}>Selling Price · each quantity in {lu}</p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className={`${pfLabel} mb-0 min-h-0 text-[#0A3780]`}>Selling Price · each quantity in {lu}</p>
+                <div className="grid grid-cols-2 gap-1 rounded-xl border border-black/10 bg-white p-1" role="tablist" aria-label="Retail or wholesale prices">
+                  {(["retail", "wholesale"] as const).map((t) => {
+                    const n = t === "retail" ? pricedTiers.length : pricedWholesale.length;
+                    return (
+                      <button
+                        key={t}
+                        type="button"
+                        role="tab"
+                        aria-selected={priceTab === t}
+                        onClick={() => setPriceTab(t)}
+                        className={`rounded-lg px-3 py-1.5 text-[10px] font-black uppercase tracking-wider transition-colors cursor-pointer ${
+                          priceTab === t ? "bg-[#0D47A1] text-white" : "text-black hover:bg-[#EAF3FF]"
+                        }`}
+                      >
+                        {t === "retail" ? <L lang={lang} k="retail">Retail</L> : <L lang={lang} k="wholesale">Wholesale</L>}
+                        <span className={`ml-1.5 rounded px-1 ${priceTab === t ? "bg-white/20" : "bg-[#EAF3FF] text-[#0A3780]"}`}>{n}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
               {l.pricingMode === "PER_UNIT" && l.id && (
                 <p className="mt-2 flex items-start gap-1.5 rounded-lg border border-[#64B5F6]/40 bg-white px-3 py-2 text-[11px] font-semibold text-[#0A3780]">
                   <Info className="w-3.5 h-3.5 mt-px shrink-0" />
                   {`This product is still sold at ₹${l.price || "0"} per ${lu} (the old way). Enter quantities and prices below to switch it; until then billing keeps using the old rate.`}
                 </p>
               )}
-              <PriceRowsEditor l={l} setLoose={setLoose} />
+              {priceTab === "retail" ? (
+                <PriceRowsEditor key="retail" kind="retail" l={l} rows={l.priceRows} setRows={(priceRows) => setLoose({ priceRows })} />
+              ) : (
+                <>
+                  {l.pricingMode === "PER_UNIT" && l.id && pricedTiers.length === 0 ? (
+                    <div className="mt-3 max-w-xs">
+                      <label className={lbl}><span>Wholesale price / {lu} (₹)</span></label>
+                      <input type="number" min="0" step="any" placeholder="Not set" className={`${pfInput} font-bold`} value={l.wholesalePrice}
+                        onWheel={(e) => e.currentTarget.blur()} onChange={(e) => setLoose({ wholesalePrice: e.target.value })} />
+                    </div>
+                  ) : (
+                    <>
+                      {pricedWholesale.length === 0 && pricedTiers.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={copyRetailQtys}
+                          className="mt-2 inline-flex items-center gap-1 rounded-lg border border-[#64B5F6]/60 bg-white px-2.5 py-1.5 text-[10px] font-black uppercase tracking-wider text-[#0A3780] hover:bg-[#EAF3FF] cursor-pointer"
+                        >
+                          <Copy className="h-3 w-3" /> Use the retail quantities
+                        </button>
+                      )}
+                      <PriceRowsEditor key="wholesale" kind="wholesale" l={l} rows={l.wholesaleRows} setRows={(wholesaleRows) => setLoose({ wholesaleRows })} />
+                    </>
+                  )}
+                  <p className={pfHint}>Wholesale prices are used when a bill is set to Wholesale. Leave empty if this product is not sold wholesale; billing then asks before using the retail price.</p>
+                </>
+              )}
             </div>
           )}
+
+          <GstConfig gst={draft.gst} onChange={setGst} shopGst={shopGst} lang={lang} lbl={lbl} />
 
           <p className={pfHint}>
             {l.id
@@ -589,6 +813,11 @@ export default function SellingOptionsEditor({
       {draft.mode !== "LOOSE" && (
         <section className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm">
           {section(draft.mode === "BOTH" ? "4" : "3", <L lang={lang} k="packageSizes">Package Sizes</L>, "Each size is its own sellable item with its own pack count")}
+          {draft.mode === "PACKAGED" && (
+            <div className="mb-3 -mt-1">
+              <GstConfig gst={draft.gst} onChange={setGst} shopGst={shopGst} lang={lang} lbl={lbl} />
+            </div>
+          )}
           <div className="space-y-2.5">
             {draft.packs.map((p) => {
               const sizeOk = parsePositive(p.size) !== null;
@@ -615,7 +844,7 @@ export default function SellingOptionsEditor({
                       </button>
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-[58px_minmax(0,0.85fr)_minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,0.9fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.85fr)] gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-[58px_minmax(0,0.8fr)_minmax(0,0.95fr)_minmax(0,1.1fr)_minmax(0,0.85fr)_minmax(0,0.95fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.8fr)] gap-2">
                     <div className="col-span-2 sm:col-span-1">
                       <label className={lbl}><span><L lang={lang} k="productImage">Image</L></span></label>
                       <div className="flex h-10 items-center">
@@ -670,9 +899,16 @@ export default function SellingOptionsEditor({
                         onWheel={(e) => e.currentTarget.blur()} onChange={(e) => setPack(p.key, { cost: e.target.value })} />
                     </div>
                     <div>
-                      <label className={lbl}><span><L lang={lang} k="sellingPrice">Selling</L> (₹) *</span></label>
+                      <label className={lbl}><span><L lang={lang} k="retailPrice">Retail</L> (₹) *</span></label>
                       <input type="number" min="0" step="any" placeholder="0.00" className={`${pfInput} font-bold`} value={p.price}
+                        aria-label="Retail price per pack"
                         onWheel={(e) => e.currentTarget.blur()} onChange={(e) => setPack(p.key, { price: e.target.value })} />
+                    </div>
+                    <div>
+                      <label className={lbl}><span><L lang={lang} k="wholesalePrice">Wholesale</L> (₹)</span></label>
+                      <input type="number" min="0" step="any" placeholder="Not set" className={`${pfInput} font-bold`} value={p.wholesale}
+                        aria-label="Wholesale price per pack"
+                        onWheel={(e) => e.currentTarget.blur()} onChange={(e) => setPack(p.key, { wholesale: e.target.value })} />
                     </div>
                     <div>
                       <label className={lbl}><span><L lang={lang} k="lowStockAlert">Low Stock</L></span></label>

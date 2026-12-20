@@ -72,7 +72,34 @@ export default function InvoiceTotalsBlock({
           <span>Non-GST bill</span>
         </div>
       )}
-      {totals.gstAmount > 0 && (
+      {totals.gstAmount > 0 && totals.lineTax && totals.gstBreakdown.length > 0 && (
+        // Item-level GST: one block per rate (taxable value, CGST, SGST), from each line's own rate.
+        <>
+          <div className="flex justify-between items-center text-[11px] font-semibold text-zinc-600">
+            <span>
+              {totals.lineTaxMode === "exclusive" ? "GST (added)" : totals.lineTaxMode === "mixed" ? "GST (per item)" : "GST (incl. in total)"}
+            </span>
+            <span className="font-mono tabular-nums whitespace-nowrap">₹{formatINR(totals.gstAmount)}</span>
+          </div>
+          {totals.gstBreakdown.map((r) => (
+            <div key={r.rate} className="pl-2 space-y-0.5 text-[11px] text-zinc-500">
+              <div className="flex justify-between items-center">
+                <span>Taxable value @ {r.rate}%</span>
+                <span className="font-mono tabular-nums whitespace-nowrap">₹{formatINR(r.taxable)}</span>
+              </div>
+              <div className="flex justify-between items-center">
+                <span>CGST @ {r.rate / 2}%</span>
+                <span className="font-mono tabular-nums whitespace-nowrap">₹{formatINR(r.cgst)}</span>
+              </div>
+              <div className="flex justify-between items-center">
+                <span>SGST @ {r.rate / 2}%</span>
+                <span className="font-mono tabular-nums whitespace-nowrap">₹{formatINR(r.sgst)}</span>
+              </div>
+            </div>
+          ))}
+        </>
+      )}
+      {totals.gstAmount > 0 && !(totals.lineTax && totals.gstBreakdown.length > 0) && (
         <>
           <div className="flex justify-between items-center text-[11px] text-zinc-500">
             <span>Taxable Amount</span>
@@ -114,7 +141,7 @@ export default function InvoiceTotalsBlock({
       {/* Divider & TOTAL */}
       <div className="border-t-2 border-shop py-2 mt-2 flex justify-between items-baseline">
         <span className="text-sm font-black uppercase tracking-wider text-shop">
-          {totals.gstAmount > 0 ? (totals.taxMode === "exclusive" ? "TOTAL (GST added)" : "TOTAL (incl. GST)") : "TOTAL"}
+          {totals.gstAmount > 0 ? (totals.lineTax && totals.lineTaxMode === "mixed" ? "TOTAL" : totals.taxMode === "exclusive" ? "TOTAL (GST added)" : "TOTAL (incl. GST)") : "TOTAL"}
         </span>
         <span className="font-mono font-black text-base text-shop tabular-nums whitespace-nowrap">
           ₹{formatINR(totals.grandTotal)}

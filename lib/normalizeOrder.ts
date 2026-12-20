@@ -5,6 +5,7 @@ import { ORDER_STATUS } from './orderStatus';
 import { isUuid } from './ids';
 
 import { getOrderTotals } from './orderTotals';
+import { lineTaxFields, normalizeSaleType } from './gst';
 import { whatsappNumber, whatsappUrl } from './whatsapp';
 
 export function normalizeOrder(r: any) {
@@ -64,7 +65,7 @@ export function normalizeOrder(r: any) {
     stock_item_id: it.stock_item_id ?? null,
     price_tier_id: it.price_tier_id ?? null,
     tier_qty_base: it.tier_qty_base != null ? Number(it.tier_qty_base) : null,
-    image_url: typeof it.image_url === 'string' && it.image_url ? it.image_url : null,
+    image_url: typeof it.image_url === 'string' && it.image_url ? it.image_url : null, ...lineTaxFields(it),
   }));
 
   const rawId = r.id ? String(r.id) : '';

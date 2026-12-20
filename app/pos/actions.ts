@@ -8,6 +8,7 @@ import { validateCoupon } from "@/lib/services/couponService";
 import { clearRoleCookie, currentRole, setRoleCookie } from "@/lib/session";
 import { getQuotation, listQuotations, saveQuotation as storeSaveQuotation } from "@/lib/quotationStore";
 import type { Quotation, QuotationInput } from "@/lib/quotations";
+import { gstinProblem } from "@/lib/gst";
 import { Product, ProductVariant, OrderWithRelations, CartItem, Expense, PaymentMode, Category, AdvanceOrderWithRelations, AdvanceOrderStatus, StockItemInput, StockAdjustType } from "@/lib/types";
 
 // Helper to serialize Date objects from Postgres to strings
@@ -33,31 +34,65 @@ const matchesHash = (passcode: string, stored: string) => {
 };
 
 /** Passcodes changed in Store Settings live (hashed) in the database; otherwise the env values apply. */
-async function readPasscodeHashes(): Promise<{ admin: string; staff: string }> {
-  if (!isSupabaseConfigured) return { admin: "", staff: "" };
+async function readPasscodeHashes(): Promise<{ admin: string; staff: string; sales: string }> {
+  if (!isSupabaseConfigured) return { admin: "", staff: "", sales: "" };
   try {
     const { data } = await supabase.from("store_settings").select("admin_passcode_hash, staff_passcode_hash").eq("id", 1).maybeSingle();
-    return { admin: (data as any)?.admin_passcode_hash || "", staff: (data as any)?.staff_passcode_hash || "" };
+    // The Sales passcode column comes with the 2026-12-20 update; read it on its own so an older database still logs admin / staff in.
+    const { data: s } = await supabase.from("store_settings").select("sales_passcode_hash").eq("id", 1).maybeSingle();
+    return {
+      admin: (data as any)?.admin_passcode_hash || "",
+      staff: (data as any)?.staff_passcode_hash || "",
+      sales: (s as any)?.sales_passcode_hash || "",
+    };
   } catch {
-    return { admin: "", staff: "" };
+    return { admin: "", staff: "", sales: "" };
   }
 }
 
-async function roleForPasscode(entered: string): Promise<"staff" | "admin" | null> {
+/**
+ * The first passcodes come from the server environment (ADMIN_PASSCODE / STAFF_PASSCODE /
+ * SALES_PASSCODE), never from the browser code. Once a passcode is changed in Settings, only
+ * its hash in the database counts. Sales starts as "Sales 123" (spaces are ignored when typed).
+ */
+const envPasscode = (role: PasscodeRole): string =>
+  role === "admin"
+    ? process.env.ADMIN_PASSCODE || "admin123"
+    : role === "staff"
+      ? process.env.STAFF_PASSCODE || process.env.NEXT_PUBLIC_STAFF_PASSCODE || "staff123"
+      : (process.env.SALES_PASSCODE || "Sales123").replace(/\s/g, "");
+
+type PasscodeRole = "admin" | "staff" | "sales";
+
+async function roleForPasscode(entered: string): Promise<PasscodeRole | null> {
   const normalized = entered.replace(/\s/g, "");
   if (!normalized) return null;
   const hashes = await readPasscodeHashes();
-  const adminEnv = process.env.ADMIN_PASSCODE || "admin123";
-  const staffEnv = process.env.STAFF_PASSCODE || process.env.NEXT_PUBLIC_STAFF_PASSCODE || "staff123";
-  if (hashes.admin ? matchesHash(normalized, hashes.admin) : normalized === adminEnv) return "admin";
-  if (hashes.staff ? matchesHash(normalized, hashes.staff) : normalized === staffEnv) return "staff";
+  for (const role of ["admin", "staff", "sales"] as const) {
+    const hash = hashes[role];
+    if (hash ? matchesHash(normalized, hash) : normalized === envPasscode(role)) return role;
+  }
   return null;
 }
 
-export async function verifyPasscode(enteredPasscode: string): Promise<{ success: boolean; role?: 'staff' | 'admin' }> {
+export async function verifyPasscode(enteredPasscode: string): Promise<{ success: boolean; role?: PasscodeRole }> {
   const role = await roleForPasscode(enteredPasscode);
   if (role) await setRoleCookie(role);
   return role ? { success: true, role } : { success: false };
+}
+
+/** The role this browser really logged in with (signed cookie), so the screen cannot be switched by editing storage. */
+export async function sessionRole(): Promise<PasscodeRole | null> {
+  return await currentRole();
+}
+
+/** Sales logins may only bill. Server actions for everything else call this first. */
+async function salesBlocked(): Promise<string | null> {
+  return (await currentRole()) === "sales" ? "The Sales login can only use the Billing panel." : null;
+}
+async function assertNotSales(): Promise<void> {
+  const blocked = await salesBlocked();
+  if (blocked) throw new Error(blocked);
 }
 
 /** Logging out also drops the signed role cookie. */
@@ -67,7 +102,7 @@ export async function endSession(): Promise<void> {
 
 /** Changes the admin or staff passcode. The current ADMIN passcode must be supplied. */
 export async function changePasscode(
-  target: "staff" | "admin",
+  target: "staff" | "admin" | "sales",
   currentAdminPasscode: string,
   newPasscode: string,
 ): Promise<{ success: boolean; error?: string }> {
@@ -84,9 +119,12 @@ export async function changePasscode(
   if (other && other !== target) {
     return { success: false, error: `That passcode is already used for ${other}. Choose a different one.` };
   }
-  const column = target === "admin" ? "admin_passcode_hash" : "staff_passcode_hash";
+  const column = target === "admin" ? "admin_passcode_hash" : target === "sales" ? "sales_passcode_hash" : "staff_passcode_hash";
   const { error } = await supabase.from("store_settings").update({ [column]: hashPasscode(next) }).eq("id", 1);
   if (error) {
+    if (target === "sales" && /column|schema cache/i.test(error.message)) {
+      return { success: false, error: "The Sales passcode needs the 2026-12-20 database update. Run supabase_migrations/2026-12-20_retail_wholesale_gst_invoices.sql in Supabase, then try again." };
+    }
     return { success: false, error: /column|schema cache/i.test(error.message) ? MISSING_COLUMNS_HINT : error.message };
   }
   return { success: true };
@@ -94,6 +132,10 @@ export async function changePasscode(
 
 /** Saves the billing defaults and stock-alert switches (shared by every device). */
 export async function saveShopPrefs(prefs: ShopPrefs): Promise<{ success: boolean; error?: string }> {
+  {
+    const blocked = await salesBlocked();
+    if (blocked) return { success: false, error: blocked };
+  }
   if (!isSupabaseConfigured) return { success: false, error: "Database not connected" };
   const { error } = await supabase
     .from("store_settings")
@@ -118,14 +160,17 @@ export async function fetchCategories(): Promise<Category[]> {
 }
 
 export async function createCategory(name: string): Promise<Category> {
+  await assertNotSales();
   return serialize(await dbStore.addCategory(name.trim()));
 }
 
 export async function renameCategory(id: string, name: string): Promise<Category | null> {
+  await assertNotSales();
   return serialize(await dbStore.updateCategory(id, name.trim()));
 }
 
 export async function removeCategory(id: string): Promise<void> {
+  await assertNotSales();
   return await dbStore.deleteCategory(id);
 }
 
@@ -151,14 +196,17 @@ export async function createProduct(data: {
   variants?: ProductVariant[];
   show_in_billing?: boolean;
 }): Promise<Product> {
+  await assertNotSales();
   return serialize(await dbStore.addProduct(data));
 }
 
 export async function editProduct(id: string, data: Partial<Product>): Promise<Product | null> {
+  await assertNotSales();
   return serialize(await dbStore.updateProduct(id, data));
 }
 
 export async function removeProduct(id: string): Promise<void> {
+  await assertNotSales();
   return await dbStore.deleteProduct(id);
 }
 
@@ -170,6 +218,7 @@ export async function adjustProductStock(data: {
   oldQuantity: number;
   newQuantity: number;
 }): Promise<void> {
+  await assertNotSales();
   return await dbStore.adjustStock(data);
 }
 
@@ -181,6 +230,7 @@ export async function setVariantStock(data: {
   type: 'RESTOCK' | 'RETURN' | 'DAMAGE' | 'CORRECTION';
   note?: string | null;
 }): Promise<void> {
+  await assertNotSales();
   return await dbStore.setVariantStock(data);
 }
 
@@ -194,7 +244,12 @@ export async function saveProductWithOptions(data: {
   show_in_billing?: boolean;
   stock_items: StockItemInput[];
   actor?: string | null;
+  hsn_code?: string | null;
+  gst_rate?: number | null;
+  gst_mode?: 'inclusive' | 'exclusive' | null;
 }): Promise<{ product?: Product; error?: string }> {
+  const blocked = await salesBlocked();
+  if (blocked) return { error: blocked };
   try {
     return { product: serialize(await dbStore.saveProductWithOptions(data)) };
   } catch (e) {
@@ -212,6 +267,10 @@ export async function adjustStockItem(data: {
   actor?: string | null;
   key: string;
 }): Promise<{ success: boolean; duplicate?: boolean; error?: string }> {
+  {
+    const blocked = await salesBlocked();
+    if (blocked) return { success: false, error: blocked };
+  }
   try {
     const r = await dbStore.adjustStockItem(data);
     return { success: true, duplicate: r.duplicate };
@@ -229,6 +288,10 @@ export async function packLooseStock(data: {
   actor?: string | null;
   key: string;
 }): Promise<{ success: boolean; duplicate?: boolean; error?: string }> {
+  {
+    const blocked = await salesBlocked();
+    if (blocked) return { success: false, error: blocked };
+  }
   try {
     const r = await dbStore.packStock(data);
     return { success: true, duplicate: r.duplicate };
@@ -259,10 +322,16 @@ export type StockMovementRow = {
   pack_type: string | null;
   actor: string | null;
   notes: string | null;
+  /** Sale / cancelled sale: the bill's Retail / Wholesale (null for other movements or older databases). */
+  sale_type?: 'RETAIL' | 'WHOLESALE' | null;
 };
 
 /** Stock change history (newest first) with product names attached. */
 export async function fetchStockMovements(): Promise<StockMovementRow[]> {
+  {
+    const blocked = await salesBlocked();
+    if (blocked) return [];
+  }
   if (!isSupabaseConfigured) return [];
   try {
     const { data: logs, error } = await supabase
@@ -278,6 +347,21 @@ export async function fetchStockMovements(): Promise<StockMovementRow[]> {
     if (itemIds.length) {
       const { data: items } = await supabase.from('product_stock_items').select('id, pack_type').in('id', itemIds);
       for (const it of items || []) packTypes.set(String((it as any).id), (it as any).pack_type || null);
+    }
+    // Sales: Retail / Wholesale from the bill the movement belongs to (stock itself is one shared pool).
+    const saleRefs = Array.from(
+      new Set(
+        (logs || [])
+          .filter((l: any) => /SALE|VOID/i.test(String(l.movement_type || l.reason || '')) && l.reference_id)
+          .map((l: any) => String(l.reference_id)),
+      ),
+    );
+    const saleTypes = new Map<string, string>();
+    for (let i = 0; i < saleRefs.length; i += 200) {
+      const chunk = saleRefs.slice(i, i + 200);
+      const { data: bills, error: billErr } = await supabase.from('orders').select('invoice_no, sale_type').in('invoice_no', chunk);
+      if (billErr) break; // older database without sale_type: the column just stays empty
+      for (const b of bills || []) if ((b as any).invoice_no) saleTypes.set(String((b as any).invoice_no), String((b as any).sale_type || 'RETAIL').toUpperCase());
     }
     const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
     return serialize(
@@ -302,6 +386,7 @@ export async function fetchStockMovements(): Promise<StockMovementRow[]> {
         pack_type: l.stock_item_id ? packTypes.get(String(l.stock_item_id)) ?? null : null,
         actor: l.actor ?? null,
         notes: l.notes ?? null,
+        sale_type: l.reference_id ? ((saleTypes.get(String(l.reference_id)) as 'RETAIL' | 'WHOLESALE' | undefined) ?? null) : null,
       })),
     );
   } catch (err) {
@@ -321,6 +406,7 @@ export async function seedCatalog(): Promise<{
 
 // Orders
 export async function fetchOrders(): Promise<OrderWithRelations[]> {
+  await assertNotSales();
   return serialize(await dbStore.listOrdersWithRelations());
 }
 
@@ -362,8 +448,24 @@ export async function submitOrder(payload: {
   upiVia?: string | null;
   actor?: string | null;
   quotationId?: string | null;
+  /** RETAIL / WHOLESALE: the price list used, saved with the bill. */
+  saleType?: 'RETAIL' | 'WHOLESALE' | null;
+  customerGstin?: string | null;
+  /** One id per Complete Sale attempt: a retry returns the same invoice instead of a second one. */
+  clientRef?: string | null;
 }): Promise<{ orderId: string; id?: string; invoiceNo?: string; duplicate?: boolean; alreadyConverted?: boolean; quotationNo?: string; error?: string }> {
   try {
+    const sessionNow = await currentRole();
+    if (sessionNow === 'sales') {
+      // Sales login: ordinary paid bills only (no credit, no quotation conversion).
+      if (String(payload.paymentMode).toUpperCase() === 'CREDIT') return { orderId: '', error: 'A Sales login cannot make credit bills. Ask admin or staff.' };
+      if (payload.quotationId) return { orderId: '', error: 'A Sales login cannot convert quotations.' };
+      payload = { ...payload, actor: 'sales' };
+    }
+    if (payload.customerGstin) {
+      const why = gstinProblem(payload.customerGstin);
+      if (why) return { orderId: '', error: why };
+    }
     if (payload.quotationId) {
       // Converting a quotation is a sale: only a logged-in admin or staff member (signed cookie) may do it.
       const role = await currentRole();
@@ -401,15 +503,21 @@ export async function removeOrder(id: string, actor?: string | null): Promise<{ 
 }
 
 export async function markCreditOrderPaid(orderId: string): Promise<void> {
+  await assertNotSales();
   return await dbStore.markCreditOrderPaid(orderId);
 }
 
 export async function updateCreditDueDate(orderId: string, dueDate: string): Promise<void> {
+  await assertNotSales();
   return await dbStore.updateCreditDueDate(orderId, dueDate);
 }
 
 // Expenses
 export async function fetchExpenses(): Promise<Expense[]> {
+  {
+    const blocked = await salesBlocked();
+    if (blocked) return [];
+  }
   return serialize(await dbStore.listExpenses());
 }
 
@@ -422,23 +530,34 @@ export async function createExpense(data: {
   notes: string | null;
   expense_date: string;
 }): Promise<Expense> {
+  await assertNotSales();
   return serialize(await dbStore.addExpense(data));
 }
 
 export async function editExpense(id: string, data: Partial<Expense>): Promise<Expense | null> {
+  await assertNotSales();
   return serialize(await dbStore.updateExpense(id, data));
 }
 
 export async function removeExpense(id: string): Promise<void> {
+  await assertNotSales();
   return await dbStore.deleteExpense(id);
 }
 
 // Advance Orders (partial-payment holds)
 export async function fetchAdvanceOrders(): Promise<AdvanceOrderWithRelations[]> {
+  {
+    const blocked = await salesBlocked();
+    if (blocked) return [];
+  }
   return serialize(await dbStore.listAdvanceOrders());
 }
 
 export async function fetchAdvanceOrderById(id: string): Promise<AdvanceOrderWithRelations | null> {
+  {
+    const blocked = await salesBlocked();
+    if (blocked) return null;
+  }
   return serialize(await dbStore.getAdvanceOrder(id));
 }
 
@@ -470,6 +589,8 @@ export async function createAdvanceOrder(payload: {
   depositSplitCash?: number;
   depositSplitGpay?: number;
   deliveryFee?: number;
+  saleType?: 'RETAIL' | 'WHOLESALE' | null;
+  customerGstin?: string | null;
   items: {
     product_id: string | null;
     snapshot_name: string;
@@ -482,8 +603,17 @@ export async function createAdvanceOrder(payload: {
     price_tier_id?: string | null;
     tier_qty_base?: number | null;
     image_url?: string | null;
+    gst_rate?: number | null;
+    tax_mode?: string | null;
+    hsn_code?: string | null;
+    price_type?: string | null;
   }[];
 }): Promise<{ advanceOrderId: string }> {
+  await assertNotSales();
+  if (payload.customerGstin) {
+    const why = gstinProblem(payload.customerGstin);
+    if (why) throw new Error(why);
+  }
   if (payload.couponCode) {
     // Checked on the server too, so an expired or used-up coupon cannot slip through from the browser.
     const subtotal = (payload.items || []).reduce((n: number, i: any) => n + (Number(i.price) || 0) * (Number(i.qty ?? i.quantity) || 0), 0);
@@ -496,6 +626,7 @@ export async function createAdvanceOrder(payload: {
 }
 
 export async function setAdvanceOrderStatus(id: string, status: AdvanceOrderStatus): Promise<void> {
+  await assertNotSales();
   // Freeze: a Completed order can never move to another status (COMPLETED -> COMPLETED stays allowed).
   if (status !== 'COMPLETED' && isSupabaseConfigured) {
     const isUuidLike = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
@@ -510,6 +641,10 @@ export async function setAdvanceOrderStatus(id: string, status: AdvanceOrderStat
 
 /** Changes the expected delivery date (YYYY-MM-DD) of an advance order. */
 export async function setAdvanceDeliveryDate(id: string, date: string): Promise<{ success: boolean; error?: string }> {
+  {
+    const blocked = await salesBlocked();
+    if (blocked) return { success: false, error: blocked };
+  }
   if (!isSupabaseConfigured) return { success: false, error: "Database not connected" };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { success: false, error: "Pick a valid date" };
   const isUuidLike = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
@@ -526,10 +661,12 @@ export async function setAdvanceDeliveryDate(id: string, date: string): Promise<
 }
 
 export async function cancelAdvanceOrder(id: string): Promise<void> {
+  await assertNotSales();
   return await dbStore.cancelAdvanceOrder(id);
 }
 
 export async function removeAdvanceOrder(id: string): Promise<void> {
+  await assertNotSales();
   return await dbStore.deleteAdvanceOrder(id);
 }
 
@@ -551,6 +688,10 @@ export async function finalizeAdvanceOrder(payload: {
   splitGpay?: number;
   actor?: string | null;
 }): Promise<{ orderId: string; error?: string }> {
+  {
+    const blocked = await salesBlocked();
+    if (blocked) return { orderId: '', error: blocked };
+  }
   try {
     return await dbStore.finalizeAdvanceOrder(payload);
   } catch (e: any) {
@@ -591,6 +732,7 @@ async function recordCouponUse(code?: string | null) {
 
 /** Logs a WhatsApp send. With a phone, the number is remembered for "sent only" coupons. */
 export async function recordCouponSent(id: number, phone?: string | null) {
+  await assertNotSales();
   if (!isSupabaseConfigured) return { success: false, error: 'Database not configured' };
   try {
     const { data, error } = await supabase.from('coupons').select('sent_phones, sent_count').eq('id', id).single();
@@ -634,6 +776,7 @@ export async function saveCoupon(payload: {
   is_active?: boolean;
   sent_only?: boolean;
 }) {
+  await assertNotSales();
   if (!isSupabaseConfigured) return { success: false, error: 'Database not configured' };
   try {
     const dataPayload: any = {
@@ -663,6 +806,7 @@ export async function saveCoupon(payload: {
 }
 
 export async function deleteCoupon(id: number) {
+  await assertNotSales();
   if (!isSupabaseConfigured) return { success: false, error: 'Database not configured' };
   try {
     const { error } = await supabase.from('coupons').delete().eq('id', id);
@@ -674,6 +818,7 @@ export async function deleteCoupon(id: number) {
 }
 
 export async function toggleCouponActive(id: number, currentStatus: boolean) {
+  await assertNotSales();
   if (!isSupabaseConfigured) return { success: false, error: 'Database not configured' };
   try {
     const { error } = await supabase.from('coupons').update({ is_active: !currentStatus }).eq('id', id);
@@ -714,6 +859,10 @@ export async function saveStoreSettings(settings: {
   gpayNumber?: string;
   upiMessage?: string;
 }) {
+  {
+    const blocked = await salesBlocked();
+    if (blocked) return { success: false, error: blocked };
+  }
   if (!isSupabaseConfigured) return { success: false, error: 'Database not connected' };
   try {
     const payload = {
@@ -748,6 +897,10 @@ export async function saveStoreSettings(settings: {
 // (checked here from the signed login cookie, and the database re-checks every value).
 
 export async function fetchQuotations(): Promise<{ quotations: Quotation[]; error?: string }> {
+  {
+    const blocked = await salesBlocked();
+    if (blocked) return { quotations: [], error: blocked };
+  }
   try {
     return { quotations: serialize(await listQuotations()) };
   } catch (e) {
@@ -756,6 +909,10 @@ export async function fetchQuotations(): Promise<{ quotations: Quotation[]; erro
 }
 
 export async function fetchQuotation(id: string): Promise<Quotation | null> {
+  {
+    const blocked = await salesBlocked();
+    if (blocked) return null;
+  }
   try {
     return serialize(await getQuotation(id));
   } catch {
@@ -764,11 +921,25 @@ export async function fetchQuotation(id: string): Promise<Quotation | null> {
 }
 
 export async function saveQuotation(input: QuotationInput): Promise<{ quotation?: Quotation; error?: string }> {
+  {
+    const blocked = await salesBlocked();
+    if (blocked) return { error: blocked };
+  }
   const role = await currentRole();
   if (!role) return { error: "Please log out and log in again, then save the quotation." };
   try {
     return { quotation: serialize(await storeSaveQuotation(input, role)) };
   } catch (e) {
     return { error: (e as Error)?.message || String(e) };
+  }
+}
+
+/** The next invoice number, as a preview only (the real number is given when the sale is saved). */
+export async function previewNextInvoiceNo(): Promise<string | null> {
+  try {
+    const { peekNextInvoiceNo } = await import("@/lib/dbStore");
+    return await peekNextInvoiceNo();
+  } catch {
+    return null;
   }
 }

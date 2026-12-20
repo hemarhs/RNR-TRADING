@@ -43,6 +43,8 @@ export interface PrintSettingsModalProps {
   onClose: () => void;
   order: any | null;
   onPrintComplete?: () => void;
+  /** Print another document (e.g. a quotation) in the same design: its title and extra lines. */
+  doc?: { title: string; meta?: { label: string; value: string }[]; hidePayment?: boolean; notes?: string | null } | null;
 }
 
 export default function PrintSettingsModal({
@@ -50,11 +52,13 @@ export default function PrintSettingsModal({
   onClose,
   order,
   onPrintComplete,
+  doc = null,
 }: PrintSettingsModalProps) {
   const [printPrefs, setPrintPrefs] = useState<PrintPrefs>(DEFAULT_PREFS);
   const [isPrinting, setIsPrinting] = useState(false);
   const [activePrintJob, setActivePrintJob] = useState<{
     order: any;
+    doc: PrintSettingsModalProps["doc"];
     paper: "thermal" | "a4";
     size: "58" | "80" | "a4" | "a5";
   } | null>(null);
@@ -147,6 +151,7 @@ export default function PrintSettingsModal({
     setIsPrinting(true);
     setActivePrintJob({
       order: normalized,
+      doc,
       paper: printPrefs.paper,
       size: printPrefs.size,
     });
@@ -173,7 +178,7 @@ export default function PrintSettingsModal({
             <div className="bg-gradient-to-br from-[#EAF3FF] via-white to-[#DCEBFF] px-5 py-4 flex items-center justify-between border-b border-[#64B5F6]/30">
               <h3 className="font-black text-black text-sm uppercase tracking-wider flex items-center gap-2">
                 <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-[#D6E8FF] via-[#64B5F6] to-[#0D47A1] text-black"><Printer className="w-4 h-4" /></span>
-                Print Settings
+                {doc ? `Print ${doc.title.toLowerCase()}` : "Print Settings"}
               </h3>
               <button
                 type="button"
@@ -347,6 +352,10 @@ export default function PrintSettingsModal({
               order={activePrintJob.order}
               paper={activePrintJob.paper}
               size={activePrintJob.size}
+              docTitle={activePrintJob.doc?.title}
+              docMeta={activePrintJob.doc?.meta}
+              hidePayment={activePrintJob.doc?.hidePayment}
+              notes={activePrintJob.doc?.notes}
             />
           </div>,
           document.getElementById("print-root")!
