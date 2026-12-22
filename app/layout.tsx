@@ -1,24 +1,9 @@
 import type { Metadata, Viewport } from "next";
-import { Playfair_Display, Poppins } from "next/font/google";
+import "./fonts/fonts.css";
 import "./globals.css";
 import PWAHandler from "./components/PWAHandler";
 import ShopProfileSync from "./components/ShopProfileSync";
 import { ToastHost } from "@/lib/toast";
-
-const poppins = Poppins({
-  variable: "--font-poppins",
-  subsets: ["latin"],
-  weight: ["300", "400", "500", "600", "700", "800", "900"],
-  display: "swap",
-});
-
-// Elegant display serif for titles (elegant look); used through Tailwind's font-serif.
-const playfair = Playfair_Display({
-  variable: "--font-display",
-  subsets: ["latin"],
-  weight: ["500", "600", "700", "800"],
-  display: "swap",
-});
 
 export const viewport: Viewport = {
   themeColor: "#0D47A1",
@@ -52,7 +37,7 @@ export default function RootLayout({
     <html
       lang="en"
       suppressHydrationWarning
-      className={`${poppins.variable} ${playfair.variable} h-full antialiased`}
+      className="h-full antialiased"
     >
       <head>
         <link rel="manifest" href="/manifest.json" />
