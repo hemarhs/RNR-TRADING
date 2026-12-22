@@ -10251,7 +10251,7 @@ export default function POSBilling() {
                   <h3 className="text-xl font-bold text-[#000000]">
                     Order Details
                   </h3>
-                  <p className="text-sm font-mono font-black tracking-wider text-[#0A3780] mt-1">
+                  <p className="text-sm font-black tracking-wider tabular-nums text-[#0A3780] mt-1">
                     {selectedOrder.invoiceNo || selectedOrder.invoice_no || selectedOrder.id}
                   </p>
                 </div>
