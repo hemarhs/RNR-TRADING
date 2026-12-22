@@ -7716,9 +7716,9 @@ export default function POSBilling() {
                 </div>
               </div>
             </div>
-            <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 mb-5">
-              {/* Period Filters & Refresh Button */}
-              <div className="flex flex-wrap items-center gap-3 w-full lg:w-auto">
+            <div className="flex mb-5 lg:justify-end">
+              {/* Period and date filters: on the right, under the bill types */}
+              <div className="flex flex-wrap items-center gap-3 w-full lg:w-auto lg:justify-end">
                 {analyticsSubTab !== "today" && (
                   <>
                     <div className="flex flex-wrap items-center bg-white border border-black/10 rounded-2xl p-1.5 gap-0.5 shadow-xs max-w-full">
