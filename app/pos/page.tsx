@@ -7661,33 +7661,9 @@ export default function POSBilling() {
 
         {role === "admin" && activeTab === "analytics" && (
           <div className="flex-1 flex flex-col max-w-[1400px] min-w-0 mx-auto w-full pb-8 pr-2">
-            {/* Which bills the whole page counts: one row at the top, before the figures */}
-            <div className="mb-5 flex max-w-full items-center gap-0.5 self-start overflow-x-auto scrollbar-none rounded-2xl border border-black/10 bg-white p-1.5 shadow-xs" role="group" aria-label="Bill type">
-              {(
-                [
-                  ["all", "All Bills"],
-                  ["retail", "Retail"],
-                  ["wholesale", "Wholesale"],
-                  ["gst", "GST"],
-                  ["nongst", "Non-GST"],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  aria-pressed={analyticsGstFilter === key}
-                  onClick={() => setAnalyticsGstFilter(key)}
-                  className={`shrink-0 px-2 sm:px-3.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
-                    analyticsGstFilter === key ? "bg-[#0D47A1] text-white shadow-sm" : "text-black hover:bg-black/5"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
             {/* Header Panel */}
             <div className="mb-5">
-              <div className="flex flex-wrap items-end justify-between gap-4">
+              <div className="flex flex-wrap items-center justify-between gap-4">
                 <div className="min-w-0">
                   <div>
                     <h2 className="text-[28px] font-black text-black tracking-tight leading-tight">
@@ -7713,6 +7689,30 @@ export default function POSBilling() {
                               : "All completed invoices — full store & channel insights"}
                     </p>
                   </div>
+                </div>
+                {/* Which bills the whole page counts: one row at the top right, beside the heading */}
+                <div className="flex max-w-full items-center gap-0.5 overflow-x-auto scrollbar-none rounded-2xl border border-black/10 bg-white p-1.5 shadow-xs" role="group" aria-label="Bill type">
+                  {(
+                    [
+                      ["all", "All Bills"],
+                      ["retail", "Retail"],
+                      ["wholesale", "Wholesale"],
+                      ["gst", "GST"],
+                      ["nongst", "Non-GST"],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      aria-pressed={analyticsGstFilter === key}
+                      onClick={() => setAnalyticsGstFilter(key)}
+                      className={`shrink-0 px-2 sm:px-3.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
+                        analyticsGstFilter === key ? "bg-[#0D47A1] text-white shadow-sm" : "text-black hover:bg-black/5"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
                 </div>
               </div>
             </div>
