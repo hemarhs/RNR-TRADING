@@ -10251,7 +10251,7 @@ export default function POSBilling() {
                   <h3 className="text-xl font-bold text-[#000000]">
                     Order Details
                   </h3>
-                  <p className="text-sm font-black tracking-wider tabular-nums text-[#0A3780] mt-1">
+                  <p className="text-sm font-mono font-black tracking-wider text-[#0A3780] mt-1">
                     {selectedOrder.invoiceNo || selectedOrder.invoice_no || selectedOrder.id}
                   </p>
                 </div>
@@ -10266,9 +10266,8 @@ export default function POSBilling() {
 
               {/* Modal Body */}
               <div className="p-6 overflow-y-auto">
-                {/* 2 fields, then 3: both rows full */}
-                <div className="grid grid-cols-2 sm:grid-cols-6 gap-6 mb-8">
-                  <div className="sm:col-span-3">
+                <div className="grid grid-cols-2 gap-6 mb-8">
+                  <div>
                     <div className="text-[10px] font-bold text-[#000000] uppercase tracking-wider mb-1">
                       Customer Name
                     </div>
@@ -10276,7 +10275,7 @@ export default function POSBilling() {
                       {selectedOrder.customerName}
                     </div>
                   </div>
-                  <div className="sm:col-span-3">
+                  <div>
                     <div className="text-[10px] font-bold text-[#000000] uppercase tracking-wider mb-1">
                       Contact Number
                     </div>
@@ -10284,7 +10283,7 @@ export default function POSBilling() {
                       {selectedOrder.customerPhone || "N/A"}
                     </div>
                   </div>
-                  <div className="sm:col-span-2">
+                  <div>
                     <div className="text-[10px] font-bold text-[#000000] uppercase tracking-wider mb-1">
                       Order Source
                     </div>
@@ -10292,15 +10291,7 @@ export default function POSBilling() {
                       {selectedOrder.source}
                     </div>
                   </div>
-                  <div className="sm:col-span-2">
-                    <div className="text-[10px] font-bold text-[#000000] uppercase tracking-wider mb-1">
-                      Date & Time
-                    </div>
-                    <div className="text-sm font-semibold text-[#000000]">
-                      {new Date(selectedOrder.date).toLocaleString()}
-                    </div>
-                  </div>
-                  <div className="col-span-2">
+                  <div>
                     <div className="text-[10px] font-bold text-[#000000] uppercase tracking-wider mb-1">
                       Bill Type
                     </div>
@@ -10309,6 +10300,14 @@ export default function POSBilling() {
                     >
                       {selectedOrder.isGst ? "GST Invoice" : "Non-GST Bill"}
                     </span>
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-bold text-[#000000] uppercase tracking-wider mb-1">
+                      Date & Time
+                    </div>
+                    <div className="text-sm font-semibold text-[#000000]">
+                      {new Date(selectedOrder.date).toLocaleString()}
+                    </div>
                   </div>
                 </div>
 
