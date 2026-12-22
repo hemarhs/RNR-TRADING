@@ -264,6 +264,16 @@ export function quotationAsPrintOrder(q: Quotation) {
   };
 }
 
+/** What makes the shared A4 / thermal design a quotation: its title, Valid until, notes and no payment lines. */
+export function quotationPrintDoc(q: Quotation) {
+  return {
+    title: 'QUOTATION',
+    meta: [{ label: 'Valid until', value: fmtQuoteDate(q.valid_until) }],
+    hidePayment: true,
+    notes: q.notes || null,
+  };
+}
+
 export const QUOTATION_CSV_HEADER = [
   'QT No', 'Customer', 'Mobile', 'GSTIN', 'Quotation Date', 'Valid Until', 'Retail/Wholesale', 'Coupon',
   'Subtotal (₹)', 'Discount (₹)', 'Coupon Discount (₹)', 'GST (₹)', 'Delivery (₹)', 'Grand Total (₹)', 'Status', 'Converted Invoice',
