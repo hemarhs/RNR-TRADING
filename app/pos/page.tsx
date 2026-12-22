@@ -9698,9 +9698,24 @@ export default function POSBilling() {
                       <p className="text-xs text-black/70 font-semibold mt-1">Products, stock levels and categories in one place.</p>
                     </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2.5 xl:justify-end">
+                  {inventoryView === "products" && (
+                    <button
+                      onClick={() => {
+                        resetCatalogForm();
+                        setEditingCatalogId(null);
+                        setCatalogTargetRowId(null);
+                        setShowCatalogModal(true);
+                      }}
+                      className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border-2 border-[#0D47A1] bg-[#0D47A1] px-4 py-2.5 text-[11px] font-black uppercase tracking-wider text-white hover:bg-[#0A3780] hover:border-[#0A3780] transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" /> Add Product
+                    </button>
+                  )}
+                </div>
+                {/* One line from 1280 px up, starting right under the heading. */}
+                <div className="mt-4 flex flex-wrap items-center gap-2.5">
                   <div className="inline-flex flex-wrap max-w-full items-center gap-0.5 rounded-2xl border border-black/10 bg-white p-1.5 shadow-xs">
-                    <span className="text-[9px] font-black text-black uppercase tracking-wider px-2">View:</span>
+                    <span className="text-[9px] font-black text-black uppercase tracking-wider px-2 xl:max-[1359px]:hidden">View:</span>
                     {([
                       ["products", "Products & Stock", Boxes],
                       ["movements", "Stock Movements", History],
@@ -9721,7 +9736,7 @@ export default function POSBilling() {
                       <button
                         onClick={exportInventoryCSV}
                         title="Download the inventory as an Excel sheet (.xlsx): one row per size / colour"
-                        className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border-2 border-[#0D47A1] bg-white px-4 py-2.5 text-[11px] font-black uppercase tracking-wider text-[#0D47A1] hover:bg-[#0D47A1]/10 transition-colors cursor-pointer"
+                        className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border-2 border-[#0D47A1] bg-white px-4 xl:max-[1359px]:px-3 py-2.5 text-[11px] font-black uppercase tracking-wider text-[#0D47A1] hover:bg-[#0D47A1]/10 transition-colors cursor-pointer"
                       >
                         <Download className="w-4 h-4" /> Export Excel
                       </button>
@@ -9730,7 +9745,7 @@ export default function POSBilling() {
                           setBarcodeForProductId(null);
                           setShowBarcodeModal(true);
                         }}
-                        className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border-2 border-black/10 bg-white px-4 py-2.5 text-[11px] font-black uppercase tracking-wider text-black hover:border-[#0D47A1] hover:text-[#0D47A1] transition-colors cursor-pointer"
+                        className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border-2 border-black/10 bg-white px-4 xl:max-[1359px]:px-3 py-2.5 text-[11px] font-black uppercase tracking-wider text-black hover:border-[#0D47A1] hover:text-[#0D47A1] transition-colors cursor-pointer"
                       >
                         <ScanBarcode className="w-4 h-4" /> Barcode
                       </button>
@@ -9741,30 +9756,18 @@ export default function POSBilling() {
                           setEditCategoryName("");
                           setShowCategoryModal(true);
                         }}
-                        className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border-2 border-black/10 bg-white px-4 py-2.5 text-[11px] font-black uppercase tracking-wider text-black hover:border-[#0D47A1] hover:text-[#0D47A1] transition-colors cursor-pointer"
+                        className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border-2 border-black/10 bg-white px-4 xl:max-[1359px]:px-3 py-2.5 text-[11px] font-black uppercase tracking-wider text-black hover:border-[#0D47A1] hover:text-[#0D47A1] transition-colors cursor-pointer"
                       >
                         <Tag className="w-4 h-4" /> Categories
                       </button>
                       <button
                         onClick={() => setShowStockAlertSettings(true)}
-                        className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border-2 border-black/10 bg-white px-4 py-2.5 text-[11px] font-black uppercase tracking-wider text-black hover:border-[#0D47A1] hover:text-[#0D47A1] transition-colors cursor-pointer"
+                        className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border-2 border-black/10 bg-white px-4 xl:max-[1359px]:px-3 py-2.5 text-[11px] font-black uppercase tracking-wider text-black hover:border-[#0D47A1] hover:text-[#0D47A1] transition-colors cursor-pointer"
                       >
                         <Bell className="w-4 h-4" /> Stock Alert
                       </button>
-                      <button
-                        onClick={() => {
-                          resetCatalogForm();
-                          setEditingCatalogId(null);
-                          setCatalogTargetRowId(null);
-                          setShowCatalogModal(true);
-                        }}
-                        className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border-2 border-[#0D47A1] bg-[#0D47A1] px-4 py-2.5 text-[11px] font-black uppercase tracking-wider text-white hover:bg-[#0A3780] hover:border-[#0A3780] transition-colors cursor-pointer"
-                      >
-                        <Plus className="w-4 h-4" /> Add Product
-                      </button>
                     </>
                   )}
-                  </div>
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
