@@ -150,7 +150,8 @@ import GstSummary from "@/app/components/billing/GstSummary";
 import { BarcodeScannerInput, type ScannedItemPayload } from "@/app/components/barcode/BarcodeScannerInput";
 import { BarcodeRedirectDialog } from "@/app/components/barcode/BarcodeRedirectDialog";
 import { useHardwareBarcodeScanner } from "@/lib/useHardwareBarcodeScanner";
-import { getCustomerProfile, saveCustomerBirthday } from "@/app/pos/birthdayActions";
+import { getCustomerProfile, saveCustomerBirthday, saveCustomerEmail } from "@/app/pos/birthdayActions";
+import { EMAIL_MAX, emailProblem } from "@/lib/email";
 import InvoiceModal from "@/app/components/InvoiceModal";
 import PrintSettingsModal from "@/app/components/PrintSettingsModal";
 import { checkCoupon, adjustProductStock, fetchQuotations } from "@/app/pos/actions";
@@ -568,9 +569,15 @@ export default function POSBilling() {
   const [customerPhone, setCustomerPhone] = useState("");
   const [customerAddress, setCustomerAddress] = useState("");
   const [customerBirthday, setCustomerBirthday] = useState("");
+  const [customerEmail, setCustomerEmail] = useState("");
+  // The email that was filled in from the saved customer (not typed), so it leaves with that mobile number.
+  const filledEmailRef = useRef("");
 
-  // Returning customer: fill in their saved birthday (and name) once the number is complete.
+  // Returning customer: fill in their saved birthday, email (and name) once the number is complete.
   useEffect(() => {
+    const filled = filledEmailRef.current;
+    filledEmailRef.current = "";
+    if (filled) setCustomerEmail((cur) => (cur === filled ? "" : cur));
     if (customerPhone.length !== 10) return;
     let cancelled = false;
     getCustomerProfile(customerPhone)
@@ -578,6 +585,10 @@ export default function POSBilling() {
         if (cancelled || !profile) return;
         if (profile.birth_date) setCustomerBirthday((cur) => cur || String(profile.birth_date).slice(0, 10));
         if (profile.name) setCustomerName((cur) => cur || String(profile.name));
+        if (profile.email) {
+          filledEmailRef.current = profile.email;
+          setCustomerEmail((cur) => cur || String(profile.email));
+        }
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -2186,6 +2197,11 @@ export default function POSBilling() {
       alert("Please ensure all items have a valid name and price greater than 0 before saving an advance order.");
       return;
     }
+    const emailIssue = emailProblem(customerEmail);
+    if (emailIssue) {
+      alert(emailIssue);
+      return;
+    }
     setAdvDeposit("");
     setAdvSplitCash("");
     setAdvSplitGpay("");
@@ -2193,6 +2209,14 @@ export default function POSBilling() {
     setAdvNotes("");
     setAdvDepositPaymentMode(paymentMode);
     setShowAdvanceSaveModal(true);
+  };
+
+  /** Keeps the typed email with the customer's mobile number. A problem here never stops the bill. */
+  const keepCustomerEmail = () => {
+    if (customerPhone.length !== 10 || !customerEmail.trim() || emailProblem(customerEmail)) return;
+    saveCustomerEmail({ phone: customerPhone, email: customerEmail })
+      .then((r) => { if (!r.success) toast.error(`Email not saved. ${r.error}`); })
+      .catch(() => toast.error("Email not saved. Check the internet connection."));
   };
 
   const saveAdvanceOrder = async () => {
@@ -2234,6 +2258,7 @@ export default function POSBilling() {
       if (customerPhone.length === 10 && customerBirthday) {
         void saveCustomerBirthday({ phone: customerPhone, name: customerName, birthDate: customerBirthday });
       }
+      keepCustomerEmail();
       await createAdvanceOrder({
         advanceOrderId: advId,
         customerName: customerName || "Guest",
@@ -2310,6 +2335,7 @@ export default function POSBilling() {
       setCustomerPhone("");
       setCustomerAddress("");
       setCustomerBirthday("");
+      setCustomerEmail("");
       setUpiVia("Counter QR");
       setDiscountValue(0);
       setDeliveryFee(0);
@@ -2624,6 +2650,11 @@ export default function POSBilling() {
       alert(cartIssue);
       return null;
     }
+    const emailIssue = emailProblem(customerEmail);
+    if (emailIssue) {
+      alert(emailIssue);
+      return null;
+    }
     const gstinIssue = customerGstin.trim() ? gstinProblem(customerGstin) : null;
     if (gstinIssue) {
       alert(gstinIssue);
@@ -2708,6 +2739,7 @@ export default function POSBilling() {
       if (customerPhone.length === 10 && customerBirthday) {
         void saveCustomerBirthday({ phone: customerPhone, name: customerName, birthDate: customerBirthday });
       }
+      keepCustomerEmail();
       const cartKey = JSON.stringify([
         saleType,
         customerGstin,
@@ -2886,6 +2918,7 @@ export default function POSBilling() {
       setCustomerPhone("");
       setCustomerAddress("");
       setCustomerBirthday("");
+      setCustomerEmail("");
       setUpiVia("Counter QR");
       setCreditDueDate("");
       setCustomOrderDate("");
@@ -4081,6 +4114,11 @@ export default function POSBilling() {
       alert(`Enter the quantity for "${unweighed.name}" first.`);
       return;
     }
+    const emailIssue = emailProblem(customerEmail);
+    if (emailIssue) {
+      alert(emailIssue);
+      return;
+    }
     const base = blankQuotation();
     setQuotationEditor({
       initial: {
@@ -4153,6 +4191,8 @@ export default function POSBilling() {
 
   const onQuotationSaved = (q: Quotation) => {
     const wasEdit = Boolean(quotationEditor?.initial.id);
+    // The email box is on the bill, so it belongs to a quotation made from that bill for the same number.
+    if (!wasEdit && q.phone === customerPhone) keepCustomerEmail();
     setQuotationEditor(null);
     setQuotations((prev) => [q, ...prev.filter((x) => x.id !== q.id)]);
     setViewQuotation(q);
@@ -5808,6 +5848,7 @@ export default function POSBilling() {
                       setCustomerName("");
                       setCustomerPhone("");
                       setCustomerAddress("");
+                      setCustomerEmail("");
                     }}
                     className="rounded-lg border border-[#16A34A]/40 bg-white px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-[#14532D] hover:bg-[#DCFCE7] cursor-pointer"
                   >
@@ -5849,11 +5890,10 @@ export default function POSBilling() {
                       </div>
                     </div>
 
-                    {/* 3 + 2: three equal fields, then two of the same size centred under them. It follows the card's own
-                        width (container query), so it holds beside the order panel as well as on phones. */}
+                    {/* 3 + 3 equal fields. It follows the card's own width (container query), so it holds beside the order panel as well as on phones. */}
                     <div className="@container">
-                    <div className="grid grid-cols-1 @sm:grid-cols-2 @lg:grid-cols-6 gap-x-4 gap-y-5">
-                      <div className="relative min-w-0 @lg:col-span-2">
+                    <div className="grid grid-cols-1 @sm:grid-cols-2 @lg:grid-cols-3 gap-x-4 gap-y-5">
+                      <div className="relative min-w-0">
                         <label className={custLabel}>
                           <span><L lang={billingLang} k="customerName">Customer Name</L></span>
                         </label>
@@ -5894,7 +5934,7 @@ export default function POSBilling() {
                         </div>
                         {renderCustomerSuggestions("name")}
                       </div>
-                      <div className="relative min-w-0 @lg:col-span-2">
+                      <div className="relative min-w-0">
                         <label className={custLabel}>
                           <span><L lang={billingLang} k="mobileNumber">Mobile Number</L> <span className="normal-case">(WhatsApp)</span></span>
                         </label>
@@ -5914,7 +5954,7 @@ export default function POSBilling() {
                         />
                         {renderCustomerSuggestions("phone")}
                       </div>
-                      <div className="min-w-0 @lg:col-span-2">
+                      <div className="min-w-0">
                         <label className={`${custLabel} justify-between`}>
                           <span className="flex items-center gap-1.5">
                             <Calendar className="w-3.5 h-3.5 text-shop" />
@@ -5931,7 +5971,7 @@ export default function POSBilling() {
                           onChange={(v: string) => setCustomOrderDate(v && v !== todayIST() ? v : "")}
                         />
                       </div>
-                      <div className="min-w-0 @lg:col-span-2 @lg:col-start-2">
+                      <div className="min-w-0">
                         <label className={custLabel}>
                           <span>Birthday (Optional)</span>
                         </label>
@@ -5942,7 +5982,7 @@ export default function POSBilling() {
                           onChange={(v: string) => setCustomerBirthday(v)}
                         />
                       </div>
-                      <div className="min-w-0 @sm:col-span-2">
+                      <div className="min-w-0">
                         <label className={custLabel} htmlFor="customer-gstin">
                           <span><L lang={billingLang} k="gstin">GSTIN</L> (Optional)</span>
                         </label>
@@ -5960,6 +6000,29 @@ export default function POSBilling() {
                         />
                         {customerGstin && gstinProblem(customerGstin) ? (
                           <p id="customer-gstin-msg" className="mt-1 text-[10px] font-bold text-red-600">{gstinProblem(customerGstin)}</p>
+                        ) : null}
+                      </div>
+                      <div className="min-w-0">
+                        <label className={custLabel} htmlFor="customer-email">
+                          <span><L lang={billingLang} k="email">Email</L> (Optional)</span>
+                        </label>
+                        <input
+                          id="customer-email"
+                          type="email"
+                          inputMode="email"
+                          autoComplete="off"
+                          maxLength={EMAIL_MAX}
+                          placeholder="name@example.com"
+                          className={`${custBox} ${emailProblem(customerEmail) ? "border-red-500 focus:border-red-500" : ""}`}
+                          value={customerEmail}
+                          onChange={(e) => setCustomerEmail(e.target.value.replace(/\s/g, ""))}
+                          aria-invalid={Boolean(emailProblem(customerEmail))}
+                          aria-describedby="customer-email-msg"
+                        />
+                        {emailProblem(customerEmail) ? (
+                          <p id="customer-email-msg" className="mt-1 text-[10px] font-bold text-red-600">{emailProblem(customerEmail)}</p>
+                        ) : customerEmail && customerPhone.length !== 10 ? (
+                          <p id="customer-email-msg" className="mt-1 text-[10px] font-bold text-black">Add the mobile number to save this email</p>
                         ) : null}
                       </div>
                     </div>

@@ -4551,3 +4551,11 @@ NOTIFY pgrst, 'reload schema';
 
 -- Quick check after running:
 --   SELECT public.rnr_peek_invoice_no();   -- INV-2026-0000N (5 digits), takes nothing
+
+
+-- ----------------------------------------------------------------------------
+-- R. CUSTOMER EMAIL (same as supabase_migrations/2026-12-22d_customer_email.sql)
+-- ----------------------------------------------------------------------------
+ALTER TABLE public.customer_profiles ADD COLUMN IF NOT EXISTS email TEXT;
+
+NOTIFY pgrst, 'reload schema';

@@ -49,6 +49,7 @@ const TA = {
   billDate: 'ரசீது தேதி',
   walkInCustomer: 'நேரடி வாடிக்கையாளர்',
   gstin: 'GST எண்',
+  email: 'மின்னஞ்சல்',
   sellingTypeBill: 'விற்பனை வகை',
   // Billing → Order Items
   orderItems: 'ஆர்டர் பொருட்கள்',
