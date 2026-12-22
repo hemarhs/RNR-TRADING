@@ -121,7 +121,7 @@ import Quotations, { QuotationViewModal } from "@/app/components/quotations/Quot
 import QuotationEditor from "@/app/components/quotations/QuotationEditor";
 import { billTimestampIST, todayIST } from "@/lib/istDate";
 import LangToggle, { L, useUiLang } from "@/app/components/i18n/LangToggle";
-import { addDaysIso, buildQuotationMessage, fmtQuoteDate, isoToday, quotationAsPrintOrder, QUOTATION_VALID_DAYS, type Quotation, type QuotationInput } from "@/lib/quotations";
+import { addDaysIso, buildQuotationMessage, isoToday, quotationAsPrintOrder, quotationPrintDoc, QUOTATION_VALID_DAYS, type Quotation, type QuotationInput } from "@/lib/quotations";
 import { siteBaseUrl } from "@/lib/upi";
 import { whatsappUrl as waChatUrl } from "@/lib/whatsapp";
 import { cleanUpAfterSave, discardUnsavedUploads, imageUrlsOfItems, imageUrlsOfVariants, uploadsInFlight } from "@/lib/productImages";
@@ -4189,10 +4189,44 @@ export default function POSBilling() {
     });
   };
 
+  /** Billing back to a blank new entry (after its quotation was saved). */
+  const resetBillingPanel = () => {
+    setItems([{ id: Math.random().toString(), name: "", desc: "", price: 0, qty: 1 }]);
+    setCustomerName("");
+    setCustomerPhone("");
+    setCustomerAddress("");
+    setCustomerBirthday("");
+    setCustomerEmail("");
+    setCustomerGstin("");
+    setCustomOrderDate("");
+    setSaleType("RETAIL");
+    setDiscountType("fixed");
+    setDiscountValue(0);
+    setSelectedCoupon("none");
+    setAppliedCoupon(null);
+    setCouponCodeInput("");
+    setCouponValidationMessage(null);
+    setDeliveryFee(0);
+    setPaymentMode("CASH");
+    setUpiVia("Counter QR");
+    setCreditDueDate("");
+    setCashReceived(0);
+    setSplitCash(0);
+    setSplitGpay(0);
+    setConvertingQuotation(null);
+  };
+
   const onQuotationSaved = (q: Quotation) => {
     const wasEdit = Boolean(quotationEditor?.initial.id);
-    // The email box is on the bill, so it belongs to a quotation made from that bill for the same number.
-    if (!wasEdit && q.phone === customerPhone) keepCustomerEmail();
+    if (!wasEdit) {
+      // Email and birthday are on the bill, not on the quotation: keep them with the customer's number first.
+      if (q.phone && q.phone === customerPhone) {
+        keepCustomerEmail();
+        if (customerBirthday) void saveCustomerBirthday({ phone: customerPhone, name: q.customer_name, birthDate: customerBirthday });
+      }
+      // Saved in the database, so Billing starts fresh. A failed save never gets here and keeps the bill as typed.
+      resetBillingPanel();
+    }
     setQuotationEditor(null);
     setQuotations((prev) => [q, ...prev.filter((x) => x.id !== q.id)]);
     setViewQuotation(q);
@@ -10627,16 +10661,7 @@ export default function POSBilling() {
           isOpen={Boolean(printQuotation)}
           onClose={closeQuotationPrint}
           order={printQuotation ? quotationAsPrintOrder(printQuotation) : null}
-          doc={
-            printQuotation
-              ? {
-                  title: "QUOTATION",
-                  meta: [{ label: "Valid until", value: fmtQuoteDate(printQuotation.valid_until) }],
-                  hidePayment: true,
-                  notes: printQuotation.notes || null,
-                }
-              : null
-          }
+          doc={printQuotation ? quotationPrintDoc(printQuotation) : null}
         />
         {(role === "admin" || role === "staff") && activeTab === "outstanding_credits" && (
           <div className="max-w-7xl mx-auto w-full pb-8">

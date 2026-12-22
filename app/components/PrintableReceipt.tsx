@@ -113,6 +113,8 @@ export interface PrintableReceiptProps {
   hidePayment?: boolean;
   /** Line under "Terms & Notes" (e.g. quotation notes). */
   notes?: string | null;
+  /** On screen, always the full A4 page as it prints (never the stacked phone layout). See A4SheetPreview. */
+  sheet?: boolean;
 }
 
 /** "HSN 0910 · GST 5% incl." for a line that carries its own GST. */
@@ -131,7 +133,7 @@ const QUOTATION_TERMS = [
   "GST is shown per item as quoted.",
 ];
 
-export default function PrintableReceipt({ order, paper, size, docTitle, docMeta, hidePayment = false, notes }: PrintableReceiptProps) {
+export default function PrintableReceipt({ order, paper, size, docTitle, docMeta, hidePayment = false, notes, sheet = false }: PrintableReceiptProps) {
   // Thermal: measure the slip so the printed page is exactly one strip of roll, not an A4 sheet.
   const thermalRef = React.useRef<HTMLDivElement>(null);
   const [rollMm, setRollMm] = React.useState(0);
@@ -397,7 +399,7 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
   }
 
   return (
-    <div className="invoice-sheet w-full max-w-[210mm] mx-auto bg-white p-3.5 sm:p-6 md:p-8 font-sans text-black border border-zinc-200 rounded-lg print:border-none print:p-0 print:m-0 print:max-w-none">
+    <div className={`invoice-sheet mx-auto bg-white font-sans text-black border border-zinc-200 print:border-none print:p-0 print:m-0 print:max-w-none ${sheet ? "w-[210mm] min-h-[297mm] px-[15mm] py-[14mm] print:min-h-0" : "w-full max-w-[210mm] p-3.5 sm:p-6 md:p-8 rounded-lg"}`}>
       <style>{`
         @media print {
           @page {
@@ -431,7 +433,7 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
       `}</style>
 
       {/* Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start gap-4 border-b border-zinc-200 pb-5">
+      <div className={`flex ${sheet ? "flex-row" : "flex-col sm:flex-row"} justify-between items-start gap-4 border-b border-zinc-200 pb-5`}>
         <div>
           <PrintLogo
             className="block h-20 w-auto max-w-[240px] object-contain object-left"
@@ -454,7 +456,7 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
             </p>
           )}
         </div>
-        <div className="sm:text-right shrink-0">
+        <div className={`${sheet ? "text-right" : "sm:text-right"} shrink-0`}>
           <span
             className={`inline-block px-3 py-1 text-xs font-black rounded uppercase tracking-wider ${
               isUnsettledCredit
@@ -481,7 +483,7 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
       </div>
 
       {/* Top Customer Row / Place of Supply */}
-      <div className="py-4 border-b border-zinc-200 flex flex-col sm:flex-row justify-between items-start gap-4 text-xs">
+      <div className={`py-4 border-b border-zinc-200 flex ${sheet ? "flex-row" : "flex-col sm:flex-row"} justify-between items-start gap-4 text-xs`}>
         <div>
           <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
             BILLED TO
@@ -508,7 +510,7 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
           )}
         </div>
 
-        <div className="sm:text-right text-xs">
+        <div className={`${sheet ? "text-right" : "sm:text-right"} text-xs`}>
           <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
             PLACE OF SUPPLY
           </div>
@@ -519,7 +521,7 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
       {/* Items Section: Mobile Stacked Layout (<= 640px) & Desktop Table */}
       <div className="py-4">
         {/* Mobile View: Item Name stacked above Qty / Rate / Total with zero horizontal overflow */}
-        <div className="sm:hidden print:hidden divide-y divide-zinc-200 border-t border-b border-zinc-200">
+        <div className={`${sheet ? "hidden" : "sm:hidden print:hidden"} divide-y divide-zinc-200 border-t border-b border-zinc-200`}>
           {receiptItems.map((item, index) => {
             const unitPrice = Number(item.snapshot_price ?? (item as any).price ?? (item as any).rate ?? 0);
             const qty = Number(item.quantity ?? (item as any).qty ?? 1);
@@ -551,7 +553,7 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
         </div>
 
         {/* Desktop / Print Table with fixed layout, right-aligned numbers */}
-        <table className="hidden sm:table print:table w-full text-left text-xs border-collapse table-fixed">
+        <table className={`${sheet ? "table" : "hidden sm:table print:table"} w-full text-left text-xs border-collapse table-fixed`}>
           <thead>
             <tr className="border-b border-zinc-200 text-[10px] font-bold text-zinc-500 uppercase tracking-wider bg-gray-50/50">
               <th className="py-2.5 px-2 text-center w-[6%]">#</th>
@@ -603,7 +605,7 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
       </div>
 
       {/* Totals & Breakdown: Accounting Layout */}
-      <div className="border-t border-zinc-200 pt-4 flex flex-col sm:flex-row justify-between items-start gap-6 sm:gap-8 text-xs">
+      <div className={`border-t border-zinc-200 pt-4 flex ${sheet ? "flex-row gap-8" : "flex-col sm:flex-row gap-6 sm:gap-8"} justify-between items-start text-xs`}>
         {/* Left Side: Words Breakdown & Terms */}
         <div className="space-y-3.5 max-w-sm flex-1 w-full min-w-0">
           <div>
@@ -642,7 +644,7 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
         </div>
 
         {/* Right Side: Financial Lines & Grand Total Block */}
-        <InvoiceTotalsBlock totals={totals} couponCode={(order as any).coupon_code || null} />
+        <InvoiceTotalsBlock totals={totals} couponCode={(order as any).coupon_code || null} className={sheet ? "!w-64" : ""} />
       </div>
 
       {/* Footer */}
