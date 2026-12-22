@@ -18,6 +18,14 @@ const STATUS_CLS: Record<string, string> = {
   Cancelled: "bg-black/5 text-black/70 border-black/15",
 };
 
+/** In the list the status words are black; only the pill behind them is tinted. */
+const LIST_STATUS_CLS: Record<string, string> = {
+  Open: "bg-black/5 text-black border-black/10",
+  Expired: "bg-amber-50 text-black border-amber-300",
+  Converted: "bg-[#DCFCE7] text-black border-[#16A34A]/40",
+  Cancelled: "bg-black/5 text-black border-black/15",
+};
+
 const iconBtn = "flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer";
 
 export type QuotationActions = {
@@ -224,15 +232,15 @@ export default function Quotations({
                       <td className="whitespace-nowrap px-3 py-4 font-black text-black">{fmtQuoteDate(q.quotation_date)}</td>
                       <td className={`whitespace-nowrap px-3 py-4 font-black ${st === "Expired" ? "text-amber-700" : "text-black"}`}>{fmtQuoteDate(q.valid_until)}</td>
                       <td className="px-3 py-4">
-                        <span className={`rounded px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider ${q.sale_type === "WHOLESALE" ? "bg-[#EDE7F6] text-[#4527A0]" : "bg-[#EAF3FF] text-[#0A3780]"}`}>
+                        <span className={`rounded px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-black ${q.sale_type === "WHOLESALE" ? "bg-[#EDE7F6]" : "bg-black/5"}`}>
                           {q.sale_type === "WHOLESALE" ? "Wholesale" : "Retail"}
                         </span>
                       </td>
-                      <td className="px-3 py-4 text-right text-sm font-black text-[#0D47A1]">{money(q.grand_total)}</td>
+                      <td className="px-3 py-4 text-right text-sm font-black text-black">{money(q.grand_total)}</td>
                       <td className="px-3 py-4">
-                        <span className={`whitespace-nowrap rounded-md border px-2 py-0.5 text-[9px] font-black uppercase tracking-wider ${STATUS_CLS[st]}`}>{st}</span>
+                        <span className={`whitespace-nowrap rounded-md border px-2 py-0.5 text-[9px] font-black uppercase tracking-wider ${LIST_STATUS_CLS[st]}`}>{st}</span>
                         {q.status === "CONVERTED" && q.converted_invoice_no && (
-                          <button type="button" onClick={() => a.onViewInvoice(q.converted_invoice_no!)} className="mt-1 block whitespace-nowrap tabular-nums text-[10px] font-bold text-[#0A3780] underline cursor-pointer">
+                          <button type="button" onClick={() => a.onViewInvoice(q.converted_invoice_no!)} className="mt-1 block whitespace-nowrap tabular-nums text-[10px] font-bold text-black underline cursor-pointer">
                             {q.converted_invoice_no}
                           </button>
                         )}
