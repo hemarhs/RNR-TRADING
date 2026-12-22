@@ -63,7 +63,7 @@ export default function QuotationDocument({ quotation: q }: { quotation: Quotati
         </div>
         <div className="w-full shrink-0 rounded-xl border border-[#C9DCF0] bg-[#F5F9FF] px-4 py-3 sm:w-auto sm:min-w-[230px]">
           <p className="text-[10px] font-black uppercase tracking-[0.25em] text-[#0D47A1]">Quotation</p>
-          <p className="mt-0.5 font-mono text-lg font-black text-black">{q.quotation_no}</p>
+          <p className="mt-0.5 text-lg font-black tabular-nums text-black">{q.quotation_no}</p>
           <div className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5 text-xs">
             <span className="text-zinc-600">Date</span>
             <span className="text-right font-semibold">{fmtQuoteDate(q.quotation_date)}</span>

@@ -127,7 +127,6 @@ export default function CatalogPicker({
   addLabel = "Add Selected Items to Bill",
   subtitle = "Tick everything the customer is buying, then add it all to the bill.",
   initialPicked,
-  hideSummary = false,
   limitToStock = true,
   embedded = false,
   selection,
@@ -145,8 +144,6 @@ export default function CatalogPicker({
   subtitle?: string;
   /** Lines already chosen (e.g. a quotation being edited): shown ticked with their quantities. */
   initialPicked?: PickedItem[];
-  /** No selected-items panel: just a count and the add button (the caller shows the lines itself). */
-  hideSummary?: boolean;
   /** false = quantities are not capped by stock and out-of-stock items can be ticked (quotations). */
   limitToStock?: boolean;
   entries: PickerEntry[];
@@ -225,7 +222,7 @@ export default function CatalogPicker({
   );
 
   const searchBar = (
-        <div className="grid grid-cols-[1fr_auto] gap-2 border-b border-black/10 px-3 py-2.5">
+        <div className="grid shrink-0 grid-cols-[1fr_auto] gap-2 border-b border-black/10 px-3 py-2">
           <label className="relative block">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-black/65" />
             <input
@@ -261,7 +258,7 @@ export default function CatalogPicker({
   );
 
   const listEl = (
-        <div className={`min-h-[10rem] flex-1 overflow-y-auto overflow-x-hidden divide-y divide-black/5 ${embedded ? "" : "overscroll-contain"}`}>
+        <div className={`flex-1 overflow-y-auto overflow-x-hidden divide-y divide-black/5 ${embedded ? "min-h-[10rem]" : "min-h-0 overscroll-contain"}`}>
           {list.length === 0 && (
             <div className="p-6 text-center">
               <p className="text-xs font-semibold text-black/70">{onlyPicked && !search ? "Nothing ticked yet." : <>No items match &quot;{search}&quot;.</>}</p>
@@ -402,13 +399,12 @@ export default function CatalogPicker({
 
   return (
     <div className="fixed inset-0 z-[350] flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4" role="dialog" aria-modal="true" aria-label="Catalog">
-      {/* Compact window, one column: products on top (own scroll), selected items at the bottom (own scroll),
-          then the add button. Never a side column. */}
-      <div className="flex h-[92dvh] sm:h-[min(82dvh,760px)] w-full max-w-3xl flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl bg-white shadow-2xl">
-        <div className="flex items-start justify-between gap-3 border-b border-black/10 px-4 py-3">
+      {/* Compact window, one column. The space between the search bar and the footer is shared equally:
+          products in the top half, selected items in the bottom half, each with its own scroll. Never a side column. */}
+      <div className="flex h-[92dvh] sm:h-[min(80dvh,600px)] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl bg-white shadow-2xl">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-black/10 px-4 py-2.5">
           <div>
-            <p className="text-[10px] font-black uppercase tracking-[0.2em] text-[#0D47A1]">Billing</p>
-            <h3 className="text-lg font-black text-black">Catalog</h3>
+            <h3 className="text-base font-black leading-tight text-black">Catalog</h3>
             <p className="text-[11px] font-semibold text-black/70">{subtitle}</p>
           </div>
           <button onClick={onClose} aria-label="Close" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-black/10 text-black hover:bg-black/5 cursor-pointer">
@@ -418,19 +414,12 @@ export default function CatalogPicker({
 
         {searchBar}
 
+        <div className="flex min-h-0 flex-1 basis-0 flex-col">{listEl}</div>
 
-        <div className="flex min-h-0 flex-1 flex-col">
-        {listEl}
-
-        {hideSummary ? null : (
-        /* Selected items: always at the bottom, with its own scroll area */
-        <div className="flex max-h-[40%] shrink-0 flex-col border-t-2 border-[#0D47A1]/20 bg-[#F7FAFF] px-4 py-2.5">
-          <div className="flex shrink-0 items-center justify-between gap-2">
-            <p className="text-[11px] font-black uppercase tracking-wider text-black">Selected Items: {selected.length}</p>
-            <p className="text-sm font-black text-[#0D47A1]">{money(total)}</p>
-          </div>
+        <div className="flex min-h-0 flex-1 basis-0 flex-col border-t-2 border-[#0D47A1]/20 bg-[#F7FAFF] px-3 pb-2 pt-2">
+          <p className="shrink-0 px-1 text-[11px] font-black uppercase tracking-wider text-black">Selected Items: {selected.length}</p>
           {selected.length === 0 && (
-            <p className="mt-1 text-[11px] font-semibold text-black/65">Ticked items appear here.</p>
+            <p className="mt-1.5 flex min-h-0 flex-1 items-center justify-center rounded-lg border border-dashed border-black/15 bg-white text-[11px] font-semibold text-black/65">Ticked items appear here.</p>
           )}
           {selected.length > 0 && (
             <ul className="mt-1.5 min-h-0 flex-1 divide-y divide-black/5 overflow-y-auto overflow-x-hidden overscroll-contain rounded-lg border border-black/10 bg-white" aria-label="Selected items">
@@ -449,7 +438,7 @@ export default function CatalogPicker({
                         onChange={(n) => setQty(p.entry, p.tier, n)}
                       />
                     )}
-                    {!weighed(p) && <span className="w-20 text-right font-mono font-black">{money(linePrice(p) * p.qty)}</span>}
+                    {!weighed(p) && <span className="w-20 text-right font-black tabular-nums">{money(linePrice(p) * p.qty)}</span>}
                     <button
                       type="button"
                       onClick={() => toggle(p.entry, p.tier)}
@@ -463,7 +452,14 @@ export default function CatalogPicker({
               ))}
             </ul>
           )}
-          <div className="mt-2 flex shrink-0 flex-wrap items-center justify-end gap-2">
+        </div>
+
+        {/* Always visible: total and actions */}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-black/10 bg-white px-4 py-2.5">
+          <p className="text-xs font-black text-black">
+            Total <span className="ml-1 text-sm tabular-nums text-[#0D47A1]">{money(total)}</span>
+          </p>
+          <div className="flex items-center gap-2">
             <button
               type="button"
               disabled={selected.length === 0}
@@ -482,31 +478,6 @@ export default function CatalogPicker({
             </button>
           </div>
         </div>
-        )}
-        </div>
-        {hideSummary && (
-          <div className="flex shrink-0 items-center justify-between gap-3 border-t border-black/10 bg-[#F7FAFF] px-4 py-3">
-            <p className="text-[11px] font-black uppercase tracking-wider text-black">
-              {selected.length} item{selected.length === 1 ? "" : "s"} ticked
-            </p>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className="rounded-lg border border-black/10 bg-white px-3 py-2 text-[10px] font-black uppercase tracking-wider text-black hover:bg-black/5 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => onAdd?.(selected)}
-                className="inline-flex items-center gap-1 rounded-lg bg-[#0D47A1] px-4 py-2 text-[10px] font-black uppercase tracking-wider text-white hover:bg-[#0A3780] cursor-pointer"
-              >
-                <Check className="h-3.5 w-3.5" /> {addLabel}
-              </button>
-            </div>
-          </div>
-        )}
       </div>
     </div>
   );
