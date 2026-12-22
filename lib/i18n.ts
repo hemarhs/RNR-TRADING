@@ -34,6 +34,8 @@ const TA = {
   saveProduct: 'பொருளைச் சேமிக்கவும்',
   hsnCode: 'HSN குறியீடு',
   gstRate: 'GST விகிதம்',
+  gstSettings: 'GST',
+  pricesGstMode: 'விலைகள் GST உட்பட / தனியாக',
   retail: 'சில்லறை விற்பனை',
   wholesale: 'மொத்த விற்பனை',
   retailPrice: 'சில்லறை விலை',

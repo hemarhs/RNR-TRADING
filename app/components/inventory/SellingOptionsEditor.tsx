@@ -72,22 +72,25 @@ export type PackDraft = {
   imageUrl: string | null; // this package size's own photo (Storage link)
 };
 
-/** GST of the product: rate "" = not set (billing uses the shop default), "custom" lets the admin type one. */
-export type GstDraft = { choice: string; custom: string; mode: TaxMode };
+/**
+ * GST of the product. choice "" = not set (billing uses the shop default), otherwise the rate.
+ * savedRate: a rate saved earlier that is not in the list (e.g. 2.5), kept so editing never loses it.
+ */
+export type GstDraft = { choice: string; savedRate: string; mode: TaxMode };
 export type OptionsDraft = { mode: SellMode; loose: LooseDraft; packs: PackDraft[]; gst: GstDraft };
 
 export const emptyGstDraft = (rate: number | null = null, mode: TaxMode = "inclusive"): GstDraft => {
-  if (rate === null || rate === undefined || !Number.isFinite(Number(rate))) return { choice: "", custom: "", mode };
-  const preset = (GST_PRESETS as readonly number[]).includes(Number(rate));
-  return { choice: preset ? String(Number(rate)) : "custom", custom: preset ? "" : String(Number(rate)), mode };
+  if (rate === null || rate === undefined || !Number.isFinite(Number(rate))) return { choice: "", savedRate: "", mode };
+  const choice = String(Number(rate));
+  const listed = (GST_PRESETS as readonly number[]).includes(Number(rate));
+  return { choice, savedRate: listed ? "" : choice, mode };
 };
 
 /** The GST the form will save: null rate = not set (shop default in billing). */
 export function draftGst(g: GstDraft): { rate: number | null; mode: TaxMode; error?: string } {
   if (g.choice === "") return { rate: null, mode: g.mode };
-  const raw = g.choice === "custom" ? g.custom : g.choice;
-  const rate = parseGstRate(raw);
-  if (rate === null) return { rate: null, mode: g.mode, error: "GST rate must be a number from 0 to 100 (for example 5 or 18)." };
+  const rate = parseGstRate(g.choice);
+  if (rate === null) return { rate: null, mode: g.mode, error: "Pick a GST rate from the list." };
   return { rate, mode: g.mode };
 }
 
@@ -476,7 +479,7 @@ function PriceRowsEditor({
   );
 }
 
-/** GST of the product: a rate (presets, custom, or "shop default") and Inclusive / Exclusive. */
+/** The two GST settings, the same for Loose and Packaged: the rate, and prices Inclusive / Exclusive. */
 function GstConfig({
   gst,
   onChange,
@@ -491,10 +494,9 @@ function GstConfig({
   lbl: string;
 }) {
   const shopText = shopGst.on ? `${fmtRate(shopGst.rate)} ${shopGst.mode === "exclusive" ? "exclusive" : "inclusive"}` : "No GST";
-  const bad = gst.choice === "custom" && gst.custom.trim() !== "" && parseGstRate(gst.custom) === null;
   return (
-    <div className="mt-3 rounded-xl border border-black/10 bg-[#F7FAFF] p-3">
-      <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)_minmax(0,1.3fr)] gap-3 items-end">
+    <>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
         <div>
           <label className={lbl}><span><L lang={lang} k="gstRate">GST Rate</L></span></label>
           <select
@@ -507,31 +509,11 @@ function GstConfig({
             {GST_PRESETS.map((r) => (
               <option key={r} value={String(r)}>{r === 0 ? "No GST (0%)" : fmtRate(r)}</option>
             ))}
-            <option value="custom">Custom rate…</option>
+            {gst.savedRate && <option value={gst.savedRate}>{fmtRate(Number(gst.savedRate))}</option>}
           </select>
         </div>
         <div>
-          <label className={lbl}><span>Custom %</span></label>
-          <div className="relative">
-            <input
-              type="number"
-              min="0"
-              max="100"
-              step="0.01"
-              inputMode="decimal"
-              aria-label="Custom GST rate"
-              placeholder={gst.choice === "custom" ? "e.g. 2.5" : "—"}
-              disabled={gst.choice !== "custom"}
-              className={`${pfInput} pr-7 font-bold ${bad ? "border-[#DC2626]" : ""}`}
-              value={gst.choice === "custom" ? gst.custom : ""}
-              onWheel={(e) => e.currentTarget.blur()}
-              onChange={(e) => onChange({ ...gst, custom: e.target.value })}
-            />
-            <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-black text-black/65">%</span>
-          </div>
-        </div>
-        <div>
-          <label className={lbl}><span>Prices are</span></label>
+          <label className={lbl}><span><L lang={lang} k="pricesGstMode">Prices Inclusive / Exclusive</L></span></label>
           <div className="grid h-10 grid-cols-2 gap-1 rounded-xl border border-black/10 bg-white p-1" role="radiogroup" aria-label="GST inclusive or exclusive">
             {(["inclusive", "exclusive"] as const).map((m) => (
               <button
@@ -557,13 +539,12 @@ function GstConfig({
           : gst.mode === "inclusive"
             ? "Inclusive: the selling prices already contain GST; the bill shows the GST inside them."
             : "Exclusive: GST is added on top of the selling prices on the bill."}
-        {bad ? " Custom rate must be 0 – 100." : ""}
       </p>
-    </div>
+    </>
   );
 }
 
-/** Sections 2 + 3 of the product form: how the product is sold, with pricing and stock per option. */
+/** Sections 2 onwards of the product form: how the product is sold, its GST, then pricing and stock per option. */
 export default function SellingOptionsEditor({
   draft,
   onChange,
@@ -660,11 +641,17 @@ export default function SellingOptionsEditor({
         )}
       </section>
 
-      {/* 3a. Loose */}
+      {/* 3. GST: always first, before the loose or packaged details */}
+      <section className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm">
+        {section("3", <L lang={lang} k="gstSettings">GST</L>, "Applies to every price of this product")}
+        <GstConfig gst={draft.gst} onChange={setGst} shopGst={shopGst} lang={lang} lbl={lbl} />
+      </section>
+
+      {/* 4a. Loose */}
       {draft.mode !== "PACKAGED" && (
         <section className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm">
           <div className="flex items-start justify-between gap-3">
-            {section("3", <L lang={lang} k="looseStock">Loose Stock</L>, "Weighed or measured at the counter; never gets a barcode")}
+            {section("4", <L lang={lang} k="looseStock">Loose Stock</L>, "Weighed or measured at the counter; never gets a barcode")}
             <div className="flex items-center gap-2 pt-0.5">
               <span className="text-[9px] font-black uppercase tracking-wider text-black/65">In billing</span>
               <Toggle on={l.showInBilling} onChange={(v) => setLoose({ showInBilling: v })} label="Show loose in billing" />
@@ -799,8 +786,6 @@ export default function SellingOptionsEditor({
             </div>
           )}
 
-          <GstConfig gst={draft.gst} onChange={setGst} shopGst={shopGst} lang={lang} lbl={lbl} />
-
           <p className={pfHint}>
             {l.id
               ? "Stock changes go through Adjust Stock so every change is logged. The unit is fixed once saved."
@@ -809,15 +794,10 @@ export default function SellingOptionsEditor({
         </section>
       )}
 
-      {/* 3b. Packages */}
+      {/* 4b. Packages */}
       {draft.mode !== "LOOSE" && (
         <section className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm">
-          {section(draft.mode === "BOTH" ? "4" : "3", <L lang={lang} k="packageSizes">Package Sizes</L>, "Each size is its own sellable item with its own pack count")}
-          {draft.mode === "PACKAGED" && (
-            <div className="mb-3 -mt-1">
-              <GstConfig gst={draft.gst} onChange={setGst} shopGst={shopGst} lang={lang} lbl={lbl} />
-            </div>
-          )}
+          {section(draft.mode === "BOTH" ? "5" : "4", <L lang={lang} k="packageSizes">Package Sizes</L>, "Each size is its own sellable item with its own pack count")}
           <div className="space-y-2.5">
             {draft.packs.map((p) => {
               const sizeOk = parsePositive(p.size) !== null;

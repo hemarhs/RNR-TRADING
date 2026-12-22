@@ -5038,7 +5038,7 @@ export default function POSBilling() {
                 </div>
               </section>
 
-              {/* 2-4. Selling type, loose stock, package sizes */}
+              {/* 2 onwards. Selling type, GST, loose stock, package sizes */}
               <SellingOptionsEditor
                 draft={optionsDraft}
                 onChange={setOptionsDraft}
@@ -5050,7 +5050,7 @@ export default function POSBilling() {
 
               {/* Visibility */}
               <section className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm flex items-center justify-between gap-3">
-                {section(optionsDraft.mode === "BOTH" ? "5" : "4", "Show In Billing Panel", "Turn off to hide the whole product from billing (it stays in Inventory)")}
+                {section(optionsDraft.mode === "BOTH" ? "6" : "5", "Show In Billing Panel", "Turn off to hide the whole product from billing (it stays in Inventory)")}
                 <button
                   type="button"
                   role="switch"
@@ -7716,73 +7716,69 @@ export default function POSBilling() {
                 </div>
               </div>
             </div>
-            <div className="flex mb-5 lg:justify-end">
-              {/* Period and date filters: on the right, under the bill types */}
-              <div className="flex flex-wrap items-center gap-3 w-full lg:w-auto lg:justify-end">
-                {analyticsSubTab !== "today" && (
-                  <>
-                    <div className="flex flex-wrap items-center bg-white border border-black/10 rounded-2xl p-1.5 gap-0.5 shadow-xs max-w-full">
-                      <span className="text-[9px] font-black text-black uppercase tracking-wider px-2">
-                        Period:
-                      </span>
-                      {(["all", "today", "week", "month", "year"] as const).map(
-                        (p) => {
-                          const displayLabel =
-                            p === "all"
-                              ? "All Time"
-                              : p === "today"
-                                ? "Today"
-                                : p === "week"
-                                  ? "This Week"
-                                  : p === "month"
-                                    ? "This Month"
-                                    : "This Year";
-                          const isActive = analyticsPeriod === p;
-                          return (
-                            <button
-                              key={p}
-                              onClick={() => {
-                                setAnalyticsPeriod(p);
-                                setAnalyticsStartDate("");
-                                setAnalyticsEndDate("");
-                              }}
-                              className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
-                                isActive
-                                  ? "bg-[#0D47A1] text-white shadow-sm"
-                                  : "text-[#000000] hover:bg-black/5"
-                              }`}
-                            >
-                              {displayLabel}
-                            </button>
-                          );
-                        },
-                      )}
-                    </div>
+            {/* Period and dates: one bar as wide as the cards below, dates at the right edge under the bill types */}
+            {analyticsSubTab !== "today" && (
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-2xl border border-black/10 bg-white p-1.5 shadow-xs">
+                <div className="flex flex-wrap items-center gap-0.5 max-w-full">
+                  <span className="text-[9px] font-black text-black uppercase tracking-wider px-2">
+                    Period:
+                  </span>
+                  {(["all", "today", "week", "month", "year"] as const).map(
+                    (p) => {
+                      const displayLabel =
+                        p === "all"
+                          ? "All Time"
+                          : p === "today"
+                            ? "Today"
+                            : p === "week"
+                              ? "This Week"
+                              : p === "month"
+                                ? "This Month"
+                                : "This Year";
+                      const isActive = analyticsPeriod === p;
+                      return (
+                        <button
+                          key={p}
+                          onClick={() => {
+                            setAnalyticsPeriod(p);
+                            setAnalyticsStartDate("");
+                            setAnalyticsEndDate("");
+                          }}
+                          className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
+                            isActive
+                              ? "bg-[#0D47A1] text-white shadow-sm"
+                              : "text-[#000000] hover:bg-black/5"
+                          }`}
+                        >
+                          {displayLabel}
+                        </button>
+                      );
+                    },
+                  )}
+                </div>
 
-                    <div className="flex flex-wrap items-center border rounded-2xl px-3 py-2 gap-3 shadow-xs bg-white border-black/10 min-w-0">
-                      <div className="flex items-center gap-1">
-                        <span className="text-[9px] font-bold uppercase tracking-wider text-[#000000]">
-                          From:
-                        </span>
-                        <DateParts value={analyticsStartDate} onChange={(v: string) => {
-                            setAnalyticsPeriod("custom");
-                            setAnalyticsStartDate(v);
-                          }} />
-                      </div>
-                      <div className="flex items-center gap-1">
-                        <span className="text-[9px] font-bold uppercase tracking-wider text-[#000000]">
-                          To:
-                        </span>
-                        <DateParts value={analyticsEndDate} onChange={(v: string) => {
-                            setAnalyticsPeriod("custom");
-                            setAnalyticsEndDate(v);
-                          }} />
-                      </div>
-                    </div>
-                  </>
-                )}
+                <div className="flex flex-wrap items-center gap-3 px-2 py-1 min-w-0">
+                  <div className="flex items-center gap-1">
+                    <span className="text-[9px] font-bold uppercase tracking-wider text-[#000000]">
+                      From:
+                    </span>
+                    <DateParts value={analyticsStartDate} onChange={(v: string) => {
+                        setAnalyticsPeriod("custom");
+                        setAnalyticsStartDate(v);
+                      }} />
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <span className="text-[9px] font-bold uppercase tracking-wider text-[#000000]">
+                      To:
+                    </span>
+                    <DateParts value={analyticsEndDate} onChange={(v: string) => {
+                        setAnalyticsPeriod("custom");
+                        setAnalyticsEndDate(v);
+                      }} />
+                  </div>
+                </div>
               </div>
-            </div>
+            )}
 
             {/* Sub Navigation Tabs */}
             <div className="inline-flex self-start items-center gap-0.5 rounded-2xl border border-black/10 bg-white p-1.5 shadow-xs mb-6 overflow-x-auto scrollbar-none max-w-full shrink-0">
