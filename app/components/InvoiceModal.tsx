@@ -102,7 +102,7 @@ export default function InvoiceModal({
             <span className="w-2.5 h-2.5 rounded-full bg-[#0D47A1]" />
             <h3 className="font-black text-xs uppercase tracking-wider flex items-center gap-1.5 text-black">
               <span>Invoice Preview</span>
-              <span className="text-[#0A3780] font-mono">#{orderId}</span>
+              <span className="text-[#0A3780] tabular-nums">#{orderId}</span>
             </h3>
           </div>
 

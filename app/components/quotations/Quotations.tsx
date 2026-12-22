@@ -1,10 +1,11 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { ArrowRightLeft, Download, ExternalLink, Eye, FileText, Loader2, MessageCircle, Pencil, Printer, RefreshCw, Search, X } from "lucide-react";
+import { ArrowRightLeft, ExternalLink, Eye, FileText, Loader2, MessageCircle, Pencil, Printer, RefreshCw, Search, X } from "lucide-react";
 import { downloadCsv } from "@/lib/csv";
 import { todayIST } from "@/lib/istDate";
-import DateParts from "@/app/components/DateParts";
+import PeriodFilterBar from "@/app/components/PeriodFilterBar";
+import { isDateInPeriod, type PeriodKey } from "@/lib/period";
 import QuotationDocument from "./QuotationDocument";
 import { fmtQuoteDate, QUOTATION_CSV_HEADER, quotationCsvRows, quotationDisplayStatus, type Quotation } from "@/lib/quotations";
 
@@ -15,6 +16,14 @@ const STATUS_CLS: Record<string, string> = {
   Expired: "bg-amber-50 text-amber-800 border-amber-300",
   Converted: "bg-[#DCFCE7] text-[#166534] border-[#16A34A]/40",
   Cancelled: "bg-black/5 text-black/70 border-black/15",
+};
+
+/** In the list the status words are black; only the pill behind them is tinted. */
+const LIST_STATUS_CLS: Record<string, string> = {
+  Open: "bg-black/5 text-black border-black/10",
+  Expired: "bg-amber-50 text-black border-amber-300",
+  Converted: "bg-[#DCFCE7] text-black border-[#16A34A]/40",
+  Cancelled: "bg-black/5 text-black border-black/15",
 };
 
 const iconBtn = "flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer";
@@ -40,7 +49,7 @@ export function QuotationViewModal({ quotation: q, onClose, ...a }: { quotation:
           <div className="flex items-center gap-2">
             <span className="h-2.5 w-2.5 rounded-full bg-[#0D47A1]" />
             <h3 className="text-xs font-black uppercase tracking-wider text-black">
-              Quotation <span className="font-mono text-[#0A3780]">{q.quotation_no}</span>
+              Quotation <span className="tabular-nums text-[#0A3780]">{q.quotation_no}</span>
             </h3>
             <span className={`rounded-md border px-2 py-0.5 text-[9px] font-black uppercase tracking-wider ${STATUS_CLS[status]}`}>{status}</span>
           </div>
@@ -82,9 +91,6 @@ export function QuotationViewModal({ quotation: q, onClose, ...a }: { quotation:
   );
 }
 
-type Preset = "all" | "today" | "week" | "month" | "year" | "custom";
-const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-
 /** Sidebar → Quotations: every saved quotation with View, Print, WhatsApp, Edit and Convert to Invoice. */
 export default function Quotations({
   quotations,
@@ -102,21 +108,9 @@ export default function Quotations({
   const [searchName, setSearchName] = useState("");
   const [searchPhone, setSearchPhone] = useState("");
   const [status, setStatus] = useState<"ALL" | "Open" | "Expired" | "Converted">("ALL");
-  const [preset, setPreset] = useState<Preset>("all");
+  const [period, setPeriod] = useState<PeriodKey>("all");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
-
-  const applyPreset = (p: Preset) => {
-    setPreset(p);
-    const now = new Date();
-    if (p === "all") return void (setFromDate(""), setToDate(""));
-    const from = new Date(now);
-    if (p === "week") from.setDate(now.getDate() - ((now.getDay() + 6) % 7));
-    if (p === "month") from.setDate(1);
-    if (p === "year") from.setMonth(0, 1);
-    setFromDate(iso(from));
-    setToDate(iso(now));
-  };
 
   const list = useMemo(() => {
     const s = search.trim().toLowerCase();
@@ -127,11 +121,10 @@ export default function Quotations({
       if (n && !q.customer_name.toLowerCase().includes(n)) return false;
       if (ph && !q.phone.includes(ph)) return false;
       if (status !== "ALL" && quotationDisplayStatus(q) !== status) return false;
-      if (fromDate && q.quotation_date < fromDate) return false;
-      if (toDate && q.quotation_date > toDate) return false;
-      return true;
+      // The quotation date is a plain day: read it as local midnight, like the From / To dates.
+      return isDateInPeriod(`${String(q.quotation_date).slice(0, 10)}T00:00:00`, period, fromDate, toDate);
     });
-  }, [quotations, search, searchName, searchPhone, status, fromDate, toDate]);
+  }, [quotations, search, searchName, searchPhone, status, period, fromDate, toDate]);
 
   const counts = useMemo(() => {
     const c = { Open: 0, Expired: 0, Converted: 0 } as Record<string, number>;
@@ -142,53 +135,42 @@ export default function Quotations({
   const input = "w-full bg-white border border-black/10 rounded-xl px-3 h-10 text-xs font-semibold focus:outline-none focus:border-[#64B5F6]";
 
   return (
-    <div className="mx-auto flex w-full max-w-[1400px] flex-1 flex-col gap-6 pb-8">
-      <div className="flex flex-col items-start justify-between gap-4 xl:flex-row xl:items-center">
+    <div className="mx-auto flex w-full max-w-[1400px] flex-1 flex-col pb-8 pr-2">
+      <div className="mb-6 flex flex-col items-start justify-between gap-4 xl:flex-row xl:items-center">
         <div>
-          <h2 className="whitespace-nowrap text-[28px] font-black leading-tight tracking-tight text-black">Quotations</h2>
-          <p className="mt-1 text-xs font-semibold text-black/70">Price offers for customers. They never change stock until converted to an invoice.</p>
-        </div>
-        <div className="flex w-full flex-wrap items-center gap-2.5 xl:w-auto xl:justify-end">
-          <div className="flex max-w-full flex-wrap items-center gap-0.5 rounded-2xl border border-black/10 bg-white p-1.5 shadow-xs">
-            <span className="px-2 text-[9px] font-black uppercase tracking-wider text-black">Period:</span>
-            {([["all", "All Time"], ["today", "Today"], ["week", "This Week"], ["month", "This Month"], ["year", "This Year"]] as const).map(([v, l]) => (
-              <button key={v} type="button" onClick={() => applyPreset(v)}
-                className={`whitespace-nowrap rounded-xl px-2.5 py-1.5 text-[10px] font-black uppercase tracking-wider cursor-pointer ${preset === v ? "bg-[#0D47A1] text-white shadow-sm" : "text-black hover:bg-black/5"}`}>
-                {l}
-              </button>
-            ))}
-          </div>
-          <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-black/10 bg-white px-3 py-2 shadow-xs">
-            <label className="flex items-center gap-1.5">
-              <span className="text-[9px] font-black uppercase tracking-wider text-black">From:</span>
-              <DateParts value={fromDate} onChange={(v) => (setFromDate(v), setPreset("custom"))} />
-            </label>
-            <label className="flex items-center gap-1.5">
-              <span className="text-[9px] font-black uppercase tracking-wider text-black">To:</span>
-              <DateParts value={toDate} onChange={(v) => (setToDate(v), setPreset("custom"))} />
-            </label>
-          </div>
-          <button
-            type="button"
-            onClick={() => downloadCsv(`quotations-${todayIST()}.csv`, QUOTATION_CSV_HEADER, quotationCsvRows(list))}
-            disabled={list.length === 0}
-            title="Download the quotations shown (with the filters above) as a CSV file"
-            className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-black/10 bg-white px-3 text-[10px] font-black uppercase tracking-wider text-[#0A3780] hover:bg-[#EAF3FF] disabled:opacity-50 cursor-pointer"
-          >
-            <Download className="h-4 w-4" /> Export CSV ({list.length})
-          </button>
-          <button type="button" onClick={onRefresh} title="Reload quotations" className="flex h-10 w-10 items-center justify-center rounded-xl border border-black/10 bg-white text-[#0A3780] hover:bg-[#EAF3FF] cursor-pointer">
+          <div className="flex items-center gap-2.5">
+            <h2 className="whitespace-nowrap text-[28px] font-black leading-tight tracking-tight text-black">Quotations</h2>
+            <button type="button" onClick={onRefresh} title="Reload quotations" aria-label="Reload quotations" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-black/10 bg-white text-[#0A3780] hover:bg-[#EAF3FF] cursor-pointer">
             {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
           </button>
+          </div>
+          <p className="mt-1 text-xs font-semibold text-black/70">Price offers to share and convert</p>
         </div>
+        <PeriodFilterBar
+          period={period}
+          from={fromDate}
+          to={toDate}
+          onChange={(p, from, to) => {
+            setPeriod(p);
+            setFromDate(from);
+            setToDate(to);
+          }}
+          onExport={() => {
+            if (list.length === 0) {
+              alert("No quotations to export for the current filters.");
+              return;
+            }
+            downloadCsv(`quotations-${todayIST()}.csv`, QUOTATION_CSV_HEADER, quotationCsvRows(list));
+          }}
+        />
       </div>
 
-      <div className="grid grid-cols-1 gap-4 rounded-2xl border border-black/10 bg-white p-5 shadow-sm sm:grid-cols-2 lg:grid-cols-4">
+      <div className="mb-5 grid grid-cols-1 gap-4 rounded-2xl border border-black/10 bg-white p-5 shadow-sm sm:grid-cols-2 lg:grid-cols-4">
         <label className="block">
           <span className="mb-1.5 block text-[9px] font-black uppercase tracking-wider text-black">Search QT No</span>
           <div className="relative">
             <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-black/65" />
-            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="e.g. QT000001" className={`${input} pl-9`} />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="e.g. QT-2026-00001" className={`${input} pl-9`} />
           </div>
         </label>
         <label className="block">
@@ -226,14 +208,14 @@ export default function Quotations({
             <table className="w-full min-w-[860px] border-collapse text-left text-xs">
               <thead className="select-none border-b border-black/10 text-[11px] font-black uppercase tracking-wider text-black">
                 <tr>
-                  <th className="px-4 py-4">QT No</th>
-                  <th className="px-4 py-4">Customer</th>
-                  <th className="px-4 py-4">Quotation Date</th>
-                  <th className="px-4 py-4">Valid Until</th>
-                  <th className="px-4 py-4">Type</th>
-                  <th className="px-4 py-4 text-right">Amount</th>
-                  <th className="px-4 py-4">Status</th>
-                  <th className="px-4 py-4 text-center">Actions</th>
+                  <th className="px-3 py-4">QT No</th>
+                  <th className="px-3 py-4">Customer</th>
+                  <th className="px-3 py-4">Quotation Date</th>
+                  <th className="px-3 py-4">Valid Until</th>
+                  <th className="px-3 py-4">Type</th>
+                  <th className="px-3 py-4 text-right">Amount</th>
+                  <th className="px-3 py-4">Status</th>
+                  <th className="px-3 py-4 text-center">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-black/5">
@@ -242,29 +224,29 @@ export default function Quotations({
                   const open = q.status === "OPEN";
                   return (
                     <tr key={q.id} className="transition-colors hover:bg-[#F8FAFD]">
-                      <td className="px-4 py-4 font-mono font-black text-black">{q.quotation_no}</td>
-                      <td className="px-4 py-4">
+                      <td className="whitespace-nowrap px-3 py-4 font-black tabular-nums text-black">{q.quotation_no}</td>
+                      <td className="px-3 py-4">
                         <div className="text-xs font-bold text-black">{q.customer_name || "—"}</div>
                         <div className="font-mono text-[10px] font-bold text-black/70">{q.phone || "—"}</div>
                       </td>
-                      <td className="px-4 py-4 font-black text-black">{fmtQuoteDate(q.quotation_date)}</td>
-                      <td className={`px-4 py-4 font-black ${st === "Expired" ? "text-amber-700" : "text-black"}`}>{fmtQuoteDate(q.valid_until)}</td>
-                      <td className="px-4 py-4">
-                        <span className={`rounded px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider ${q.sale_type === "WHOLESALE" ? "bg-[#EDE7F6] text-[#4527A0]" : "bg-[#EAF3FF] text-[#0A3780]"}`}>
+                      <td className="whitespace-nowrap px-3 py-4 font-black text-black">{fmtQuoteDate(q.quotation_date)}</td>
+                      <td className={`whitespace-nowrap px-3 py-4 font-black ${st === "Expired" ? "text-amber-700" : "text-black"}`}>{fmtQuoteDate(q.valid_until)}</td>
+                      <td className="px-3 py-4">
+                        <span className={`rounded px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-black ${q.sale_type === "WHOLESALE" ? "bg-[#EDE7F6]" : "bg-black/5"}`}>
                           {q.sale_type === "WHOLESALE" ? "Wholesale" : "Retail"}
                         </span>
                       </td>
-                      <td className="px-4 py-4 text-right text-sm font-black text-[#0D47A1]">{money(q.grand_total)}</td>
-                      <td className="px-4 py-4">
-                        <span className={`whitespace-nowrap rounded-md border px-2 py-0.5 text-[9px] font-black uppercase tracking-wider ${STATUS_CLS[st]}`}>{st}</span>
+                      <td className="px-3 py-4 text-right text-sm font-black text-black">{money(q.grand_total)}</td>
+                      <td className="px-3 py-4">
+                        <span className={`whitespace-nowrap rounded-md border px-2 py-0.5 text-[9px] font-black uppercase tracking-wider ${LIST_STATUS_CLS[st]}`}>{st}</span>
                         {q.status === "CONVERTED" && q.converted_invoice_no && (
-                          <button type="button" onClick={() => a.onViewInvoice(q.converted_invoice_no!)} className="mt-1 block font-mono text-[10px] font-bold text-[#0A3780] underline cursor-pointer">
+                          <button type="button" onClick={() => a.onViewInvoice(q.converted_invoice_no!)} className="mt-1 block whitespace-nowrap tabular-nums text-[10px] font-bold text-black underline cursor-pointer">
                             {q.converted_invoice_no}
                           </button>
                         )}
                       </td>
-                      <td className="px-4 py-4">
-                        <div className="flex items-center justify-center gap-1.5">
+                      <td className="px-3 py-4">
+                        <div className="flex items-center justify-center gap-1">
                           <button type="button" onClick={() => a.onView(q)} title="View quotation" aria-label={`View ${q.quotation_no}`} className={`${iconBtn} bg-black/5 text-black hover:bg-black/10`}>
                             <Eye className="h-4 w-4" />
                           </button>
@@ -279,7 +261,7 @@ export default function Quotations({
                             <Pencil className="h-4 w-4" />
                           </button>
                           {open ? (
-                            <button type="button" onClick={() => a.onConvert(q)} className="ml-1 inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg bg-[#0D47A1] px-3 text-[10px] font-black uppercase tracking-wider text-white hover:bg-[#0A3780] cursor-pointer">
+                            <button type="button" onClick={() => a.onConvert(q)} className="ml-1 inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg bg-[#0D47A1] px-2.5 text-[10px] font-black uppercase tracking-wider text-white hover:bg-[#0A3780] cursor-pointer">
                               <ArrowRightLeft className="h-3.5 w-3.5" /> Convert to INV
                             </button>
                           ) : (

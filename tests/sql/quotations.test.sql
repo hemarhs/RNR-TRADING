@@ -65,7 +65,7 @@ BEGIN
           'discount_type', 'FIXED', 'discount_value', 10.5, 'subtotal', 1, 'grand_total', 1), v_items, 'staff');
   v_qid := (q1->'quotation'->>'id')::UUID;
   v_no := q1->'quotation'->>'quotation_no';
-  PERFORM pg_temp.check(v_no ~ '^QT[0-9]{6,}$', 'TEST 10: quotation number looks like QT000001 (' || v_no || ')');
+  PERFORM pg_temp.check(v_no ~ '^QT-[0-9]{4}-[0-9]{5,}$', 'TEST 10: quotation number looks like QT-2026-00001 (' || v_no || ')');
   PERFORM pg_temp.check((q1->'quotation'->>'subtotal')::NUMERIC = 510.5, 'subtotal 3x20 + 2x200 + 50.50 = 510.50 (browser value ignored)');
   PERFORM pg_temp.check((q1->'quotation'->>'discount_amount')::NUMERIC = 10.5, 'discount 10.50');
   PERFORM pg_temp.check((q1->'quotation'->>'gst_amount')::NUMERIC = 25, 'GST 5% of 500 = 25 (exclusive)');
@@ -77,7 +77,7 @@ BEGIN
 
   q2 := rnr_save_quotation(jsonb_build_object('customer_name', 'Second', 'valid_until', CURRENT_DATE + 7), jsonb_build_array(
           jsonb_build_object('name', 'Item', 'quantity', 1, 'rate', 10)), 'admin');
-  PERFORM pg_temp.check(substr(q2->'quotation'->>'quotation_no', 3)::BIGINT = substr(v_no, 3)::BIGINT + 1, 'next quotation gets the next number');
+  PERFORM pg_temp.check(split_part(q2->'quotation'->>'quotation_no', '-', 3)::BIGINT = split_part(v_no, '-', 3)::BIGINT + 1, 'next quotation gets the next number');
   PERFORM pg_temp.check(q2->'quotation'->>'quotation_no' <> v_no, 'numbers never repeat');
 
   -- TEST 14: creating quotations moved no stock and made no bill / movement / credit

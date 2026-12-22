@@ -21,7 +21,7 @@
 export type TaxMode = "inclusive" | "exclusive";
 export type SaleType = "RETAIL" | "WHOLESALE";
 
-/** Rates offered in the dropdowns. Any other rate (0 – 100) can be typed as a custom rate. */
+/** Rates offered in the dropdowns. On a bill line any other rate (0 – 100) can be typed too. */
 export const GST_PRESETS = [0, 3, 5, 12, 18, 28, 40] as const;
 export const MAX_GST_RATE = 100;
 

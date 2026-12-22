@@ -464,7 +464,7 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
           >
             {title}
           </span>
-          <p className="text-xs font-mono font-bold text-zinc-700 mt-2">
+          <p className="text-xs tabular-nums font-bold text-zinc-700 mt-2">
             #{displayInvoiceId}
           </p>
           <p className="text-xs text-zinc-500 mt-0.5">{formattedDate}</p>
