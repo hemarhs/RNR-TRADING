@@ -7533,7 +7533,7 @@ export default function POSBilling() {
                                   </span>
                                 </div>
                               </td>
-                              <td className="p-4 text-sm font-black text-shop">
+                              <td className="p-4 text-sm font-black text-black">
                                 ₹{order.grandTotal.toLocaleString()}
                               </td>
                               <td className="p-4 text-right">
