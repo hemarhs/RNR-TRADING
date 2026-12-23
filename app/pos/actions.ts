@@ -9,6 +9,7 @@ import { clearRoleCookie, currentRole, setRoleCookie } from "@/lib/session";
 import { getQuotation, listQuotations, saveQuotation as storeSaveQuotation } from "@/lib/quotationStore";
 import type { Quotation, QuotationInput } from "@/lib/quotations";
 import { gstinProblem } from "@/lib/gst";
+import type { SettlementPayment } from "@/lib/completeOrder";
 import { Product, ProductVariant, OrderWithRelations, CartItem, Expense, PaymentMode, Category, AdvanceOrderWithRelations, AdvanceOrderStatus, StockItemInput, StockAdjustType } from "@/lib/types";
 
 // Helper to serialize Date objects from Postgres to strings
@@ -86,13 +87,26 @@ export async function sessionRole(): Promise<PasscodeRole | null> {
   return await currentRole();
 }
 
-/** Sales logins may only bill. Server actions for everything else call this first. */
+/**
+ * What a Sales login may NOT do: settings, users, products, stock, expenses, coupons, birthdays and
+ * collecting credit payments. Those server actions call this first. Sales may use Billing, Advance
+ * Orders, Quotations, Order History, Outstanding Credits (view) and Analytics.
+ */
 async function salesBlocked(): Promise<string | null> {
-  return (await currentRole()) === "sales" ? "The Sales login can only use the Billing panel." : null;
+  return (await currentRole()) === "sales" ? "The Sales login cannot do this. Ask admin or staff." : null;
 }
 async function assertNotSales(): Promise<void> {
   const blocked = await salesBlocked();
   if (blocked) throw new Error(blocked);
+}
+
+const LOGIN_AGAIN = "Please log out and log in again.";
+
+/** Bills, advance orders, quotations and expenses are only read by a logged-in admin, staff or sales person. */
+async function assertLoggedIn(): Promise<PasscodeRole> {
+  const role = await currentRole();
+  if (!role) throw new Error(LOGIN_AGAIN);
+  return role;
 }
 
 /** Logging out also drops the signed role cookie. */
@@ -406,7 +420,7 @@ export async function seedCatalog(): Promise<{
 
 // Orders
 export async function fetchOrders(): Promise<OrderWithRelations[]> {
-  await assertNotSales();
+  await assertLoggedIn();
   return serialize(await dbStore.listOrdersWithRelations());
 }
 
@@ -457,9 +471,8 @@ export async function submitOrder(payload: {
   try {
     const sessionNow = await currentRole();
     if (sessionNow === 'sales') {
-      // Sales login: ordinary paid bills only (no credit, no quotation conversion).
+      // Sales login: paid bills and quotation conversions, but no credit bills.
       if (String(payload.paymentMode).toUpperCase() === 'CREDIT') return { orderId: '', error: 'A Sales login cannot make credit bills. Ask admin or staff.' };
-      if (payload.quotationId) return { orderId: '', error: 'A Sales login cannot convert quotations.' };
       payload = { ...payload, actor: 'sales' };
     }
     if (payload.customerGstin) {
@@ -467,7 +480,7 @@ export async function submitOrder(payload: {
       if (why) return { orderId: '', error: why };
     }
     if (payload.quotationId) {
-      // Converting a quotation is a sale: only a logged-in admin or staff member (signed cookie) may do it.
+      // Converting a quotation is a sale: only somebody logged in (signed cookie) may do it.
       const role = await currentRole();
       if (!role) return { orderId: '', error: 'Please log out and log in again, then convert the quotation.' };
       payload = { ...payload, actor: role };
@@ -502,9 +515,19 @@ export async function removeOrder(id: string, actor?: string | null): Promise<{ 
   }
 }
 
-export async function markCreditOrderPaid(orderId: string): Promise<void> {
-  await assertNotSales();
-  return await dbStore.markCreditOrderPaid(orderId);
+/**
+ * Part or full payment of an outstanding credit bill (admin and staff). The bill keeps its invoice
+ * number; it closes by itself when nothing is left to pay.
+ */
+export async function recordCreditPayment(orderId: string, payment: SettlementPayment): Promise<{ order?: any; error?: string }> {
+  const role = await currentRole();
+  if (!role) return { error: LOGIN_AGAIN };
+  if (role === "sales") return { error: "A Sales login can view credit bills but not collect their payments. Ask admin or staff." };
+  try {
+    return { order: serialize(await dbStore.recordCreditPayment(orderId, payment, role)) };
+  } catch (e) {
+    return { error: (e as Error)?.message || "The payment could not be saved." };
+  }
 }
 
 export async function updateCreditDueDate(orderId: string, dueDate: string): Promise<void> {
@@ -514,6 +537,7 @@ export async function updateCreditDueDate(orderId: string, dueDate: string): Pro
 
 // Expenses
 export async function fetchExpenses(): Promise<Expense[]> {
+  await assertLoggedIn();
   {
     const blocked = await salesBlocked();
     if (blocked) return [];
@@ -546,27 +570,18 @@ export async function removeExpense(id: string): Promise<void> {
 
 // Advance Orders (partial-payment holds)
 export async function fetchAdvanceOrders(): Promise<AdvanceOrderWithRelations[]> {
-  {
-    const blocked = await salesBlocked();
-    if (blocked) return [];
-  }
+  await assertLoggedIn();
   return serialize(await dbStore.listAdvanceOrders());
 }
 
 export async function fetchAdvanceOrderById(id: string): Promise<AdvanceOrderWithRelations | null> {
-  {
-    const blocked = await salesBlocked();
-    if (blocked) return null;
-  }
+  await assertLoggedIn();
   return serialize(await dbStore.getAdvanceOrder(id));
 }
 
-export async function advanceOrderIdExists(id: string): Promise<boolean> {
-  return await dbStore.advanceOrderIdExists(id);
-}
-
 export async function createAdvanceOrder(payload: {
-  advanceOrderId: string;
+  /** One id per save attempt: a retry returns the same advance order instead of a second one. */
+  clientRef: string;
   customerName: string;
   customerPhone: string;
   customerAddress?: string | null;
@@ -608,27 +623,36 @@ export async function createAdvanceOrder(payload: {
     hsn_code?: string | null;
     price_type?: string | null;
   }[];
-}): Promise<{ advanceOrderId: string }> {
-  await assertNotSales();
+}): Promise<{ advanceOrderId: string; error?: string }> {
+  const fail = (error: string) => ({ advanceOrderId: '', error });
+  const role = await currentRole();
+  if (!role) return fail(LOGIN_AGAIN);
   if (payload.customerGstin) {
     const why = gstinProblem(payload.customerGstin);
-    if (why) throw new Error(why);
+    if (why) return fail(why);
   }
-  if (payload.couponCode) {
-    // Checked on the server too, so an expired or used-up coupon cannot slip through from the browser.
-    const subtotal = (payload.items || []).reduce((n: number, i: any) => n + (Number(i.price) || 0) * (Number(i.qty ?? i.quantity) || 0), 0);
-    const check = await validateCoupon(payload.couponCode, Number((payload as any).subtotal) || subtotal, (payload as any).customerPhone || undefined);
-    if (!check.data) throw new Error(`Coupon not applied: ${check.error}`);
+  try {
+    const result = await dbStore.createAdvanceOrder({ ...payload, actor: role }, async () => {
+      // Checked on the server too, so an expired or used-up coupon cannot slip through from the browser.
+      if (!payload.couponCode) return;
+      const check = await validateCoupon(payload.couponCode, Number(payload.subtotal) || 0, payload.customerPhone || undefined);
+      if (!check.data) throw new Error(`Coupon not applied: ${check.error}`);
+    });
+    // With the updated database the coupon was counted while saving (once, same transaction).
+    if (!result.duplicate && !result.couponRecorded) await recordCouponUse(payload.couponCode);
+    return { advanceOrderId: result.advanceOrderId };
+  } catch (e) {
+    console.error('createAdvanceOrder failed:', e);
+    return fail((e as Error)?.message || 'The advance order could not be saved.');
   }
-  const result = await dbStore.createAdvanceOrder(payload);
-  await recordCouponUse(payload.couponCode);
-  return result;
 }
 
 export async function setAdvanceOrderStatus(id: string, status: AdvanceOrderStatus): Promise<void> {
-  await assertNotSales();
-  // Freeze: a Completed order can never move to another status (COMPLETED -> COMPLETED stays allowed).
-  if (status !== 'COMPLETED' && isSupabaseConfigured) {
+  await assertLoggedIn();
+  // Completed only comes from receiving the balance, which makes the final bill and takes the stock.
+  if (status === 'COMPLETED') throw new Error('Use Receive balance to complete an advance order.');
+  // Freeze: a Completed order can never move to another status.
+  if (isSupabaseConfigured) {
     const isUuidLike = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
     const q = supabase.from('advance_orders').select('status');
     const { data } = await (isUuidLike ? q.or(`id.eq.${id},deposit_id.eq.${id}`) : q.eq('deposit_id', id)).limit(1);
@@ -641,10 +665,7 @@ export async function setAdvanceOrderStatus(id: string, status: AdvanceOrderStat
 
 /** Changes the expected delivery date (YYYY-MM-DD) of an advance order. */
 export async function setAdvanceDeliveryDate(id: string, date: string): Promise<{ success: boolean; error?: string }> {
-  {
-    const blocked = await salesBlocked();
-    if (blocked) return { success: false, error: blocked };
-  }
+  if (!(await currentRole())) return { success: false, error: LOGIN_AGAIN };
   if (!isSupabaseConfigured) return { success: false, error: "Database not connected" };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { success: false, error: "Pick a valid date" };
   const isUuidLike = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
@@ -661,13 +682,15 @@ export async function setAdvanceDeliveryDate(id: string, date: string): Promise<
 }
 
 export async function cancelAdvanceOrder(id: string): Promise<void> {
-  await assertNotSales();
+  await assertLoggedIn();
   return await dbStore.cancelAdvanceOrder(id);
 }
 
 export async function removeAdvanceOrder(id: string): Promise<void> {
-  await assertNotSales();
-  return await dbStore.deleteAdvanceOrder(id);
+  // Same rule as bills: only admin deletes.
+  const role = await assertLoggedIn();
+  if (role !== "admin") throw new Error("Only admin can delete advance orders.");
+  return await dbStore.deleteAdvanceOrder(id, role);
 }
 
 export async function finalizeAdvanceOrder(payload: {
@@ -688,12 +711,10 @@ export async function finalizeAdvanceOrder(payload: {
   splitGpay?: number;
   actor?: string | null;
 }): Promise<{ orderId: string; error?: string }> {
-  {
-    const blocked = await salesBlocked();
-    if (blocked) return { orderId: '', error: blocked };
-  }
+  const role = await currentRole();
+  if (!role) return { orderId: '', error: LOGIN_AGAIN };
   try {
-    return await dbStore.finalizeAdvanceOrder(payload);
+    return await dbStore.finalizeAdvanceOrder({ ...payload, actor: role });
   } catch (e: any) {
     console.error('finalizeAdvanceOrder failed:', e);
     return { orderId: '', error: e?.message || String(e) };
@@ -893,14 +914,11 @@ export async function saveStoreSettings(settings: {
 
 
 // ── Quotations ───────────────────────────────────────────────────────────────
-// Reading is open to the POS like bills are; saving needs a logged-in admin or staff member
+// Reading and saving need somebody logged in: admin, staff or sales
 // (checked here from the signed login cookie, and the database re-checks every value).
 
 export async function fetchQuotations(): Promise<{ quotations: Quotation[]; error?: string }> {
-  {
-    const blocked = await salesBlocked();
-    if (blocked) return { quotations: [], error: blocked };
-  }
+  if (!(await currentRole())) return { quotations: [], error: LOGIN_AGAIN };
   try {
     return { quotations: serialize(await listQuotations()) };
   } catch (e) {
@@ -909,10 +927,7 @@ export async function fetchQuotations(): Promise<{ quotations: Quotation[]; erro
 }
 
 export async function fetchQuotation(id: string): Promise<Quotation | null> {
-  {
-    const blocked = await salesBlocked();
-    if (blocked) return null;
-  }
+  if (!(await currentRole())) return null;
   try {
     return serialize(await getQuotation(id));
   } catch {
@@ -921,10 +936,6 @@ export async function fetchQuotation(id: string): Promise<Quotation | null> {
 }
 
 export async function saveQuotation(input: QuotationInput): Promise<{ quotation?: Quotation; error?: string }> {
-  {
-    const blocked = await salesBlocked();
-    if (blocked) return { error: blocked };
-  }
   const role = await currentRole();
   if (!role) return { error: "Please log out and log in again, then save the quotation." };
   try {

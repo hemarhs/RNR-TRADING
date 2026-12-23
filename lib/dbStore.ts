@@ -6,6 +6,7 @@ import { BROCHURE_CATALOGUE_ITEMS, OFFICIAL_COURSE_CATEGORIES, catalogItemToProd
 import { isSupabaseConfigured, supabase } from './supabase';
 import { PRODUCT_IMAGE_BUCKET } from './productImages';
 import { calculateOrderTotals } from './orderTotals';
+import { completeOrder, type SettlementPayment } from './completeOrder';
 import {
   Product,
   Category,
@@ -158,7 +159,7 @@ export const INVENTORY_MIGRATION_HINT =
 export const friendlyStockError = (error: any): string => {
   if (isMissingInventorySchema(error)) return INVENTORY_MIGRATION_HINT;
   const msg = String(error?.message || error || 'Something went wrong');
-  const m = /^(INSUFFICIENT_STOCK|INVALID_SALE|INVALID_TOTALS|INVALID_OPTIONS|INVALID_ADJUSTMENT|INVALID_PACKING|INVALID_BARCODE|PRODUCT_NOT_FOUND):\s*([\s\S]*)$/.exec(msg);
+  const m = /^(INSUFFICIENT_STOCK|INVALID_SALE|INVALID_TOTALS|INVALID_PAYMENT|INVALID_OPTIONS|INVALID_ADJUSTMENT|INVALID_PACKING|INVALID_BARCODE|PRODUCT_NOT_FOUND):\s*([\s\S]*)$/.exec(msg);
   if (!m) return msg;
   return m[1] === 'INSUFFICIENT_STOCK' ? `Not enough stock: ${m[2]}` : m[2];
 };
@@ -204,6 +205,17 @@ async function supportsInvoiceSequence(): Promise<boolean> {
   if (!ok) console.warn('Invoice sequence not available yet (run the 2026-12-20 SQL update):', error?.message);
   return ok;
 }
+
+/** Number of an advance order saved before 2026-12-23, when advances had their own DEP reference. */
+const isDepositNo = (id: string) => /^DEP-/i.test(id);
+const legacyDepositNo = () => `DEP-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 90000)}`;
+
+/** True when a database function does not exist yet (its SQL update has not been run). */
+const isMissingFunction = (error: any): boolean =>
+  error?.code === 'PGRST202' || error?.code === '42883' || /could not find the function/i.test(String(error?.message || ''));
+
+export const ONE_NUMBER_MIGRATION_HINT =
+  'The database needs the 2026-12-23 update. Run supabase_migrations/2026-12-23_one_invoice_number.sql in the Supabase SQL Editor, then try again.';
 
 /** The next invoice number the database will give (a preview: nothing is taken). null on older databases. */
 export async function peekNextInvoiceNo(): Promise<string | null> {
@@ -1633,6 +1645,9 @@ export const dbStore = {
             credit_status: row.credit_status || (row.is_credit || row.payment_mode === 'CREDIT' || row.payment_method === 'credit' ? 'outstanding' : null),
             credit_due_date: row.credit_due_date || null,
             credit_paid_at: row.credit_paid_at || null,
+            // An open advance order has an INV number too: this flag is what titles it ADVANCE RECEIPT.
+            is_advance: Boolean(row.is_advance || row.order_type === 'ADVANCE'),
+            order_type: row.order_type || undefined,
             items: mappedItems,
           };
         }
@@ -1777,6 +1792,8 @@ export const dbStore = {
     customerGstin?: string | null;
     /** Retry key of this bill attempt (the database numbers the invoice; the same key never saves twice). */
     clientRef?: string | null;
+    /** Receiving the balance of this advance order: its open bill becomes the final one, same number. */
+    settleAdvanceNo?: string | null;
   }): Promise<{ orderId: string; id?: string; invoiceNo?: string; duplicate?: boolean; alreadyConverted?: boolean; quotationNo?: string; couponRecorded?: boolean }> {
     // 'AUTO' = the database gives the next INV-<year>-00001 number when the bill is saved.
     // An older database (2026-12-20 update not run yet) cannot, so a random number is used as before.
@@ -1890,6 +1907,27 @@ export const dbStore = {
           credit_status: isCredit ? 'outstanding' : null,
           created_at: createdAtIso,
         };
+
+        if (payload.settleAdvanceNo) {
+          // Number, record id and coupon stay as saved with the advance order; stock is taken now, once.
+          const { data: done, error: doneErr } = await supabase.rpc('rnr_settle_advance', {
+            p_invoice: payload.settleAdvanceNo,
+            p_order: orderRow,
+            p_items: structuredItems,
+            p_actor: payload.actor || null,
+          });
+          if (doneErr || !done) {
+            throw new SaleError(isMissingFunction(doneErr) ? ONE_NUMBER_MIGRATION_HINT : friendlyStockError(doneErr || 'The balance could not be saved.'));
+          }
+          const saved = (done as any).order || {};
+          return {
+            orderId: saved.invoice_no,
+            id: saved.id,
+            invoiceNo: saved.invoice_no,
+            duplicate: Boolean((done as any).duplicate),
+            couponRecorded: true,
+          };
+        }
 
         if (payload.quotationId) {
           // Quotation -> invoice: rnr_convert_quotation locks the quotation, refuses a second
@@ -2066,6 +2104,7 @@ export const dbStore = {
     }
 
     if (payload.quotationId) throw new SaleError('Database not connected: the quotation was not converted.');
+    if (payload.settleAdvanceNo) throw new SaleError('Database not connected: the balance was not saved.');
 
     // Local SQL Fallback
     try {
@@ -2398,6 +2437,26 @@ export const dbStore = {
           .order('created_at', { ascending: false });
 
         if (!error && data && data.length > 0) {
+          // A settled advance order is a normal final bill under the same number: read those bills too.
+          const settledNos = data
+            .map((a: any) => String(a.deposit_id || ''))
+            .filter((no: string) => no && !isDepositNo(no) && !ordMap.has(no));
+          for (let i = 0; i < settledNos.length; i += 200) {
+            const { data: bills } = await supabase.from('orders').select('*').in('invoice_no', settledNos.slice(i, i + 200));
+            for (const b of bills || []) ordMap.set(b.invoice_no, b);
+          }
+          // An older advance (DEP reference) got its invoice number when it was settled: the final bill names it.
+          const finalNos = new Map<string, string>();
+          const settledDeps = data
+            .filter((a: any) => isDepositNo(String(a.deposit_id || '')) && String(a.status || '').toLowerCase() === 'completed')
+            .map((a: any) => String(a.deposit_id));
+          for (let i = 0; i < settledDeps.length; i += 200) {
+            const { data: bills } = await supabase
+              .from('orders')
+              .select('invoice_no, reference_number')
+              .in('reference_number', settledDeps.slice(i, i + 200));
+            for (const b of bills || []) finalNos.set(String(b.reference_number), String(b.invoice_no));
+          }
           for (const a of data) {
             const advId = a.deposit_id || a.depositId || String(a.id);
             // Track both the logical ID and raw row ID for dedup below
@@ -2471,6 +2530,10 @@ export const dbStore = {
             const discountType = matchedOrd?.manual_discount_type === 'percent' ? 'PERCENT' : 'FIXED';
             const deliveryFee = Number(matchedOrd?.delivery_charge || matchedOrd?.delivery_fee || 0);
             const balDue = Number(matchedOrd?.balance_due ?? Math.max(0, totalAmt - depAmt));
+            // On a settled advance the bill holds the overall payment; the deposit's own mode is in its details.
+            const meta = metaToOrderFields(matchedOrd).fields;
+            const settledHere = Boolean(matchedOrd) && !isDepositNo(advId) && matchedOrd.order_type !== 'ADVANCE';
+            const depositMode = String((settledHere && meta.advance_mode) || matchedOrd?.payment_mode || 'CASH').toUpperCase();
 
             results.push({
               id: advId,
@@ -2484,11 +2547,11 @@ export const dbStore = {
               total: totalAmt,
               grand_total: totalAmt,
               deposit_amount: depAmt,
-              deposit_payment_mode: (String(matchedOrd?.payment_mode || 'CASH').toUpperCase()) as PaymentMode,
-              ...({ payment_mode: String(matchedOrd?.payment_mode || 'CASH').toUpperCase() } as Record<string, any>),
+              deposit_payment_mode: depositMode as PaymentMode,
+              ...({ payment_mode: depositMode } as Record<string, any>),
               delivery_date: a.expected_delivery_date || a.delivery_date || matchedOrd?.delivery_date || null,
               notes: a.remarks || a.notes || a.description || matchedOrd?.notes || null,
-              finalized_order_id: matchedOrd?.reference_number || a.invoice_number || a.completed_order_id || null,
+              finalized_order_id: finalNos.get(advId) || matchedOrd?.reference_number || a.invoice_number || a.completed_order_id || null,
               finalized_at: a.completed_at || matchedOrd?.created_at || null,
               cancelled_at: null,
               created_at: a.created_at || new Date().toISOString(),
@@ -2501,8 +2564,13 @@ export const dbStore = {
               delivery_fee: deliveryFee,
               amount_paid: depAmt,
               balance_due: balDue,
-              ...metaToOrderFields(matchedOrd).fields,
-              ...({ credit_paid_at: matchedOrd?.credit_paid_at || a.completed_at || null } as Record<string, any>),
+              ...meta,
+              ...({
+                is_advance: true,
+                coupon_code: matchedOrd?.coupon_code || null,
+                credit_paid_at: matchedOrd?.credit_paid_at || a.completed_at || null,
+                ...(settledHere ? { split_cash: meta.advance_cash, split_gpay: meta.advance_gpay } : {}),
+              } as Record<string, any>),
               items,
             });
           }
@@ -2597,7 +2665,7 @@ export const dbStore = {
           amount_paid: depAmt,
           balance_due: Number(o.balance_due ?? Math.max(0, totalAmt - depAmt)),
           ...metaToOrderFields(o).fields,
-          ...({ credit_paid_at: o.credit_paid_at || null } as Record<string, any>),
+          ...({ is_advance: true, coupon_code: o.coupon_code || null, credit_paid_at: o.credit_paid_at || null } as Record<string, any>),
           items: items.length > 0 ? items : [{
             id: `${o.id}-item`,
             advance_order_id: advId,
@@ -2731,6 +2799,7 @@ export const dbStore = {
             balance_due: Number(ord.balance_due ?? Math.max(0, totalAmt - depAmt)),
             ...metaToOrderFields(ord).fields,
             credit_paid_at: ord.credit_paid_at || null,
+            is_advance: true,
             items: mappedAdvItems.length > 0 ? mappedAdvItems : [{
               id: `${ord.id}-item`,
               advance_order_id: ord.invoice_no || String(ord.id),
@@ -2753,7 +2822,9 @@ export const dbStore = {
   },
 
   async createAdvanceOrder(payload: {
-    advanceOrderId: string;
+    /** Retry key of this save: the same key never makes a second advance order. */
+    clientRef: string;
+    actor?: string | null;
     customerName: string;
     customerPhone: string;
     customerAddress?: string | null;
@@ -2795,7 +2866,9 @@ export const dbStore = {
       hsn_code?: string | null;
       price_type?: string | null;
     }[];
-  }): Promise<{ advanceOrderId: string }> {
+  }, checkCoupon?: () => Promise<void>): Promise<{ advanceOrderId: string; duplicate?: boolean; couponRecorded?: boolean }> {
+    // Only for a database without the 2026-12-23 update (and the local fallback): the old DEP reference.
+    let advanceOrderId = legacyDepositNo();
     if (isSupabaseConfigured) {
       try {
         const firstItem = payload.items[0];
@@ -2825,11 +2898,86 @@ export const dbStore = {
           deliveryDateStr = d.toISOString().split('T')[0];
         }
 
+        const isGst = Boolean(payload.isGst || (payload.gstAmount && payload.gstAmount > 0));
+        const advOrdRow: Record<string, any> = {
+          invoice_no: 'AUTO',
+          customer_name: payload.customerName.trim() || 'Guest',
+          phone: payload.customerPhone.trim() || '',
+          address: payload.customerAddress?.trim() || '',
+          order_mode: 'offline',
+          order_type: 'ADVANCE',
+          is_advance: true,
+          status: 'PENDING',
+          balance_due: Math.max(0, payload.totalAmount - payload.depositAmount),
+          amount_paid: payload.depositAmount,
+          subtotal: payload.subtotal,
+          total: payload.totalAmount,
+          discount_amount: payload.discountAmount || 0,
+          manual_discount_amount: Number(payload.manualDiscountAmount) || 0,
+          manual_discount_type: payload.discountType === 'PERCENT' ? 'percent' : 'flat',
+          manual_discount_value: payload.discountValue || 0,
+          coupon_code: payload.couponCode || null,
+          split_details: buildSplitDetails({
+            cash: payload.depositPaymentMode === 'SPLIT' ? Number(payload.depositSplitCash) || 0 : undefined,
+            gpay: payload.depositPaymentMode === 'SPLIT' ? Number(payload.depositSplitGpay) || 0 : undefined,
+            gstPercentage: isGst ? Number(payload.gstPercentage) || 0 : 0,
+            manualDiscount: payload.manualDiscountAmount !== undefined ? Number(payload.manualDiscountAmount) || 0 : Number(payload.discountAmount) || 0,
+            couponDiscount: Number(payload.couponDiscountAmount) || 0,
+            taxMode: payload.taxMode,
+            saleType: advSaleType,
+            gstin: advGstin,
+          }),
+          sale_type: advSaleType,
+          customer_gstin: advGstin,
+          gst_enabled: isGst,
+          total_gst: isGst ? (payload.gstAmount || 0) : 0,
+          gst_amount: isGst ? (payload.gstAmount || 0) : 0,
+          delivery_charge: payload.deliveryFee || 0,
+          payment_mode: payload.depositPaymentMode,
+          payment_method: payload.depositPaymentMode.toLowerCase(),
+          cash_received: payload.depositAmount,
+          notes: payload.notes || null,
+          items: structuredItems,
+          created_at: new Date().toISOString(),
+        };
+
+        // Number, bill, deposit record and coupon in ONE transaction. The number is the next INV one,
+        // from the same counter as every other bill.
+        const { data: saved, error: saveErr } = await supabase.rpc('rnr_save_advance_order', {
+          p_order: {
+            ...advOrdRow,
+            client_ref: payload.clientRef,
+            ...(hasLineTax(structuredItems as any[]) ? { tax_version: '2' } : {}),
+          },
+          p_items: structuredItems,
+          p_advance: { expected_delivery_date: deliveryDateStr, remarks: payload.notes || '' },
+          p_actor: payload.actor || null,
+        });
+        if (!saveErr && saved) {
+          return {
+            advanceOrderId: (saved as any).order.invoice_no,
+            duplicate: Boolean((saved as any).duplicate),
+            couponRecorded: true,
+          };
+        }
+        if (!isMissingFunction(saveErr)) {
+          if (/COUPON_INVALID/.test(String(saveErr?.message || ''))) {
+            throw new SaleError(String(saveErr?.message).replace(/^.*COUPON_INVALID:\s*/, 'Coupon not applied: '));
+          }
+          throw new SaleError(friendlyStockError(saveErr || 'The advance order could not be saved.'));
+        }
+
+        // Database without the 2026-12-23 update: save it the old way, with a DEP reference.
+        console.warn('Advance order saved with a DEP reference:', ONE_NUMBER_MIGRATION_HINT);
+        await checkCoupon?.(); // the updated database checks the coupon itself, after recognising a retry
+        for (let i = 0; i < 5 && (await this.advanceOrderIdExists(advanceOrderId)); i++) advanceOrderId = legacyDepositNo();
+        advOrdRow.invoice_no = advanceOrderId;
+
         // 1. Insert into dedicated advance_orders table
         // Note: remaining_balance is a GENERATED column in Postgres, so it must NOT be in insert payload.
         // product_id does NOT exist in advance_orders schema, so it is omitted.
         const { error: advErr } = await supabase.from('advance_orders').insert({
-          deposit_id: payload.advanceOrderId,
+          deposit_id: advanceOrderId,
           customer_name: payload.customerName.trim() || 'Guest',
           phone: payload.customerPhone.trim() || '',
           address: payload.customerAddress?.trim() || '',
@@ -2849,49 +2997,6 @@ export const dbStore = {
         // 2. Also dual-persist to orders table with all query reconciliation flags:
         // order_type: 'ADVANCE', invoice_no: DEP-..., status: 'PENDING'
         try {
-          const isGst = Boolean(payload.isGst || (payload.gstAmount && payload.gstAmount > 0));
-          const advOrdRow: Record<string, any> = {
-            invoice_no: payload.advanceOrderId,
-            customer_name: payload.customerName.trim() || 'Guest',
-            phone: payload.customerPhone.trim() || '',
-            address: payload.customerAddress?.trim() || '',
-            order_mode: 'offline',
-            order_type: 'ADVANCE',
-            is_advance: true,
-            status: 'PENDING',
-            balance_due: Math.max(0, payload.totalAmount - payload.depositAmount),
-            amount_paid: payload.depositAmount,
-            subtotal: payload.subtotal,
-            total: payload.totalAmount,
-            discount_amount: payload.discountAmount || 0,
-            manual_discount_amount: Number(payload.manualDiscountAmount) || 0,
-            manual_discount_type: payload.discountType === 'PERCENT' ? 'percent' : 'flat',
-            manual_discount_value: payload.discountValue || 0,
-            coupon_code: payload.couponCode || null,
-            split_details: buildSplitDetails({
-              cash: payload.depositPaymentMode === 'SPLIT' ? Number(payload.depositSplitCash) || 0 : undefined,
-              gpay: payload.depositPaymentMode === 'SPLIT' ? Number(payload.depositSplitGpay) || 0 : undefined,
-              gstPercentage: isGst ? Number(payload.gstPercentage) || 0 : 0,
-              manualDiscount: payload.manualDiscountAmount !== undefined ? Number(payload.manualDiscountAmount) || 0 : Number(payload.discountAmount) || 0,
-              couponDiscount: Number(payload.couponDiscountAmount) || 0,
-              taxMode: payload.taxMode,
-              saleType: advSaleType,
-              gstin: advGstin,
-            }),
-            sale_type: advSaleType,
-            customer_gstin: advGstin,
-            gst_enabled: isGst,
-            total_gst: isGst ? (payload.gstAmount || 0) : 0,
-            gst_amount: isGst ? (payload.gstAmount || 0) : 0,
-            delivery_charge: payload.deliveryFee || 0,
-            payment_mode: payload.depositPaymentMode,
-            payment_method: payload.depositPaymentMode.toLowerCase(),
-            cash_received: payload.depositAmount,
-            notes: payload.notes || null,
-            items: structuredItems,
-            created_at: new Date().toISOString(),
-          };
-
           let { error: ordErr } = await supabase.from('orders').insert(advOrdRow);
           if (ordErr && (ordErr.code === 'PGRST204' || /amount_paid|balance_due|is_advance|sale_type|customer_gstin/i.test(ordErr.message))) {
             // Older database (2026-12-20 update not run): Retail/Wholesale and GSTIN stay in split_details.
@@ -2906,9 +3011,11 @@ export const dbStore = {
           console.warn('Supabase orders dual-insert error:', dualErr);
         }
 
-        return { advanceOrderId: payload.advanceOrderId };
+        return { advanceOrderId };
       } catch (err) {
+        // Never report a saved advance order when nothing was saved.
         console.warn('Supabase createAdvanceOrder failed:', err);
+        throw err;
       }
     }
 
@@ -2924,7 +3031,7 @@ export const dbStore = {
           id, customer_id, status, subtotal, total_amount, deposit_amount,
           deposit_payment_mode, delivery_date, notes
         ) VALUES (
-          ${payload.advanceOrderId}, ${customer.id}, 'PENDING',
+          ${advanceOrderId}, ${customer.id}, 'PENDING',
           ${payload.subtotal}, ${payload.totalAmount}, ${payload.depositAmount},
           ${payload.depositPaymentMode}, ${payload.deliveryDate}, ${payload.notes}
         )
@@ -2936,7 +3043,7 @@ export const dbStore = {
             INSERT INTO advance_order_items (
               id, advance_order_id, product_id, snapshot_name, snapshot_desc, snapshot_price, quantity
             ) VALUES (
-              ${uid()}, ${payload.advanceOrderId}, ${it.product_id},
+              ${uid()}, ${advanceOrderId}, ${it.product_id},
               ${it.snapshot_name}, ${it.snapshot_desc}, ${it.snapshot_price}, ${it.quantity}
             )
           `
@@ -2946,7 +3053,7 @@ export const dbStore = {
       // ignore
     }
 
-    return { advanceOrderId: payload.advanceOrderId };
+    return { advanceOrderId };
   },
 
   async updateAdvanceOrderStatus(id: string, status: AdvanceOrderStatus): Promise<void> {
@@ -3004,6 +3111,8 @@ export const dbStore = {
         } else {
           qAdv = qAdv.eq('deposit_id', id);
         }
+        // A settled order shares its number with the final bill: never move it back.
+        if (status !== 'COMPLETED') qAdv = qAdv.neq('status', 'completed');
         const { error: advErr } = await qAdv;
         if (advErr) console.warn('Supabase advance_orders update error:', advErr);
 
@@ -3032,6 +3141,7 @@ export const dbStore = {
         } else {
           qOrd = qOrd.eq('invoice_no', id);
         }
+        if (status !== 'COMPLETED') qOrd = qOrd.neq('status', 'COMPLETED');
         const { error: ordErr } = await qOrd;
         if (ordErr) console.warn('Supabase orders advance update error:', ordErr);
       } catch (e) {
@@ -3058,7 +3168,7 @@ export const dbStore = {
         } else {
           qAdv = qAdv.eq('deposit_id', id);
         }
-        await qAdv;
+        await qAdv.neq('status', 'completed');
       } catch {
         // ignore
       }
@@ -3073,7 +3183,7 @@ export const dbStore = {
         } else {
           qOrd = qOrd.eq('invoice_no', id);
         }
-        await qOrd;
+        await qOrd.neq('status', 'COMPLETED');
       } catch {
         // ignore
       }
@@ -3090,8 +3200,13 @@ export const dbStore = {
     }
   },
 
-  async deleteAdvanceOrder(id: string): Promise<void> {
+  async deleteAdvanceOrder(id: string, actor?: string | null): Promise<void> {
     if (isSupabaseConfigured) {
+      if (!isDepositNo(id)) {
+        // Settled: this number is the final bill, so delete it like any bill (its stock is put back).
+        const { data: bill } = await supabase.from('orders').select('status').or(keyFilter(id)).limit(1).maybeSingle();
+        if (String(bill?.status || '').toUpperCase() === 'COMPLETED') return await this.deleteOrder(id, actor);
+      }
       try {
         let qAdv = supabase.from('advance_orders').delete();
         if (isUuid(id)) {
@@ -3142,8 +3257,10 @@ export const dbStore = {
     splitGpay?: number;
     actor?: string | null;
   }): Promise<{ orderId: string }> {
+    // Saved with an INV number: the same bill is completed under that number (rnr_settle_advance).
+    const sameNumber = !isDepositNo(payload.advanceOrderId);
     // Idempotency check: if an order with this reference number or invoiceId already exists, do not duplicate
-    if (isSupabaseConfigured) {
+    if (isSupabaseConfigured && !sameNumber) {
       try {
         const { data: existing } = await supabase
           .from('orders')
@@ -3164,6 +3281,7 @@ export const dbStore = {
 
     const advance = await this.getAdvanceOrder(payload.advanceOrderId);
     if (!advance) throw new Error('Advance order not found');
+    if (sameNumber && advance.status === 'COMPLETED') return { orderId: advance.id };
 
     const cart: CartItem[] = advance.items.map((it) => ({
       id: it.id,
@@ -3221,9 +3339,10 @@ export const dbStore = {
     const overallMode: PaymentMode = overallCash > 0 && overallGpay > 0 ? 'SPLIT' : overallGpay > 0 ? 'GPAY' : 'CASH';
 
     const { orderId } = await this.submitOrder({
-      // The final invoice gets the next INV number at settlement; the advance keeps its DEP reference.
-      orderId: payload.invoiceId || 'AUTO',
-      clientRef: `ADV:${payload.advanceOrderId}`,
+      // An older advance (DEP reference) has no invoice number yet: it gets the next one now.
+      orderId: sameNumber ? advance.id : payload.invoiceId || 'AUTO',
+      settleAdvanceNo: sameNumber ? advance.id : null,
+      clientRef: sameNumber ? null : `ADV:${payload.advanceOrderId}`,
       saleType: normalizeSaleType(advMeta.saleType),
       customerGstin: advMeta.gstin || null,
       customerName: advance.customer_name,
@@ -3259,10 +3378,12 @@ export const dbStore = {
         amount: balanceNow,
         at: payload.billDate,
       },
-      referenceNumber: payload.advanceOrderId,
+      referenceNumber: sameNumber ? null : payload.advanceOrderId,
       remarks: `Advance order hold completed: #${payload.advanceOrderId}`,
       actor: payload.actor || null,
     });
+
+    if (sameNumber) return { orderId };
 
     await this.updateAdvanceOrderStatus(payload.advanceOrderId, 'COMPLETED');
     if (isSupabaseConfigured) {
@@ -3315,34 +3436,28 @@ export const dbStore = {
   },
 
   // â”€â”€ OUTSTANDING CREDITS â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  async markCreditOrderPaid(orderId: string): Promise<void> {
-    if (isSupabaseConfigured) {
-      try {
-        const paidAt = new Date().toISOString();
-        const { data: ord } = await supabase
-          .from('orders')
-          .select('total, grand_total')
-          .or(keyFilter(orderId))
-          .maybeSingle();
+  /** Part or full payment of a credit bill. The bill keeps its invoice number whatever is paid. */
+  async recordCreditPayment(orderId: string, payment: SettlementPayment, actor?: string | null): Promise<any> {
+    if (!isSupabaseConfigured) throw new Error('Database not connected');
+    const { data, error } = await supabase.rpc('rnr_record_credit_payment', {
+      p_order_id: orderId,
+      p_mode: payment.mode,
+      p_amount: payment.amount ?? null,
+      p_cash: payment.cash || 0,
+      p_gpay: payment.gpay || 0,
+      p_key: payment.key || null,
+      p_actor: actor || null,
+    });
+    if (!error && data) return (data as any).order;
+    if (!isMissingFunction(error)) throw new Error(friendlyStockError(error || 'The payment could not be saved.'));
 
-        const orderTotal = Number(ord?.total ?? ord?.grand_total ?? 0);
-
-        const { error: directErr } = await supabase
-          .from('orders')
-          .update({
-            status: 'COMPLETED',
-            credit_status: 'paid',
-            balance_due: 0,
-            amount_paid: orderTotal,
-            credit_paid_at: paidAt,
-            updated_at: paidAt,
-          })
-          .or(keyFilter(orderId));
-        if (directErr) console.warn('Supabase markCreditOrderPaid direct update failed:', directErr);
-      } catch (e) {
-        console.warn('Supabase markCreditOrderPaid error:', e);
-      }
+    // Database without the 2026-12-23 update: full payments only, as before.
+    const { data: row, error: rowErr } = await supabase.from('orders').select('*').or(keyFilter(orderId)).limit(1).maybeSingle();
+    if (rowErr || !row) throw new Error(rowErr?.message || 'Credit bill not found.');
+    if (payment.amount !== undefined && Math.abs(payment.amount - calculateOrderTotals(row).balance) > 0.009) {
+      throw new Error(ONE_NUMBER_MIGRATION_HINT);
     }
+    return await completeOrder(supabase, row, payment);
   },
 
   async updateCreditDueDate(orderId: string, dueDate: string): Promise<void> {

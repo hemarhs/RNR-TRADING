@@ -27,10 +27,11 @@ import PrintSettingsModal from "@/app/components/PrintSettingsModal";
 import { ORDER_STATUS, CREDIT_STATUS, STATUS } from "@/lib/orderStatus";
 import { formatINR } from "@/lib/money";
 import { normalizeOrder, waLink, formatDDMMYYYY } from "@/lib/normalizeOrder";
+import { metaToOrderFields } from "@/lib/orderMeta";
 import { isUuid } from "@/lib/ids";
-import { removeOrder } from "@/app/pos/actions";
+import { recordCreditPayment, removeOrder } from "@/app/pos/actions";
 import { toast } from "@/lib/toast";
-import { completeOrder, type SettlementPayment } from "@/lib/completeOrder";
+import { type SettlementPayment } from "@/lib/completeOrder";
 import CreditDueNotifier from "@/app/components/CreditDueNotifier";
 import SettlePaymentModal from "@/app/components/SettlePaymentModal";
 import SettledBillPopup from "@/app/components/SettledBillPopup";
@@ -167,9 +168,11 @@ export default function AdminOutstandingCreditsPage() {
 
     setSavingId(row.id);
     try {
-      const updated = await completeOrder(supabase, row, payment);
+      const { order: updated, error } = await recordCreditPayment(row.id, payment);
+      if (error || !updated) throw new Error(error || "The payment could not be saved.");
+      const paidInFull = String(updated.status || "").toUpperCase() === "COMPLETED";
       try {
-        setSettledBill(normalizeOrder({ ...row, ...updated, items: (row as any).items, order_items: (row as any).items }));
+        if (paidInFull) setSettledBill(normalizeOrder({ ...row, ...updated, ...metaToOrderFields(updated).fields, items: (row as any).items, order_items: (row as any).items }));
       } catch {}
 
       // row moves OUTSTANDING -> HISTORY in state without full page reload
@@ -177,7 +180,7 @@ export default function AdminOutstandingCreditsPage() {
         prev.map((r) => (r.id === updated.id ? (normalizeOrder(updated) as any) : r))
       );
       router.refresh();
-      toast.success('Marked as paid');
+      toast.success(paidInFull ? 'Marked as paid' : `Payment saved. Balance due ₹${formatINR(Number(updated.balance_due) || 0)}`);
     } catch (e: any) {
       toast.error(e?.message || String(e));
     } finally {

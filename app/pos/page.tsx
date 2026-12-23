@@ -77,7 +77,6 @@ import {
   sessionRole,
   previewNextInvoiceNo,
   setAdvanceDeliveryDate,
-  advanceOrderIdExists,
   fetchProducts,
   fetchOrders,
   fetchOrderById,
@@ -527,6 +526,9 @@ const newClientRef = () =>
     ? `POS:${crypto.randomUUID()}`
     : `POS:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 
+// Pages a Sales login may open. The server checks the same thing for every action behind them.
+const SALES_TABS: readonly string[] = ["billing", "advance", "quotations", "orders", "outstanding_credits", "analytics"];
+
 export default function POSBilling() {
   const router = useRouter();
   const [isAuthorized, setIsAuthorized] = useState<boolean>(false);
@@ -815,6 +817,18 @@ export default function POSBilling() {
     window.scrollTo({ top: 0, behavior: "instant" });
   }, [activeTab, analyticsSubTab, analyticsGstFilter]);
 
+  const handleLogout = () => {
+    void endSession();
+    sessionStorage.removeItem("pos_authorized");
+    localStorage.removeItem("pos_authorized");
+    sessionStorage.removeItem("pos_role");
+    localStorage.removeItem("pos_role");
+    setRole(null);
+    setPasscode("");
+    setPasscodeError("");
+    setIsAuthorized(false);
+  };
+
   useEffect(() => {
     const prefs = localStorage.getItem("smtrendz_print_prefs");
     if (prefs) {
@@ -841,14 +855,17 @@ export default function POSBilling() {
         setRole("admin");
       }
       setIsAuthorized(true);
-      // The signed login cookie is the real role: a Sales login stays Sales whatever the browser storage says.
+      // The signed login cookie is the real role, whatever the browser storage says.
       void sessionRole()
         .then((r) => {
-          if (r === "sales") {
-            sessionStorage.setItem("pos_role", "sales");
-            setRole("sales");
-            setActiveTab("billing");
+          if (!r) {
+            // The signed login has ended: ask for the passcode again instead of showing empty pages.
+            handleLogout();
+            return;
           }
+          sessionStorage.setItem("pos_role", r);
+          setRole(r);
+          if (r !== "admin" && r !== storedRole) setActiveTab("billing");
         })
         .catch(() => {});
     }
@@ -865,11 +882,10 @@ export default function POSBilling() {
     if (isAuthorized && activeTab === "billing" && !completedBillData) refreshInvoicePreview();
   }, [isAuthorized, activeTab, completedBillData, refreshInvoicePreview]);
 
-  // Sales login: the Billing panel only. Every other page is closed here and refused by the server.
+  // Sales login: snap back to Billing if any link or saved tab points to an admin page.
   useEffect(() => {
-    // Sales may only see Billing: snap back if any link or saved tab points elsewhere.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (role === "sales" && activeTab !== "billing") setActiveTab("billing");
+    if (role === "sales" && !SALES_TABS.includes(activeTab)) setActiveTab("billing");
   }, [role, activeTab]);
 
   const handleVerifyPasscode = async (e?: React.FormEvent) => {
@@ -912,18 +928,6 @@ export default function POSBilling() {
     }
   };
 
-  const handleLogout = () => {
-    void endSession();
-    sessionStorage.removeItem("pos_authorized");
-    localStorage.removeItem("pos_authorized");
-    sessionStorage.removeItem("pos_role");
-    localStorage.removeItem("pos_role");
-    setRole(null);
-    setPasscode("");
-    setPasscodeError("");
-    setIsAuthorized(false);
-  };
-
   const productToCatalogItem = (p: Product): CatalogItem => {
     return {
       id: p.id,
@@ -955,7 +959,7 @@ export default function POSBilling() {
     try {
       const [productsData, ordersData, expensesData, categoriesData, advanceData] = await Promise.all([
         fetchProducts(),
-        // A Sales login can't read bills, expenses or advance orders (the server refuses): billing still loads.
+        // One refused or failed list never stops billing. A Sales login gets no expenses.
         fetchOrders().catch(() => [] as Awaited<ReturnType<typeof fetchOrders>>),
         fetchExpenses().catch(() => [] as Awaited<ReturnType<typeof fetchExpenses>>),
         fetchCategories(),
@@ -1059,8 +1063,13 @@ export default function POSBilling() {
     }
   };
 
+  // Everything on this page is only served to a logged-in person, so load when somebody is in.
   useEffect(() => {
-    fetchData();
+    if (isAuthorized) void fetchData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuthorized]);
+
+  useEffect(() => {
     if (typeof window !== "undefined" && window.innerWidth < 1024) {
       setIsSidebarOpen(false);
     }
@@ -2178,13 +2187,6 @@ export default function POSBilling() {
   // ADVANCE ORDERS — deposit-only holds
   // ─────────────────────────────────────────
 
-  // Format: DEP-YYYY-NNNNN (e.g. DEP-2026-87472). Uniqueness is checked before saving.
-  const generateAdvanceOrderId = () => {
-    const year = new Date().getFullYear();
-    const rand = Math.floor(10000 + Math.random() * 90000);
-    return `DEP-${year}-${rand}`;
-  };
-
   const openAdvanceSaveModal = () => {
     if (!customerPhone || customerPhone.length !== 10) {
       alert("Please enter a valid 10-digit mobile contact number before saving an advance order.");
@@ -2247,20 +2249,20 @@ export default function POSBilling() {
     }
 
     setIsSavingAdvance(true);
-    let advId = generateAdvanceOrderId();
     try {
-      // Re-roll on the rare clash with an existing deposit number.
-      for (let i = 0; i < 5; i++) {
-        const taken = await advanceOrderIdExists(advId).catch(() => false);
-        if (!taken) break;
-        advId = generateAdvanceOrderId();
-      }
+      // Pressing Save again after a lost connection sends the same reference, so the database returns the
+      // advance order it already saved. The invoice number is given by the database when it is saved.
+      const advKey = JSON.stringify([
+        customerPhone, grandTotal, deposit, advDepositPaymentMode, saleType, appliedCoupon?.code || null,
+        items.map((i) => [i.stock_item_id || i.name, i.qty, i.price, i.price_tier_id || null]),
+      ]);
+      if (pendingAdvanceRef.current?.key !== advKey) pendingAdvanceRef.current = { id: newClientRef(), key: advKey };
       if (customerPhone.length === 10 && customerBirthday) {
         void saveCustomerBirthday({ phone: customerPhone, name: customerName, birthDate: customerBirthday });
       }
       keepCustomerEmail();
-      await createAdvanceOrder({
-        advanceOrderId: advId,
+      const savedAdvance = await createAdvanceOrder({
+        clientRef: pendingAdvanceRef.current.id,
         customerName: customerName || "Guest",
         customerPhone,
         customerAddress: customerAddress || null,
@@ -2303,7 +2305,11 @@ export default function POSBilling() {
           image_url: imageForLine(i),
         })),
       });
-
+      if (savedAdvance.error || !savedAdvance.advanceOrderId) {
+        throw new Error(savedAdvance.error || "The advance order could not be saved.");
+      }
+      const advId = savedAdvance.advanceOrderId;
+      pendingAdvanceRef.current = null;
 
       // Capture receipt details before clearing the form.
       const receiptCustomerName = customerName || "Guest";
@@ -2378,7 +2384,7 @@ export default function POSBilling() {
       });
     } catch (err) {
       console.error("Failed to save advance order:", err);
-      alert("Could not save the advance order. Please try again.");
+      alert(`Could not save the advance order. ${(err as Error)?.message || "Please try again."}`);
     } finally {
       setIsSavingAdvance(false);
     }
@@ -2413,8 +2419,8 @@ export default function POSBilling() {
     if (!selectedAdvance || isFinalizing) return;
     setIsFinalizing(true);
     try {
-      // The final invoice number (INV-YYYY-00001) is given by the database at settlement; the advance
-      // keeps its own DEP reference. Settling twice returns the same invoice (no second number).
+      // The final bill keeps the number the advance order was saved with; settling twice returns the same
+      // bill. Only an older advance (DEP reference) gets its invoice number from the database now.
       let invoiceId = "AUTO";
 
       const advTotals = getOrderTotals(selectedAdvance);
@@ -2521,7 +2527,7 @@ export default function POSBilling() {
         createdAt: nowIso,
         created_at: nowIso,
         status: ORDER_STATUS.COMPLETED,
-        referenceNumber: selectedAdvance.id,
+        referenceNumber: selectedAdvance.id === invoiceId ? null : selectedAdvance.id,
       });
 
       // Update local advance orders state so status shows COMPLETED and balance settles to 0 immediately
@@ -2571,7 +2577,7 @@ export default function POSBilling() {
       await fetchData();
     } catch (err) {
       console.error("Delete failed:", err);
-      alert("Could not delete the advance order.");
+      alert(`Could not delete the advance order. ${(err as Error)?.message || ""}`.trim());
     }
   };
 
@@ -2618,6 +2624,8 @@ export default function POSBilling() {
 
   // One invoice number per bill attempt: a retry after a network error re-sends the same number,
   // so the database saves the bill (and takes the stock) once. Reset once the bill is saved or the cart changes.
+  // The same for an advance order being saved.
+  const pendingAdvanceRef = useRef<{ id: string; key: string } | null>(null);
   const pendingInvoiceRef = useRef<{ id: string; cartKey: string } | null>(null);
 
   const completeSale = async (): Promise<CompletedOrder | null> => {
@@ -3605,7 +3613,7 @@ export default function POSBilling() {
     const openAdvances = advanceOrders
       .filter((a: any) => {
         const st = String(a.status || "").toUpperCase();
-        return st !== "COMPLETED" && st !== "CANCELLED" && String(a.id || "").toUpperCase().startsWith("DEP-");
+        return st !== "COMPLETED" && st !== "CANCELLED";
       })
       .map((a: any) => ({
         ...a,
@@ -3916,7 +3924,7 @@ export default function POSBilling() {
     bills.forEach((o: any) => {
       const t = getOrderTotals(o);
       const pay = allocatePayment(o);
-      const kind = o.is_advance || String(o.invoice_no || o.id || "").toUpperCase().startsWith("DEP-")
+      const kind = o.is_advance || Number(o.advance_paid_earlier) > 0 || String(o.invoice_no || o.id || "").toUpperCase().startsWith("DEP-")
         ? "Advance"
         : o.is_credit || String(o.payment_mode || "").toUpperCase() === "CREDIT" ? "Credit" : "Normal";
       const mode = String(o.payment_mode || o.paymentMode || "CASH").toUpperCase();
@@ -4518,8 +4526,8 @@ export default function POSBilling() {
   }
 
   // Filtered orders for Order History tab
-  // Order History lists a sale once: a completed advance order has both its original advance
-  // row and its final invoice row (same number) - keep only the final invoice. Unpaid credit
+  // Order History lists a sale once: an older advance order has both its original advance row
+  // (DEP reference) and its final invoice row - keep only the final invoice. Unpaid credit
   // and open advances never appear here; they arrive after full payment.
   const historyFilteredOrders = dedupeAdvance(orders, orders).filter((order) => {
     // Strictly isolate advance orders: exclude active/incomplete advance orders
@@ -4542,7 +4550,7 @@ export default function POSBilling() {
     }
     const matchId = (order.invoiceNo || order.invoice_no || order.id || "")
       .toLowerCase()
-      .includes(deferredOrderSearchId.toLowerCase());
+      .includes(deferredOrderSearchId.trim().replace(/^#/, "").toLowerCase());
     const matchName = (order.customerName || order.customer_name || "")
       .toLowerCase()
       .includes(deferredOrderSearchName.toLowerCase());
@@ -4706,12 +4714,16 @@ export default function POSBilling() {
     document.body.removeChild(link);
   };
 
-  // Advance Orders list: period + Deposit ID / name / phone / status filters.
+  // The invoice number of an advance order. Older ones (DEP reference) got theirs when they were settled.
+  const advanceInvoiceNo = (a: AdvanceOrderWithRelations) =>
+    a.status === "COMPLETED" && a.finalized_order_id ? a.finalized_order_id.replace(/^#/, "") : a.id;
+
+  // Advance Orders list: period + invoice number / name / phone / status filters.
   const filteredAdvanceOrders = advanceOrders.filter((a) => {
     if (!isDateInPeriod(a.created_at, advPeriod, advStartDate, advEndDate)) return false;
     if (advStatusFilter !== "ALL" && (a.status?.toUpperCase() ?? "PENDING") !== advStatusFilter) return false;
-    const id = advSearchQuery.trim().toLowerCase();
-    if (id && !a.id.toLowerCase().includes(id)) return false;
+    const id = advSearchQuery.trim().replace(/^#/, "").toLowerCase();
+    if (id && !`${a.id} ${advanceInvoiceNo(a)}`.toLowerCase().includes(id)) return false;
     const name = advNameQuery.trim().toLowerCase();
     if (name && !(a.customer_name || "").toLowerCase().includes(name)) return false;
     const phone = advPhoneQuery.replace(/\D/g, "");
@@ -4724,11 +4736,11 @@ export default function POSBilling() {
       alert("No advance orders to export for the current filters.");
       return;
     }
-    const headers = ["Deposit ID", "Date", "Customer", "Phone", "Total", "Paid", "Balance", "Expected Due Date", "Status", "Items"];
+    const headers = ["Invoice No", "Date", "Customer", "Phone", "Total", "Paid", "Balance", "Expected Due Date", "Status", "Items"];
     const rows = filteredAdvanceOrders.map((a) => {
       const t = calculateOrderTotals({ ...a, status: a.status === "COMPLETED" ? "PENDING" : a.status, credit_status: undefined } as any);
       return [
-        a.id,
+        advanceInvoiceNo(a),
         new Date(a.created_at).toLocaleString("en-IN"),
         a.customer_name,
         a.customer_phone,
@@ -5222,7 +5234,6 @@ export default function POSBilling() {
               <Receipt className="w-5 h-5 shrink-0" />
               Billing Panel
             </button>
-            {!isSales && (
             <button
               onClick={() => {
                 setActiveTab("advance");
@@ -5244,8 +5255,7 @@ export default function POSBilling() {
                 </span>
               )}
             </button>
-            )}
-            {(role === "admin" || role === "staff") && (
+            {(role === "admin" || role === "staff" || isSales) && (
               <button
                 onClick={() => {
                   setActiveTab("quotations");
@@ -5263,7 +5273,6 @@ export default function POSBilling() {
                 Quotations
               </button>
             )}
-            {!isSales && (
             <button
               onClick={() => {
                 setActiveTab("orders");
@@ -5280,8 +5289,7 @@ export default function POSBilling() {
               <History className="w-5 h-5 shrink-0" />
               Order History
             </button>
-            )}
-            {(role === "admin" || role === "staff") && (
+            {(role === "admin" || role === "staff" || isSales) && (
               <button
                 onClick={() => {
                   setActiveTab("outstanding_credits");
@@ -5304,7 +5312,7 @@ export default function POSBilling() {
                 )}
               </button>
             )}
-            {role === "admin" && (
+            {(role === "admin" || isSales) && (
               <button
                 onClick={() => {
                   setActiveTab("analytics");
@@ -5720,7 +5728,7 @@ export default function POSBilling() {
                       Deposit
                     </span>
                   </div>
-                  <p className="text-sm font-mono font-black tracking-wider text-[#0A3780] mt-0.5">
+                  <p className="text-sm font-black tracking-wider text-[#0A3780] mt-0.5">
                     #{advanceReceipt.id}
                   </p>
                 </div>
@@ -6547,7 +6555,6 @@ export default function POSBilling() {
                           ))}
                         </div>
                         {/* Quotation: a price offer from this bill (no payment, no stock) */}
-                        {!isSales && (
                         <button
                           type="button"
                           onClick={openQuotationFromBill}
@@ -6557,7 +6564,6 @@ export default function POSBilling() {
                           <FileText className="w-3.5 h-3.5" />
                           <L lang={billingLang} k="quotation">Quotation</L>
                         </button>
-                        )}
                       </div>
 
                       {/* Grand Total */}
@@ -6746,8 +6752,8 @@ export default function POSBilling() {
                         )}
                       </button>
 
-                      {/* Save as Advance Order — hidden for CREDIT, and for a Sales login (billing only) */}
-                      {paymentMode !== "CREDIT" && !isSales && (
+                      {/* Save as Advance Order — hidden for CREDIT */}
+                      {paymentMode !== "CREDIT" && (
                         <button
                           onClick={openAdvanceSaveModal}
                           disabled={isSubmittingOrder}
@@ -6899,7 +6905,7 @@ export default function POSBilling() {
                       {/* Header */}
                       <div className="flex justify-between items-start pb-3 border-b border-black/10">
                         <div>
-                          <p className="text-sm font-mono font-black tracking-wider text-[#0A3780]">{selectedAdvance.id}</p>
+                          <p className="text-sm font-black tracking-wider text-[#0A3780]">{advanceInvoiceNo(selectedAdvance)}</p>
                           <h3 className="text-xl font-black text-black tracking-tight mt-0.5">
                             Receive Remaining Payment
                           </h3>
@@ -7076,7 +7082,7 @@ export default function POSBilling() {
                 <div className="space-y-3">
                   <div className="flex justify-between items-center pb-3 border-b border-black/10">
                     <div>
-                      <p className="text-sm font-mono font-black tracking-wider text-[#0A3780]">{selectedAdvance.id}</p>
+                      <p className="text-sm font-black tracking-wider text-[#0A3780]">{advanceInvoiceNo(selectedAdvance)}</p>
                       <h3 className="text-lg font-black text-[#000000] tracking-tight">Advance Order Details</h3>
                     </div>
                     <button onClick={closeAdvanceDialog} className="w-9 h-9 shrink-0 flex items-center justify-center rounded-xl border border-black/10 bg-white text-black hover:bg-[#0D47A1] hover:border-[#0D47A1] hover:text-white transition-colors cursor-pointer">
@@ -7183,7 +7189,7 @@ export default function POSBilling() {
       )}
 
         {/* ── Advance Orders tab ─────────────────────────────────── */}
-        {activeTab === "advance" && !isSales && (
+        {activeTab === "advance" && (
           <div className="flex-1 flex flex-col max-w-[1400px] mx-auto w-full pb-8 pr-2 animate-in fade-in duration-300">
             {/* Header */}
             <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 mb-6">
@@ -7233,14 +7239,14 @@ export default function POSBilling() {
             {/* Filters */}
             <div className="bg-white border border-black/10 rounded-2xl p-5 mb-5 shadow-sm grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <label className="block">
-                <span className="block text-[9px] font-black uppercase tracking-wider text-black mb-1.5">Search Deposit ID</span>
+                <span className="block text-[9px] font-black uppercase tracking-wider text-black mb-1.5">Search Invoice No</span>
                 <div className="relative">
                   <Search className="w-4 h-4 text-black/65 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={advSearchQuery}
                     onChange={(e) => setAdvSearchQuery(e.target.value)}
-                    placeholder="e.g. DEP-..."
+                    placeholder="e.g. INV-..."
                     className="w-full bg-white border border-black/10 rounded-xl pl-9 pr-3 py-2.5 text-xs font-semibold focus:outline-none focus:border-[#64B5F6]"
                   />
                 </div>
@@ -7284,7 +7290,7 @@ export default function POSBilling() {
             {/* Table */}
             <div className="bg-white border border-black/10 rounded-2xl overflow-hidden shadow-sm">
               <div className="hidden lg:grid grid-cols-[1.2fr_1fr_1.1fr_1fr_1fr_1fr_1.9fr] gap-3 px-4 py-4 border-b border-black/10 text-[11px] font-black uppercase tracking-wider text-black">
-                <span>Deposit ID</span>
+                <span>Invoice No</span>
                 <span>Date &amp; Time</span>
                 <span>Customer Name</span>
                 <span>Mobile Number</span>
@@ -7306,7 +7312,7 @@ export default function POSBilling() {
                     "bg-[#F4F4F5] text-[#52525B] border-black/10";
                   return (
                     <div key={a.id} className="grid grid-cols-1 lg:grid-cols-[1.2fr_1fr_1.1fr_1fr_1fr_1fr_1.9fr] gap-3 px-4 py-4 border-b border-black/5 items-center text-xs hover:bg-[#F8FAFD]">
-                      <div className="font-medium text-black break-all">{a.id}</div>
+                      <div className="font-medium text-black break-all">{advanceInvoiceNo(a)}</div>
                       <div>
                         <p className="font-black text-black">{created.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}</p>
                         <p className="text-[10px] font-semibold text-black/65">{created.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true })}</p>
@@ -7328,9 +7334,6 @@ export default function POSBilling() {
                       </div>
                       <div className="flex flex-col items-start lg:items-end gap-2">
                         <div className="flex items-center gap-2">
-                          {a.status === "COMPLETED" && a.finalized_order_id && (
-                            <span className="text-[9px] font-mono font-bold text-black/65">{a.finalized_order_id.replace(/^#/, "")}</span>
-                          )}
                           <select
                             value={a.status}
                             disabled={a.status === "COMPLETED"}
@@ -7433,7 +7436,7 @@ export default function POSBilling() {
           </div>
         )}
 
-        {activeTab === "orders" && !isSales && (
+        {activeTab === "orders" && (
           <div className="flex-1 flex flex-col max-w-[1400px] mx-auto w-full pb-8 pr-2 animate-in fade-in duration-300">
             {/* Header Panel */}
             <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 mb-6">
@@ -7583,6 +7586,12 @@ export default function POSBilling() {
                                 {String((order as any).reference_number || "").startsWith("DEP-") && (
                                   <span className="mt-0.5 block text-[10px] font-semibold text-black/70">
                                     Advance {(order as any).reference_number}
+                                  </span>
+                                )}
+                                {Number((order as any).advance_paid_earlier) > 0 &&
+                                  !String((order as any).reference_number || "").startsWith("DEP-") && (
+                                  <span className="mt-0.5 block text-[10px] font-semibold text-black/70">
+                                    Advance order
                                   </span>
                                 )}
                                 {String((order as any).quotation_no || "").startsWith("QT") && (
@@ -7756,7 +7765,7 @@ export default function POSBilling() {
           </div>
         )}
 
-        {role === "admin" && activeTab === "analytics" && (
+        {(role === "admin" || isSales) && activeTab === "analytics" && (
           <div className="flex-1 flex flex-col max-w-[1400px] min-w-0 mx-auto w-full pb-8 pr-2">
             {/* Header Panel */}
             <div className="mb-5">
@@ -8163,9 +8172,10 @@ export default function POSBilling() {
                 {/* Profit Summary — ONLY visible when viewing All Bills */}
                 {analyticsGstFilter === "all" && (
                   <div className="space-y-3 mb-6">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    {/* Expenses belong to the admin-only Expense Tracker: a Sales login sees the sales cards only. */}
+                    <div className={`grid grid-cols-1 sm:grid-cols-2 ${isSales ? "" : "lg:grid-cols-4"} gap-4`}>
                       {/* Card 1: Net Earnings (GST + Non-GST - Expenses) */}
-                      {(() => {
+                      {!isSales && (() => {
                         const netProfit =
                           gstRevenue + nonGstRevenue - analyticsExpensesTotal;
                         const positive = netProfit >= 0;
@@ -8244,6 +8254,7 @@ export default function POSBilling() {
                       </div>
 
                       {/* Card 4: Total Expenses */}
+                      {!isSales && (
                       <div className="bg-white border border-[#B91C1C]/30 rounded-2xl p-5 shadow-sm hover:shadow-md transition-all">
                         <div className="flex justify-between items-start mb-2">
                           <span className="text-[10px] font-bold uppercase tracking-wider text-[#000000]">
@@ -8267,9 +8278,11 @@ export default function POSBilling() {
                           Money out — Expense Tracker
                         </button>
                       </div>
+                      )}
                     </div>
 
                     {/* Formula Calculation Banner */}
+                    {!isSales && (
                     <div className="bg-white border border-slate-200 rounded-xl px-4 py-2.5 shadow-xs flex flex-wrap items-center justify-between gap-2 text-xs">
                       <div className="flex items-center gap-2">
                         <span className="text-[10px] font-black uppercase tracking-wider text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-md">
@@ -8314,6 +8327,7 @@ export default function POSBilling() {
                         </span>
                       </div>
                     </div>
+                    )}
                   </div>
                 )}
 
@@ -10610,7 +10624,7 @@ export default function POSBilling() {
         )}
 
         {/* OUTSTANDING CREDITS TAB */}
-        {(role === "admin" || role === "staff") && activeTab === "quotations" && (
+        {(role === "admin" || role === "staff" || isSales) && activeTab === "quotations" && (
           <Quotations
             quotations={quotations}
             loading={quotationsLoading}
@@ -10663,7 +10677,7 @@ export default function POSBilling() {
           order={printQuotation ? quotationAsPrintOrder(printQuotation) : null}
           doc={printQuotation ? quotationPrintDoc(printQuotation) : null}
         />
-        {(role === "admin" || role === "staff") && activeTab === "outstanding_credits" && (
+        {(role === "admin" || role === "staff" || isSales) && activeTab === "outstanding_credits" && (
           <div className="max-w-7xl mx-auto w-full pb-8">
             <OutstandingCredits
               orders={orders as any}
@@ -10687,6 +10701,8 @@ export default function POSBilling() {
                 }
               }}
               onPrintInvoice={(invId) => setPrintModalData({ id: invId, type: "invoice" })}
+              // A Sales login can look at the credit bills and their payments, not collect or change them.
+              readOnly={isSales}
               // Staff can view and settle credits but never delete them (the server refuses it too).
               onDeleteOrder={role === "admin" ? (orderId) => void handleDeleteOrder(orderId) : undefined}
               onOrdersUpdated={async () => {

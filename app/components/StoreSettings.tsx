@@ -557,7 +557,7 @@ export default function StoreSettings({ productsCount = 221, categoriesList = []
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Passcode to change">
                   {([
                     ['staff', 'Staff', 'Billing, history, credits'],
-                    ['sales', 'Sales', 'Billing only'],
+                    ['sales', 'Sales', 'Billing, orders, quotations, reports'],
                     ['admin', 'Admin', 'Full access'],
                   ] as const).map(([k, t, sub]) => (
                     <button key={k} type="button" role="radio" aria-checked={pcTarget === k} onClick={() => { setPcTarget(k); setPcMsg(null); }}

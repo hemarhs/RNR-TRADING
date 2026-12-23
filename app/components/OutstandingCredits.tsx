@@ -21,16 +21,15 @@ import {
   ArrowUpDown,
 } from "lucide-react";
 import { OrderWithRelations } from "@/lib/types";
-import { markCreditOrderPaid, updateCreditDueDate } from "@/app/pos/actions";
+import { recordCreditPayment, updateCreditDueDate } from "@/app/pos/actions";
 
 import { ORDER_STATUS, STATUS } from "@/lib/orderStatus";
 import { normalizeOrder, waLink } from "@/lib/normalizeOrder";
+import { metaToOrderFields } from "@/lib/orderMeta";
 import { formatINR } from "@/lib/money";
 import { BRAND_EN } from "@/lib/brand";
-import { supabase } from "@/lib/supabaseClient";
-import { isUuid } from "@/lib/ids";
 import { toast } from "@/lib/toast";
-import { completeOrder, type SettlementPayment } from "@/lib/completeOrder";
+import { type SettlementPayment } from "@/lib/completeOrder";
 import SettlePaymentModal from "@/app/components/SettlePaymentModal";
 import SettledBillPopup from "@/app/components/SettledBillPopup";
 import { calculateOrderTotals } from "@/lib/orderTotals";
@@ -41,6 +40,8 @@ export interface OutstandingCreditsProps {
   onPrintInvoice?: (invoiceId: string) => void;
   onDeleteOrder?: (orderId: string) => void;
   onOrdersUpdated?: () => void;
+  /** View only (Sales login): no collecting payments and no due date changes. The server refuses both too. */
+  readOnly?: boolean;
 }
 
 type DatePreset = "today" | "week" | "month" | "year" | "all" | "custom";
@@ -101,6 +102,7 @@ export default function OutstandingCredits({
   onPrintInvoice,
   onDeleteOrder,
   onOrdersUpdated,
+  readOnly = false,
 }: OutstandingCreditsProps) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<"outstanding" | "history">("outstanding");
@@ -172,7 +174,7 @@ export default function OutstandingCredits({
   };
 
   const matchesSearch = (o: OrderWithRelations, query: string) => {
-    const q = query.trim().toLowerCase();
+    const q = query.trim().replace(/^#/, "").toLowerCase();
     const n = searchName.trim().toLowerCase();
     const p = searchPhone.replace(/\D/g, "");
     const r = o as OrderWithRelations & Record<string, unknown>;
@@ -256,8 +258,8 @@ export default function OutstandingCredits({
 
   // Metric KPI Cards Calculation (respects active date/period filters)
   const totalReceived = useMemo(() => {
-    return filteredHistory.reduce((sum, o) => sum + calculateOrderTotals(o).paid, 0);
-  }, [filteredHistory]);
+    return [...filteredHistory, ...filteredOutstanding].reduce((sum, o) => sum + calculateOrderTotals(o).paid, 0);
+  }, [filteredHistory, filteredOutstanding]);
 
   const totalOutstanding = useMemo(() => {
     return filteredOutstanding.reduce((sum, o) => sum + calculateOrderTotals(o).balance, 0);
@@ -287,8 +289,16 @@ export default function OutstandingCredits({
     const nowIso = new Date().toISOString();
 
     try {
-      const updated = await completeOrder(supabase, norm, payment);
-      const settledId = updated?.id || norm.id || rowKey;
+      const { order: updated, error } = await recordCreditPayment(norm.id || rowKey, payment);
+      if (error || !updated) throw new Error(error || "The payment could not be saved.");
+      const settledId = updated.id || norm.id || rowKey;
+
+      if (String(updated.status || "").toUpperCase() !== STATUS.COMPLETED) {
+        // Part payment: the bill stays here, under the same invoice number, with the smaller balance.
+        if (onOrdersUpdated) await onOrdersUpdated();
+        toast.success(`Payment saved. Balance due ₹${formatINR(Number(updated.balance_due) || 0)}`);
+        return;
+      }
 
       setLocalOverrides((prev) => ({
         ...prev,
@@ -306,15 +316,15 @@ export default function OutstandingCredits({
 
       // Show the "Bill Generated" popup for the now-paid bill
       try {
-        setSettledBill(normalizeOrder({ ...norm, ...updated, items: norm.items, order_items: norm.items }));
+        setSettledBill(normalizeOrder({ ...norm, ...updated, ...metaToOrderFields(updated).fields, items: norm.items, order_items: norm.items }));
       } catch {}
 
       router.refresh();
       if (onOrdersUpdated) await onOrdersUpdated();
       toast.success('Marked as paid');
     } catch (err: any) {
-      console.error("Failed to mark credit as paid:", err);
-      toast.error(`Failed to mark order as paid: ${err?.message || err}`);
+      console.error("Failed to save the credit payment:", err);
+      toast.error(`Payment not saved: ${err?.message || err}`);
     } finally {
       setSettlingId(null);
     }
@@ -328,18 +338,6 @@ export default function OutstandingCredits({
     if (!newDate || newDate === norm.credit_due_date) return;
     setSavingDueDateId(rowKey);
 
-    let targetId = norm.id;
-    if (!isUuid(targetId)) {
-      try {
-        const { data: found } = await supabase
-          .from("orders")
-          .select("id")
-          .eq("invoice_no", norm.invoiceNo || norm.invoice_no || targetId)
-          .maybeSingle();
-        if (found?.id) targetId = found.id;
-      } catch {}
-    }
-
     setLocalOverrides((prev) => ({
       ...prev,
       [rowKey]: {
@@ -349,20 +347,7 @@ export default function OutstandingCredits({
     }));
 
     try {
-      const { error } = await supabase
-        .from("orders")
-        .update({
-          due_date: newDate,
-          credit_due_date: newDate,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", targetId)
-        .select()
-        .maybeSingle();
-
-      if (error) {
-        throw new Error(error.message);
-      }
+      await updateCreditDueDate(norm.id || rowKey, newDate);
 
       if (onOrdersUpdated) await onOrdersUpdated();
       toast.success('Due date updated');
@@ -396,6 +381,16 @@ export default function OutstandingCredits({
       return;
     }
     window.open(link, "_blank", "noopener,noreferrer");
+  };
+
+  /** Under the amount still due: what a part-paid bill has received so far. */
+  const paidSoFar = (order: OrderWithRelations) => {
+    const t = calculateOrderTotals(order);
+    return t.paid > 0 ? (
+      <p className="text-[10px] font-bold text-black">
+        Paid {formatCurrency(t.paid)} of {formatCurrency(t.total)}
+      </p>
+    ) : null;
   };
 
   // KPI Card Config
@@ -618,11 +613,14 @@ export default function OutstandingCredits({
                       <div className="flex items-start justify-between gap-3">
                         <div>
                           <p className="font-black text-gray-900 text-sm">{order.customer_name}</p>
-                          <p className="text-xs font-mono font-bold text-shop mt-0.5">
+                          <p className="text-xs font-bold text-black mt-0.5">
                             {order.invoice_number || order.invoice_no || order.invoiceNo || order.order_id || `#INV-${String(order.id).slice(0, 8).toUpperCase()}`} • {order.customer_phone || "No phone"}
                           </p>
                         </div>
-                        <p className="font-black text-rose-600 text-base">{formatCurrency(calculateOrderTotals(order).balance)}</p>
+                        <div className="text-right">
+                          <p className="font-black text-rose-600 text-base">{formatCurrency(calculateOrderTotals(order).balance)}</p>
+                          {paidSoFar(order)}
+                        </div>
                       </div>
 
                       <div className="flex items-center flex-wrap gap-2 text-xs">
@@ -631,6 +629,9 @@ export default function OutstandingCredits({
                         </span>
                         <div className="flex items-center gap-1.5">
                           <span className="text-[11px] font-bold text-gray-500">Due:</span>
+                          {readOnly ? (
+                            <span className="font-bold text-black">{formatDate(order.credit_due_date)}</span>
+                          ) : (
                           <DateParts
                             value={order.credit_due_date || ""}
                             disabled={savingDueDateId === order.id}
@@ -643,6 +644,7 @@ export default function OutstandingCredits({
                                 : "bg-gray-50 text-gray-700 border-gray-200"
                             }`}
                           />
+                          )}
                         </div>
                         {(isOverdue || isDueToday) && (
                           <span
@@ -697,6 +699,7 @@ export default function OutstandingCredits({
                           )}
                         </div>
 
+                        {!readOnly && (
                         <button
                           type="button"
                           onClick={() => void handleMarkAsPaid(order)}
@@ -706,6 +709,7 @@ export default function OutstandingCredits({
                           <CheckCircle2 className="w-3.5 h-3.5" />
                           <span>{settlingId && (settlingId === order.id || settlingId === order.invoiceNo || settlingId === order.invoice_no) ? "Saving..." : "Mark as Paid"}</span>
                         </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -744,6 +748,9 @@ export default function OutstandingCredits({
                           </td>
                           <td className="px-4 py-4">
                             <div className="flex items-center gap-2">
+                              {readOnly ? (
+                                <span className="font-bold text-black">{formatDate(order.credit_due_date)}</span>
+                              ) : (
                               <DateParts
                                 value={order.credit_due_date || ""}
                                 disabled={savingDueDateId === order.id}
@@ -756,6 +763,7 @@ export default function OutstandingCredits({
                                     : "bg-gray-50 text-gray-700 border-gray-200 focus:border-[#64B5F6]"
                                 }`}
                               />
+                              )}
                               {(isOverdue || isDueToday) && (
                                 <span
                                   className={`text-[10px] font-black px-1.5 py-0.5 rounded ${
@@ -769,6 +777,7 @@ export default function OutstandingCredits({
                           </td>
                           <td className="px-4 py-4 text-right font-black text-rose-600 text-sm">
                             {formatCurrency(calculateOrderTotals(order).balance)}
+                            {paidSoFar(order)}
                           </td>
                           <td className="px-4 py-4">
                             <div className="flex items-center justify-center gap-1.5">
@@ -814,6 +823,7 @@ export default function OutstandingCredits({
                                   <Trash2 className="w-4 h-4" />
                                 </button>
                               )}
+                              {!readOnly && (
                               <button
                                 type="button"
                                 onClick={() => void handleMarkAsPaid(order)}
@@ -823,6 +833,7 @@ export default function OutstandingCredits({
                                 <CheckCircle2 className="w-3.5 h-3.5" />
                                 <span>{settlingId && (settlingId === order.id || settlingId === order.invoiceNo || settlingId === order.invoice_no) ? "Saving..." : "Mark as Paid"}</span>
                               </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -864,7 +875,7 @@ export default function OutstandingCredits({
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <p className="font-black text-gray-900 text-sm">{order.customer_name}</p>
-                        <p className="text-xs font-mono font-bold text-gray-500 mt-0.5">
+                        <p className="text-xs font-bold text-black mt-0.5">
                           {order.invoice_number || order.invoice_no || order.invoiceNo || order.order_id || `#INV-${String(order.id).slice(0, 8).toUpperCase()}`} • {order.customer_phone || "No phone"}
                         </p>
                       </div>
