@@ -53,7 +53,7 @@ export default function SettledBillPopup({ order, onClose, onView, onPrint }: Pr
                 {isGst ? "GST" : "Non-GST"}
               </span>
             </div>
-            <p className="text-sm font-mono font-black tracking-wider text-[#0A3780] mt-0.5">#{invoiceNo}</p>
+            <p className="text-sm font-black tracking-wider text-[#0A3780] mt-0.5">#{invoiceNo}</p>
           </div>
           <button onClick={onClose} aria-label="Close" className="w-9 h-9 shrink-0 flex items-center justify-center rounded-xl border border-black/10 bg-white text-black hover:bg-[#0D47A1] hover:border-[#0D47A1] hover:text-white transition-colors cursor-pointer">
             <X className="w-5 h-5" />

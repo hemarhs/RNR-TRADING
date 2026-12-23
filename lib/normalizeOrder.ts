@@ -71,12 +71,10 @@ export function normalizeOrder(r: any) {
   }));
 
   const rawId = r.id ? String(r.id) : '';
-  let rawInvoiceNo = String(r.invoice_no || r.invoiceNo || r.deposit_id || r.depositId || '');
-  if (status === 'COMPLETED' || status === 'PAID') {
-    if (rawInvoiceNo && rawInvoiceNo.startsWith('DEP-')) {
-      rawInvoiceNo = rawInvoiceNo.replace(/^DEP-/i, 'INV-');
-    }
-  }
+  // An older advance (DEP reference) got its real invoice number at settlement; show that one if we have it.
+  const ownNo = String(r.invoice_no || r.invoiceNo || r.deposit_id || r.depositId || '');
+  const settledNo = status === 'COMPLETED' && /^DEP-/i.test(ownNo || rawId) ? String(r.finalized_order_id || '') : '';
+  const rawInvoiceNo = settledNo || ownNo;
   const id = isUuid(rawId) ? rawId : (isUuid(r.order_id) ? String(r.order_id) : rawId);
   const invoiceNo = rawInvoiceNo || (isUuid(rawId) ? '' : rawId);
 

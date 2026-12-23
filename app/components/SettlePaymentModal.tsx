@@ -26,20 +26,29 @@ export default function SettlePaymentModal({ open, title, balance, order, busy, 
   const [mode, setMode] = useState<"CASH" | "GPAY" | "SPLIT">("CASH");
   const [cash, setCash] = useState("");
   const [gpay, setGpay] = useState("");
+  const [amount, setAmount] = useState("");
+  const [payKey, setPayKey] = useState("");
 
   useEffect(() => {
     if (open) {
       setMode("CASH");
       setCash("");
       setGpay("");
+      setAmount(String(Math.round(balance * 100) / 100));
+      // One key per time the window is opened: pressing Confirm twice never records two payments.
+      setPayKey(`PAY:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   if (!open) return null;
 
   const cashN = Number(cash) || 0;
   const gpayN = Number(gpay) || 0;
-  const diff = Math.round((balance - (cashN + gpayN)) * 100) / 100;
+  const payNow = Math.round((Number(amount) || 0) * 100) / 100;
+  const amountOk = payNow > 0 && payNow <= Math.round(balance * 100) / 100;
+  const leftAfter = Math.round((balance - payNow) * 100) / 100;
+  const diff = Math.round((payNow - (cashN + gpayN)) * 100) / 100;
   const splitOk = mode !== "SPLIT" || diff === 0;
 
   const bt = order ? getOrderTotals(order) : null;
@@ -69,7 +78,7 @@ export default function SettlePaymentModal({ open, title, balance, order, busy, 
                 </span>
               )}
             </div>
-            <p className="text-sm font-mono font-black tracking-wider text-[#0A3780] mt-0.5">{invoiceNo ? `#${invoiceNo}` : title}</p>
+            <p className="text-sm font-black tracking-wider text-[#0A3780] mt-0.5">{invoiceNo ? `#${invoiceNo}` : title}</p>
           </div>
           <button onClick={onClose} aria-label="Close" className="w-9 h-9 shrink-0 flex items-center justify-center rounded-xl border border-black/10 bg-white text-black hover:bg-[#0D47A1] hover:border-[#0D47A1] hover:text-white transition-colors cursor-pointer">
             <X className="w-5 h-5" />
@@ -127,8 +136,30 @@ export default function SettlePaymentModal({ open, title, balance, order, busy, 
         {/* Collect payment */}
         <div className="rounded-xl p-4 sm:p-5 border border-[#64B5F6]/30 bg-[#64B5F6]/5 space-y-3">
           <div className="text-[10px] font-extrabold text-gray-500 uppercase tracking-widest">
-            How is the customer paying {money(balance)}?
+            How is the customer paying {money(payNow)}?
           </div>
+          <label className="block text-[10px] font-bold uppercase text-gray-600">
+            Amount received now ₹
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={amount}
+              onChange={(e) => {
+                setAmount(e.target.value);
+                setCash("");
+                setGpay("");
+              }}
+              className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm font-bold text-black bg-white"
+            />
+          </label>
+          <p className={`text-[11px] font-bold ${amountOk ? "text-black" : "text-rose-600"}`}>
+            {amountOk
+              ? leftAfter > 0
+                ? `Part payment. ${money(leftAfter)} will stay outstanding on this invoice.`
+                : "Full payment. This bill will be marked as paid."
+              : `Enter an amount between ₹0.01 and ${money(balance)}.`}
+          </p>
           <div className="grid grid-cols-3 gap-2">
             {(["CASH", "GPAY", "SPLIT"] as const).map((m) => (
               <button
@@ -155,7 +186,7 @@ export default function SettlePaymentModal({ open, title, balance, order, busy, 
                     onChange={(e) => {
                       const v = e.target.value;
                       setCash(v);
-                      setGpay(v === "" ? "" : String(Math.max(0, Math.round((balance - (Number(v) || 0)) * 100) / 100)));
+                      setGpay(v === "" ? "" : String(Math.max(0, Math.round((payNow - (Number(v) || 0)) * 100) / 100)));
                     }}
                     className="mt-1 w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white"
                   />
@@ -169,14 +200,14 @@ export default function SettlePaymentModal({ open, title, balance, order, busy, 
                     onChange={(e) => {
                       const v = e.target.value;
                       setGpay(v);
-                      setCash(v === "" ? "" : String(Math.max(0, Math.round((balance - (Number(v) || 0)) * 100) / 100)));
+                      setCash(v === "" ? "" : String(Math.max(0, Math.round((payNow - (Number(v) || 0)) * 100) / 100)));
                     }}
                     className="mt-1 w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white"
                   />
                 </label>
               </div>
               <p className={`text-[11px] font-bold ${diff === 0 ? "text-emerald-600" : "text-rose-600"}`}>
-                {diff === 0 ? "Split matches the balance" : diff > 0 ? `₹${inr(diff)} still short` : `₹${inr(-diff)} extra`}
+                {diff === 0 ? "Split matches the amount" : diff > 0 ? `₹${inr(diff)} still short` : `₹${inr(-diff)} extra`}
               </p>
             </div>
           )}
@@ -186,8 +217,8 @@ export default function SettlePaymentModal({ open, title, balance, order, busy, 
               Cancel
             </button>
             <button
-              disabled={!splitOk || busy}
-              onClick={() => onConfirm({ mode, cash: cashN, gpay: gpayN })}
+              disabled={!splitOk || !amountOk || busy}
+              onClick={() => onConfirm({ mode, cash: cashN, gpay: gpayN, amount: payNow, key: payKey })}
               className="bg-[#0D47A1] hover:bg-[#0A3780] text-white py-2.5 px-3 rounded-lg font-bold text-[10px] uppercase tracking-wider disabled:opacity-40 cursor-pointer"
             >
               {busy ? "Saving…" : "Confirm Payment"}

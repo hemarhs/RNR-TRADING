@@ -23,7 +23,7 @@ import { ORDER_STATUS, ADVANCE_STATUS_DB, STATUS } from "@/lib/orderStatus";
 import { normalizeOrder } from "@/lib/normalizeOrder";
 import { isUuid } from "@/lib/ids";
 import { toast } from "@/lib/toast";
-import { completeOrder } from "@/lib/completeOrder";
+import { finalizeAdvanceOrder } from "@/app/pos/actions";
 import InvoiceModal from "@/app/components/InvoiceModal";
 
 import { getOrderTotals, calculateOrderTotals } from "@/lib/orderTotals";
@@ -147,10 +147,11 @@ export default function AdminAdvanceOrdersPage() {
           "id, invoice_no, customer_name, phone, address, status, order_type, is_advance," +
           " subtotal, total, amount_paid, balance_due, gst_enabled, total_gst, gst_amount," +
           " discount_amount, manual_discount_amount, manual_discount_type, manual_discount_value," +
-          " delivery_charge, shipping, created_at, items," +
+          " delivery_charge, shipping, created_at, items, reference_number, split_details," +
           " order_items(id, product_name, name, quantity, base_price, line_total)"
         )
-        .or("order_type.eq.ADVANCE,order_type.eq.advance,is_advance.eq.true")
+        // A settled advance order is a normal final bill (same number) that remembers its deposit.
+        .or("order_type.eq.ADVANCE,order_type.eq.advance,is_advance.eq.true,split_details->>advance_paid.not.is.null")
         .order("created_at", { ascending: false });
 
       if (seq !== fetchSeqRef.current) return; // Stale fetch — discard
@@ -163,7 +164,10 @@ export default function AdminAdvanceOrdersPage() {
         return;
       }
 
-      const normalized = (data || []).map(normalizeOrder);
+      // Older advance orders are listed by their own DEP row, so leave out the separate final bill.
+      const normalized = (data || [])
+        .filter((o: any) => !String(o.reference_number || "").toUpperCase().startsWith("DEP-"))
+        .map(normalizeOrder);
       setAdvanceOrders(normalized as any);
     } catch (err: any) {
       if (seq !== fetchSeqRef.current) return;
@@ -201,7 +205,29 @@ export default function AdminAdvanceOrdersPage() {
       let updatedRow: any;
 
       if (newStatus === STATUS.COMPLETED) {
-        updatedRow = await completeOrder(supabase, o);
+        // Same path as Receive balance in the POS: final bill under the same number, stock taken once.
+        const totals = getOrderTotals(o);
+        const advanceNo = o.invoice_no || o.id;
+        const done = await finalizeAdvanceOrder({
+          advanceOrderId: advanceNo,
+          invoiceId: "AUTO",
+          isGst: totals.gstAmount > 0,
+          gstPercentage: totals.gstPercent,
+          discountType: totals.discountType,
+          discountValue: totals.discountValue,
+          discountAmount: totals.discount,
+          deliveryFee: totals.deliveryFee,
+          paymentMode: "CASH",
+          billDate: new Date().toISOString(),
+        });
+        if (done.error) throw new Error(done.error);
+        const { data: bill, error: billErr } = await supabase
+          .from("orders")
+          .select("*, order_items(*)")
+          .eq("invoice_no", done.orderId)
+          .maybeSingle();
+        if (billErr || !bill) throw new Error(billErr?.message ?? "Saved. Refresh to see the bill.");
+        updatedRow = bill;
       } else {
         const totals = getOrderTotals(o);
         const originalDeposit = Number(o.deposit_amount ?? o.amount_paid ?? 0);
@@ -245,7 +271,7 @@ export default function AdminAdvanceOrdersPage() {
 
       // Patch the single row in state — no full refetch needed
       setAdvanceOrders((prev) =>
-        prev.map((x) => (x.id === updatedRow.id ? (normalizeOrder(updatedRow) as any) : x))
+        prev.map((x) => (x.id === o.id ? (normalizeOrder(updatedRow) as any) : x))
       );
       // NOTE: router.refresh() intentionally removed — it wipes client state
       // (completionPopup, showInvoice) before they can render. The row is already

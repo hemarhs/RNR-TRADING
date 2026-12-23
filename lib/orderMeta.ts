@@ -21,6 +21,14 @@ export interface SettlementInfo {
   at?: string;
 }
 
+export interface CreditPayment {
+  at: string;
+  mode: SettleMode;
+  cash: number;
+  gpay: number;
+  amount: number;
+}
+
 export interface OrderMeta {
   gstPercentage: number;
   manualDiscount: number | null;
@@ -35,6 +43,8 @@ export interface OrderMeta {
   settle: SettlementInfo | null;
   /** How a UPI payment arrived (Counter QR, WhatsApp payment link, ...) */
   upiVia: string;
+  /** Every payment received against a credit bill, oldest first (bills paid from 2026-12-23). */
+  creditPayments: CreditPayment[];
   /** RETAIL / WHOLESALE ('' on bills made before 2026-12-20: those count as Retail). */
   saleType: string;
   /** Customer GSTIN typed on the bill ('' when none). */
@@ -75,6 +85,13 @@ export function readOrderMeta(row: any): OrderMeta {
     advanceGpay: num(d.advance_gpay) ?? 0,
     taxMode: String(d.tax_mode || '').toLowerCase(),
     upiVia: String(d.upi_via || ''),
+    creditPayments: (Array.isArray(d.credit_payments) ? d.credit_payments : []).map((p: any) => ({
+      at: String(p?.at || ''),
+      mode: String(p?.mode || 'CASH').toUpperCase() as SettleMode,
+      cash: num(p?.cash) ?? 0,
+      gpay: num(p?.gpay) ?? 0,
+      amount: num(p?.amount) ?? 0,
+    })),
     saleType: String(row?.sale_type || d.sale_type || '').toUpperCase(),
     gstin: String(row?.customer_gstin || d.customer_gstin || ''),
     settle: s
@@ -141,6 +158,7 @@ export function metaToOrderFields(row: any) {
     advance_mode: m.advanceMode,
     advance_cash: m.advanceCash,
     advance_gpay: m.advanceGpay,
+    credit_payments: m.creditPayments,
     upi_via: m.upiVia || null,
     sale_type: m.saleType === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL',
     customer_gstin: m.gstin || null,

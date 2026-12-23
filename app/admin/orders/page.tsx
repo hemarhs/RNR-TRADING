@@ -528,7 +528,7 @@ export default function AdminOrdersPage() {
                         })
                       : "";
 
-                    const displayInvoiceNo = (o.invoice_no || o.id || "").replace(/^DEP-/i, "INV-");
+                    const displayInvoiceNo = o.invoice_no || o.id || "";
 
                     return (
                       <tr key={o.id} className="hover:bg-gray-50/60 transition-colors">

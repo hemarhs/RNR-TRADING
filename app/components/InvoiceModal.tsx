@@ -71,9 +71,8 @@ export default function InvoiceModal({
     setShowPrintSettings(true);
   };
 
-  const rawId = order?.invoice_no || order?.invoiceNo || order?.id || invoiceId || "—";
-  const isCompleted = String(order?.status || "").toUpperCase() === "COMPLETED";
-  const orderId = isCompleted ? String(rawId).replace(/^DEP-/i, "INV-") : rawId;
+  // The number saved with the bill, or (older advance orders) the invoice number given when it was settled.
+  const orderId = order ? normalizeOrder(order).invoiceNo || invoiceId || "—" : invoiceId || "—";
   const items: any[] = order?.items || [];
   const paymentMode = String(order?.paymentMode || order?.payment_mode || "CASH").toUpperCase();
   const isCredit = Boolean(order?.is_credit || paymentMode === "CREDIT" || order?.payment_method === "credit");
