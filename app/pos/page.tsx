@@ -7394,11 +7394,11 @@ export default function POSBilling() {
                 </div>
               </div>
             </div>
-            {/* Period buttons in one box, From / To dates in their own box beside it */}
+            {/* Period buttons on the left, From / To dates in their own box at the right, under the bill type box */}
             {analyticsSubTab !== "today" && (
               <div className="mb-3">
                 <PeriodFilterBar
-                  align="start"
+                  align="split"
                   period={analyticsPeriod}
                   from={analyticsStartDate}
                   to={analyticsEndDate}
