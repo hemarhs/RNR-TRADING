@@ -9441,12 +9441,14 @@ export default function POSBilling() {
                                     ) : variantRows.some((x) => x.imageUrl) ? (
                                       <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-black/10 bg-white text-black/30" aria-hidden><Package className="h-5 w-5" /></span>
                                     ) : null}
-                                    {r.name}
+                                    <span className="min-w-0">
+                                      <span className="block font-black">{r.name}</span>
+                                      {r.stock && <span className={`block text-[11px] font-bold ${r.stockTone || "text-black"}`}>{r.stock}</span>}
+                                      {r.stockSub && <span className="block text-[10px] font-bold text-black/70">{r.stockSub}</span>}
+                                    </span>
                                   </span>
                                   <span className="text-right">
                                     <span className="block font-black text-black">{r.price}</span>
-                                    {r.stock && <span className={`block text-[11px] font-black ${r.stockTone}`}>{r.stock}</span>}
-                                    {r.stockSub && <span className="block text-[10px] font-bold text-black/70">{r.stockSub}</span>}
                                     {r.value !== undefined && (
                                       <span className="block text-[10px] font-bold text-black/70">Value ₹{r.value.toLocaleString("en-IN", { maximumFractionDigits: 0 })}</span>
                                     )}
@@ -9664,6 +9666,12 @@ export default function POSBilling() {
                                     ) : null}
                                     <div className="min-w-0">
                                       <p className="text-xs font-black text-black">{r.name}</p>
+                                      {r.stock && (
+                                        <p className={`text-[11px] font-bold ${r.stockTone || "text-black"}`}>
+                                          {r.stock}
+                                          {r.stockSub && <span className="text-black/70"> {r.stockSub}</span>}
+                                        </p>
+                                      )}
                                       {r.pack && (
                                         <p className="font-mono text-[10px] font-bold text-black/65">{r.pack.barcode || "No barcode yet"}</p>
                                       )}
@@ -9673,10 +9681,8 @@ export default function POSBilling() {
                                 <td className="px-4 max-[1359px]:px-2 py-2.5">
                                   <span className="text-[9px] font-black uppercase tracking-wider text-black/70">{r.kind || "Variant"}</span>
                                 </td>
-                                <td className={`px-4 max-[1359px]:px-2 py-2.5 text-right text-xs font-black ${r.stockTone || "text-black/70"}`}>
-                                  {r.stock || "—"}
-                                  {r.stockSub && <span className="block text-[10px] font-bold text-black/70 whitespace-nowrap">{r.stockSub}</span>}
-                                </td>
+                                {/* Stock says "Variant" on every row of the product; the figure is under the variant's name. */}
+                                <td className="px-4 max-[1359px]:px-2 py-2.5 text-right text-xs font-black text-black">Variant</td>
                                 <td className="px-4 max-[1359px]:px-2 py-2.5 text-right text-xs font-black text-black whitespace-nowrap">{r.price}</td>
                                 {r.pool ? (
                                   // One loose stock behind these sizes: one value cell across all of them.
