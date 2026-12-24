@@ -269,18 +269,25 @@ export default function StockMovements() {
       <div className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 bg-gray-50/60 px-4 py-3">
           <h3 className="text-sm font-black uppercase tracking-wider text-black">Movement Audit Ledger ({visible.length})</h3>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
-              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" />
-              <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search product, bill no. or note..."
-                className="w-64 max-w-full rounded-lg border border-gray-200 bg-white py-2 pl-8 pr-3 text-xs font-semibold outline-none focus:border-[#64B5F6]" />
-            </div>
-            <select value={typeFilter} onChange={e => setTypeFilter(e.target.value as 'ALL' | MoveType)}
-              className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs font-bold outline-none focus:border-[#64B5F6]">
-              <option value="ALL">All Types</option>
-              {(Object.keys(TYPE_META) as MoveType[]).map(t => <option key={t} value={t}>{TYPE_META[t].label}</option>)}
-            </select>
-            <UserRoleFilter inline value={roleFilter} onChange={setRoleFilter} />
+          {/* Same fields as the Advance Orders filters: label on top, control under it. */}
+          <div className="grid w-full grid-cols-1 gap-3 sm:w-auto sm:grid-cols-[16rem_11rem_11rem]">
+            <label className="block">
+              <span className="mb-1.5 block text-[9px] font-black uppercase tracking-wider text-black">Search</span>
+              <span className="relative block">
+                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" />
+                <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Product, bill no. or note..."
+                  className="w-full rounded-xl border border-black/10 bg-white py-2.5 pl-8 pr-3 text-xs font-semibold outline-none focus:border-[#64B5F6]" />
+              </span>
+            </label>
+            <label className="block">
+              <span className="mb-1.5 block text-[9px] font-black uppercase tracking-wider text-black">Movement Type</span>
+              <select value={typeFilter} onChange={e => setTypeFilter(e.target.value as 'ALL' | MoveType)}
+                className="w-full cursor-pointer rounded-xl border border-black/10 bg-white px-3 py-2.5 text-xs font-bold outline-none focus:border-[#64B5F6]">
+                <option value="ALL">All Types</option>
+                {(Object.keys(TYPE_META) as MoveType[]).map(t => <option key={t} value={t}>{TYPE_META[t].label}</option>)}
+              </select>
+            </label>
+            <UserRoleFilter value={roleFilter} onChange={setRoleFilter} />
           </div>
         </div>
 

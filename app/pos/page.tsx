@@ -574,6 +574,8 @@ export default function POSBilling() {
   const [quotationEditor, setQuotationEditor] = useState<{ initial: QuotationInput; no?: string } | null>(null);
   const [viewQuotation, setViewQuotation] = useState<Quotation | null>(null);
   const [quotationDetails, setQuotationDetails] = useState<Quotation | null>(null);
+  // The quotation just created from Billing: same details popup, with only the X.
+  const [createdQuotation, setCreatedQuotation] = useState<Quotation | null>(null);
   const [printQuotation, setPrintQuotation] = useState<Quotation | null>(null);
   const [convertingQuotation, setConvertingQuotation] = useState<{ id: string; quotation_no: string } | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
@@ -2068,13 +2070,10 @@ export default function POSBilling() {
       priceNum: number;
       stock?: string;
       stockTone?: string;
-      value?: number;
       status?: { label: string; cls: string };
       pack?: ProductVariant;
       imageUrl?: string | null; // this variant's own photo
       kind?: string; // "Loose size" / "Loose" / "Pack"
-      stockSub?: string; // second line under the stock figure (what the loose stock holds in total)
-      pool?: { first: boolean; size: number; value: number }; // loose sizes draw on one stock: its value is shown once for all of them
     }[] = [];
     const statusFor = (out: boolean, low: boolean) =>
       out
@@ -2087,9 +2086,9 @@ export default function POSBilling() {
       if (v.sellType === "LOOSE" && v.pricingMode === "FIXED" && v.priceTiers?.length) {
         [...v.priceTiers]
           .sort((a, b) => a.qtyBase - b.qtyBase)
-          .forEach((t, i, tiers) => {
+          .forEach((t) => {
             // Every loose size draws from ONE pool (the loose option's stock). The row shows how many of this
-            // size that pool can still make; the money stays on the pool, never repeated per size.
+            // size that pool can still make.
             const pool = Math.max(0, Number(v.stockBase ?? 0));
             const count = t.qtyBase > 0 ? Math.floor(pool / t.qtyBase + 1e-9) : 0;
             const low = optionIsLow(p, v);
@@ -2101,9 +2100,7 @@ export default function POSBilling() {
               imageUrl: t.imageUrl || null,
               kind: "Loose size",
               stock: `${count.toLocaleString("en-IN")} × ${formatBaseQty(t.qtyBase, measureOf(unit))}`,
-              stockSub: `from ${optionStockLabel(v)}`,
               stockTone: "text-black",
-              pool: { first: i === 0, size: tiers.length, value: Math.max(0, v.stock) * variantPrice(p, v) },
               status: statusFor(count <= 0, low),
             });
           });
@@ -2119,7 +2116,6 @@ export default function POSBilling() {
           kind: "Loose",
           stock: optionStockLabel(v),
           stockTone: "text-black",
-          value: Math.max(0, v.stock) * variantPrice(p, v), // this row IS the whole loose pool
           status: statusFor(out, low),
         });
       } else {
@@ -2133,7 +2129,6 @@ export default function POSBilling() {
           stock: optionStockLabel(v),
           stockTone: "text-black",
           kind: "Pack",
-          value: Math.max(0, v.stock) * variantPrice(p, v),
           status: out
             ? { label: "Out of Stock", cls: "bg-[#FEE2E2] text-[#B91C1C] border-[#DC2626]/30" }
             : vLow
@@ -3794,7 +3789,8 @@ export default function POSBilling() {
     }
     setQuotationEditor(null);
     setQuotations((prev) => [q, ...prev.filter((x) => x.id !== q.id)]);
-    setViewQuotation(q);
+    if (wasEdit) setViewQuotation(q);
+    else setCreatedQuotation(q);
     toast.success(wasEdit ? `${q.quotation_no} saved.` : `Quotation ${q.quotation_no} created. No stock was taken.`);
   };
 
@@ -5414,23 +5410,15 @@ export default function POSBilling() {
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center justify-end gap-3">
-                  {/* Invoice number of THIS bill, shown before saving (preview: the number is only taken when the sale is saved) */}
+                  {/* Number this bill will get. A preview: it is only taken when the sale is saved, so it moves on if another counter saves first. */}
                   <div
                     role="status"
                     aria-live="polite"
-                    title="Preview: the number is given when the sale is saved, so it moves on if another counter saves a bill first."
-                    className="rounded-xl border border-[#0D47A1]/30 bg-[#EAF3FF] px-4 py-2 text-right"
+                    title={nextInvoicePreview ? "Next invoice number" : "The number appears after the database update"}
+                    className="whitespace-nowrap rounded-lg border border-[#0D47A1]/30 bg-[#EAF3FF] px-3 py-1.5 text-base font-black leading-tight tracking-wide tabular-nums text-[#0A3780]"
                   >
-                    <p className="text-[9px] font-black uppercase tracking-[0.18em] text-[#0A3780]">
-                      {convertingQuotation ? `Invoice no. · from ${convertingQuotation.quotation_no}` : "Invoice no."}
-                      {saleType === "WHOLESALE" ? <span className="ml-2 rounded bg-[#EDE7F6] px-1.5 py-px text-[9px] font-black text-[#4527A0]">Wholesale</span> : null}
-                    </p>
-                    <p className="text-lg font-black leading-tight tracking-wide tabular-nums text-[#0A3780]">
-                      {nextInvoicePreview || "—"}
-                    </p>
-                    <p className="text-[9px] font-bold text-black/65">
-                      {nextInvoicePreview ? "Given when the sale is saved" : "Number appears after the database update"}
-                    </p>
+                    <span className="sr-only">Invoice number </span>
+                    {nextInvoicePreview || "—"}
                   </div>
                   {/* English / தமிழ்: billing labels only; nothing typed or saved changes */}
                   <LangToggle lang={billingLang} onChange={setBillingLang} />
@@ -9444,17 +9432,10 @@ export default function POSBilling() {
                                     <span className="min-w-0">
                                       <span className="block font-black">{r.name}</span>
                                       {r.stock && <span className={`block text-[11px] font-bold ${r.stockTone || "text-black"}`}>{r.stock}</span>}
-                                      {r.stockSub && <span className="block text-[10px] font-bold text-black/70">{r.stockSub}</span>}
                                     </span>
                                   </span>
                                   <span className="text-right">
                                     <span className="block font-black text-black">{r.price}</span>
-                                    {r.value !== undefined && (
-                                      <span className="block text-[10px] font-bold text-black/70">Value ₹{r.value.toLocaleString("en-IN", { maximumFractionDigits: 0 })}</span>
-                                    )}
-                                    {r.pool?.first && (
-                                      <span className="block text-[10px] font-bold text-black/70">Loose stock value ₹{r.pool.value.toLocaleString("en-IN", { maximumFractionDigits: 0 })}</span>
-                                    )}
                                     {r.pack && (
                                       <button
                                         type="button"
@@ -9669,7 +9650,6 @@ export default function POSBilling() {
                                       {r.stock && (
                                         <p className={`text-[11px] font-bold ${r.stockTone || "text-black"}`}>
                                           {r.stock}
-                                          {r.stockSub && <span className="text-black/70"> {r.stockSub}</span>}
                                         </p>
                                       )}
                                       {r.pack && (
@@ -9681,22 +9661,10 @@ export default function POSBilling() {
                                 <td className="px-4 max-[1359px]:px-2 py-2.5">
                                   <span className="text-[9px] font-black uppercase tracking-wider text-black/70">{r.kind || "Variant"}</span>
                                 </td>
-                                {/* Stock says "Variant" on every row of the product; the figure is under the variant's name. */}
+                                {/* Stock and Stock Value say "Variant" on every row of the product; the figure is under the variant's name. */}
                                 <td className="px-4 max-[1359px]:px-2 py-2.5 text-right text-xs font-black text-black">Variant</td>
                                 <td className="px-4 max-[1359px]:px-2 py-2.5 text-right text-xs font-black text-black whitespace-nowrap">{r.price}</td>
-                                {r.pool ? (
-                                  // One loose stock behind these sizes: one value cell across all of them.
-                                  r.pool.first && (
-                                    <td rowSpan={r.pool.size} className="px-4 max-[1359px]:px-2 py-2.5 text-right align-middle text-xs font-black text-black">
-                                      ₹{r.pool.value.toLocaleString("en-IN", { maximumFractionDigits: 0 })}
-                                      <span className="block text-[10px] font-bold text-black/70 whitespace-nowrap">all loose sizes</span>
-                                    </td>
-                                  )
-                                ) : (
-                                  <td className="px-4 max-[1359px]:px-2 py-2.5 text-right text-xs font-black text-black">
-                                    ₹{(r.value ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}
-                                  </td>
-                                )}
+                                <td className="px-4 max-[1359px]:px-2 py-2.5 text-right text-xs font-black text-black">Variant</td>
                                 <td className="px-4 max-[1359px]:px-2 py-2.5">
                                   {r.status && (
                                     <span className={`whitespace-nowrap rounded-md border px-2 py-0.5 text-[9px] font-black uppercase tracking-wider ${r.status.cls}`}>{r.status.label}</span>
@@ -10060,25 +10028,28 @@ export default function POSBilling() {
             onClose={() => setQuotationEditor(null)}
           />
         )}
+        {createdQuotation && <QuotationDetailsModal quotation={createdQuotation} onClose={() => setCreatedQuotation(null)} />}
         {quotationDetails && (
           <QuotationDetailsModal
             quotation={quotationDetails}
             onClose={() => setQuotationDetails(null)}
-            onOpenDocument={(q) => {
-              setQuotationDetails(null);
-              setViewQuotation(q);
-            }}
-            onPrint={(q) => {
-              setQuotationDetails(null);
-              setPrintQuotation(q);
-            }}
-            onWhatsApp={shareQuotationWhatsApp}
-            onEdit={editQuotation}
-            onConvert={convertQuotationToBill}
-            onViewInvoice={(no) => {
-              setQuotationDetails(null);
-              setActiveInvoiceData(null);
-              setActiveInvoiceId(no);
+            actions={{
+              onOpenDocument: (q) => {
+                setQuotationDetails(null);
+                setViewQuotation(q);
+              },
+              onPrint: (q) => {
+                setQuotationDetails(null);
+                setPrintQuotation(q);
+              },
+              onWhatsApp: shareQuotationWhatsApp,
+              onEdit: editQuotation,
+              onConvert: convertQuotationToBill,
+              onViewInvoice: (no) => {
+                setQuotationDetails(null);
+                setActiveInvoiceData(null);
+                setActiveInvoiceId(no);
+              },
             }}
           />
         )}

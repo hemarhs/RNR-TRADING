@@ -9,13 +9,19 @@ import { STATUS_CLS, type QuotationActions } from "./Quotations";
 
 const money = (n: number) => `₹${(Number(n) || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-/** Quotations → eye icon: the quotation's details, in the same layout as Order History's Order Details. */
+/**
+ * The quotation's details, in the same layout as Order History's Order Details: Quotations → eye icon, and
+ * right after Create Quotation in Billing. Without `actions` (Billing) the only button is the X.
+ */
 export default function QuotationDetailsModal({
   quotation: q,
   onClose,
-  onOpenDocument,
-  ...a
-}: { quotation: Quotation; onClose: () => void; onOpenDocument: (q: Quotation) => void } & Omit<QuotationActions, "onView" | "onDocument">) {
+  actions: a,
+}: {
+  quotation: Quotation;
+  onClose: () => void;
+  actions?: { onOpenDocument: (q: Quotation) => void } & Omit<QuotationActions, "onView" | "onDocument">;
+}) {
   const status = quotationDisplayStatus(q);
   const open = q.status === "OPEN";
   const t = quotationTotals(q);
@@ -58,7 +64,7 @@ export default function QuotationDetailsModal({
               "Status",
               <span className="flex flex-wrap items-center gap-2">
                 <span className={`rounded border px-2 py-0.5 text-[10px] font-black uppercase tracking-wider ${STATUS_CLS[status]}`}>{status}</span>
-                {q.converted_invoice_no && (
+                {a && q.converted_invoice_no && (
                   <button type="button" onClick={() => a.onViewInvoice(q.converted_invoice_no!)} className="text-xs font-bold tabular-nums text-[#0A3780] underline cursor-pointer">
                     {q.converted_invoice_no}
                   </button>
@@ -117,8 +123,9 @@ export default function QuotationDetailsModal({
           </div>
         </div>
 
+        {a && (
         <div className="flex flex-wrap items-center gap-2 border-t border-black/10 bg-[#F7FAFF] px-4 py-3 sm:px-6">
-          <button type="button" onClick={() => onOpenDocument(q)} className={`${btn} bg-[#0D47A1] text-white hover:bg-[#0A3780]`}>
+          <button type="button" onClick={() => a.onOpenDocument(q)} className={`${btn} bg-[#0D47A1] text-white hover:bg-[#0A3780]`}>
             <FileText className="h-4 w-4" /> A4 Quotation
           </button>
           <button type="button" onClick={() => a.onPrint(q)} className={`${btn} border border-black/15 bg-white text-black hover:bg-black/5`}>
@@ -138,6 +145,7 @@ export default function QuotationDetailsModal({
             </button>
           )}
         </div>
+        )}
       </div>
     </div>
   );
