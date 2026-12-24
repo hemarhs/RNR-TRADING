@@ -4,7 +4,7 @@ import React from "react";
 import { ChevronDown, ClipboardList } from "lucide-react";
 
 /**
- * Billing → Customer Details: the optional fields (GSTIN, birthday, email, remarks) behind one slim row.
+ * Billing → Customer Details: the optional fields (GSTIN, birthday, remarks) behind one slim row.
  * Closed, it says what is filled in, so nothing typed or loaded is out of sight; `problem` marks a field
  * that has to be corrected.
  */

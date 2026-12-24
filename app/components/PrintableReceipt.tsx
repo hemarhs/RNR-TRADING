@@ -230,6 +230,8 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
     const roll = size === "58" ? 58 : 80;
     const money = (n: number) => `₹${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     const num = (n: number) => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    // Item rows of a quotation: whole rupees print without ".00" (1,000), paise stay (12.50).
+    const itemNum = (n: number) => (isQuote && Number.isInteger(Math.round(n * 100) / 100) ? Math.round(n).toLocaleString("en-IN") : num(n));
     const line = <div className="my-1 border-t border-dashed border-black" />;
     const dbl = <div className="my-1 border-t-[3px] border-double border-black" />;
     const lines = receiptItems.map((item) => {
@@ -252,8 +254,8 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
     // other. When little is left for the item name (narrow 58 mm roll, big amounts) it gets its own row.
     const longest = (texts: string[], min: number) => Math.max(min, ...texts.map((t) => t.length)) + 1;
     const qtyW = longest(lines.map((l) => l.qtyLabel), 3);
-    const rateW = longest(lines.map((l) => num(l.unitPrice)), 4);
-    const amtW = longest(lines.map((l) => num(l.total)), 6);
+    const rateW = longest(lines.map((l) => itemNum(l.unitPrice)), 4);
+    const amtW = longest(lines.map((l) => itemNum(l.total)), 6);
     const nameOnTop = (roll === 58 ? 34 : 40) - qtyW - rateW - amtW < 11;
     // Loose lines count as one item each; weights are never added to piece counts.
     const itemCount = lines.reduce((n, l) => n + (l.loose ? 1 : l.qty), 0);
@@ -360,10 +362,10 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
                   </td>
                   <td className={`whitespace-nowrap text-right tabular-nums ${nameOnTop ? "pb-0.5" : "py-0.5"}`}>{l.qtyLabel}</td>
                   <td className={`whitespace-nowrap text-right tabular-nums ${nameOnTop ? "pb-0.5" : "py-0.5"}`}>
-                    {num(l.unitPrice)}
+                    {itemNum(l.unitPrice)}
                     {l.rateSuffix ? <span className="block text-[0.85em]">{l.rateSuffix}</span> : null}
                   </td>
-                  <td className={`whitespace-nowrap text-right tabular-nums ${nameOnTop ? "pb-0.5" : "py-0.5"}`}>{num(l.total)}</td>
+                  <td className={`whitespace-nowrap text-right tabular-nums ${nameOnTop ? "pb-0.5" : "py-0.5"}`}>{itemNum(l.total)}</td>
                 </tr>
               </React.Fragment>
             ))}

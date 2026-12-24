@@ -161,8 +161,7 @@ import GstSummary from "@/app/components/billing/GstSummary";
 import { BarcodeScannerInput, type ScannedItemPayload } from "@/app/components/barcode/BarcodeScannerInput";
 import { BarcodeRedirectDialog } from "@/app/components/barcode/BarcodeRedirectDialog";
 import { useHardwareBarcodeScanner } from "@/lib/useHardwareBarcodeScanner";
-import { getCustomerProfile, saveCustomerBirthday, saveCustomerEmail } from "@/app/pos/birthdayActions";
-import { EMAIL_MAX, emailProblem } from "@/lib/email";
+import { getCustomerProfile, saveCustomerBirthday } from "@/app/pos/birthdayActions";
 import InvoiceModal from "@/app/components/InvoiceModal";
 import PrintSettingsModal from "@/app/components/PrintSettingsModal";
 import { checkCoupon, adjustProductStock, fetchQuotations } from "@/app/pos/actions";
@@ -598,17 +597,11 @@ export default function POSBilling() {
   const [customerPhone, setCustomerPhone] = useState("");
   const [customerAddress, setCustomerAddress] = useState("");
   const [customerBirthday, setCustomerBirthday] = useState("");
-  const [customerEmail, setCustomerEmail] = useState("");
   const [customerRemarks, setCustomerRemarks] = useState("");
   const [showMoreDetails, setShowMoreDetails] = useState(false);
-  // The email that was filled in from the saved customer (not typed), so it leaves with that mobile number.
-  const filledEmailRef = useRef("");
 
-  // Returning customer: fill in their saved birthday, email (and name) once the number is complete.
+  // Returning customer: fill in their saved birthday (and name) once the number is complete.
   useEffect(() => {
-    const filled = filledEmailRef.current;
-    filledEmailRef.current = "";
-    if (filled) setCustomerEmail((cur) => (cur === filled ? "" : cur));
     if (customerPhone.length !== 10) return;
     let cancelled = false;
     getCustomerProfile(customerPhone)
@@ -616,10 +609,6 @@ export default function POSBilling() {
         if (cancelled || !profile) return;
         if (profile.birth_date) setCustomerBirthday((cur) => cur || String(profile.birth_date).slice(0, 10));
         if (profile.name) setCustomerName((cur) => cur || String(profile.name));
-        if (profile.email) {
-          filledEmailRef.current = profile.email;
-          setCustomerEmail((cur) => cur || String(profile.email));
-        }
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -2224,12 +2213,6 @@ export default function POSBilling() {
       alert("Please ensure all items have a valid name and price greater than 0 before saving an advance order.");
       return;
     }
-    const emailIssue = emailProblem(customerEmail);
-    if (emailIssue) {
-      setShowMoreDetails(true);
-      alert(emailIssue);
-      return;
-    }
     setAdvDeposit("");
     setAdvSplitCash("");
     setAdvSplitGpay("");
@@ -2237,14 +2220,6 @@ export default function POSBilling() {
     setAdvNotes("");
     setAdvDepositPaymentMode(paymentMode);
     setShowAdvanceSaveModal(true);
-  };
-
-  /** Keeps the typed email with the customer's mobile number. A problem here never stops the bill. */
-  const keepCustomerEmail = () => {
-    if (customerPhone.length !== 10 || !customerEmail.trim() || emailProblem(customerEmail)) return;
-    saveCustomerEmail({ phone: customerPhone, email: customerEmail })
-      .then((r) => { if (!r.success) toast.error(`Email not saved. ${r.error}`); })
-      .catch(() => toast.error("Email not saved. Check the internet connection."));
   };
 
   const saveAdvanceOrder = async () => {
@@ -2286,7 +2261,6 @@ export default function POSBilling() {
       if (customerPhone.length === 10 && customerBirthday) {
         void saveCustomerBirthday({ phone: customerPhone, name: customerName, birthDate: customerBirthday });
       }
-      keepCustomerEmail();
       const savedAdvance = await createAdvanceOrder({
         clientRef: pendingAdvanceRef.current.id,
         customerName: customerName || "Guest",
@@ -2367,7 +2341,6 @@ export default function POSBilling() {
       setCustomerPhone("");
       setCustomerAddress("");
       setCustomerBirthday("");
-      setCustomerEmail("");
       setCustomerRemarks("");
       setUpiVia("Counter QR");
       setDiscountValue(0);
@@ -2685,12 +2658,6 @@ export default function POSBilling() {
       alert(cartIssue);
       return null;
     }
-    const emailIssue = emailProblem(customerEmail);
-    if (emailIssue) {
-      setShowMoreDetails(true);
-      alert(emailIssue);
-      return null;
-    }
     const gstinIssue = customerGstin.trim() ? gstinProblem(customerGstin) : null;
     if (gstinIssue) {
       setShowMoreDetails(true);
@@ -2776,7 +2743,6 @@ export default function POSBilling() {
       if (customerPhone.length === 10 && customerBirthday) {
         void saveCustomerBirthday({ phone: customerPhone, name: customerName, birthDate: customerBirthday });
       }
-      keepCustomerEmail();
       const cartKey = JSON.stringify([
         saleType,
         customerGstin,
@@ -2957,7 +2923,6 @@ export default function POSBilling() {
       setCustomerPhone("");
       setCustomerAddress("");
       setCustomerBirthday("");
-      setCustomerEmail("");
       setCustomerRemarks("");
       setUpiVia("Counter QR");
       setCreditDueDate("");
@@ -3718,12 +3683,6 @@ export default function POSBilling() {
       alert(`Enter the quantity for "${unweighed.name}" first.`);
       return;
     }
-    const emailIssue = emailProblem(customerEmail);
-    if (emailIssue) {
-      setShowMoreDetails(true);
-      alert(emailIssue);
-      return;
-    }
     const base = blankQuotation();
     setQuotationEditor({
       initial: {
@@ -3803,7 +3762,6 @@ export default function POSBilling() {
     setCustomerPhone("");
     setCustomerAddress("");
     setCustomerBirthday("");
-    setCustomerEmail("");
     setCustomerRemarks("");
     setCustomerGstin("");
     setCustomOrderDate("");
@@ -3827,9 +3785,8 @@ export default function POSBilling() {
   const onQuotationSaved = (q: Quotation) => {
     const wasEdit = Boolean(quotationEditor?.initial.id);
     if (!wasEdit) {
-      // Email and birthday are on the bill, not on the quotation: keep them with the customer's number first.
+      // The birthday is on the bill, not on the quotation: keep it with the customer's number first.
       if (q.phone && q.phone === customerPhone) {
-        keepCustomerEmail();
         if (customerBirthday) void saveCustomerBirthday({ phone: customerPhone, name: q.customer_name, birthDate: customerBirthday });
       }
       // Saved in the database, so Billing starts fresh. A failed save never gets here and keeps the bill as typed.
@@ -5494,7 +5451,6 @@ export default function POSBilling() {
                       setCustomerName("");
                       setCustomerPhone("");
                       setCustomerAddress("");
-                      setCustomerEmail("");
                       setCustomerRemarks("");
                       setCustomerGstin("");
                     }}
@@ -5629,12 +5585,11 @@ export default function POSBilling() {
                         filled={[
                           customerGstin && `GSTIN ${customerGstin}`,
                           customerBirthday && `Birthday ${customerBirthday.split("-").reverse().join("-")}`,
-                          customerEmail && customerEmail,
                           customerRemarks.trim() && `Remarks: ${customerRemarks.trim()}`,
                         ].filter((t): t is string => Boolean(t))}
-                        problem={(customerGstin && gstinProblem(customerGstin)) || emailProblem(customerEmail) || null}
+                        problem={(customerGstin && gstinProblem(customerGstin)) || null}
                       >
-                        <div className="grid grid-cols-1 @sm:grid-cols-2 @lg:grid-cols-3 gap-x-4 gap-y-3">
+                        <div className="grid grid-cols-1 @sm:grid-cols-2 gap-x-4 gap-y-3">
                           <div className="min-w-0">
                             <label className={custLabel} htmlFor="customer-gstin">
                               <span><L lang={billingLang} k="gstin">GSTIN</L> (Optional)</span>
@@ -5666,30 +5621,7 @@ export default function POSBilling() {
                               onChange={(v: string) => setCustomerBirthday(v)}
                             />
                           </div>
-                          <div className="min-w-0">
-                            <label className={custLabel} htmlFor="customer-email">
-                              <span><L lang={billingLang} k="email">Email</L> (Optional)</span>
-                            </label>
-                            <input
-                              id="customer-email"
-                              type="email"
-                              inputMode="email"
-                              autoComplete="off"
-                              maxLength={EMAIL_MAX}
-                              placeholder="name@example.com"
-                              className={`${custBox} ${emailProblem(customerEmail) ? "border-red-500 focus:border-red-500" : ""}`}
-                              value={customerEmail}
-                              onChange={(e) => setCustomerEmail(e.target.value.replace(/\s/g, ""))}
-                              aria-invalid={Boolean(emailProblem(customerEmail))}
-                              aria-describedby="customer-email-msg"
-                            />
-                            {emailProblem(customerEmail) ? (
-                              <p id="customer-email-msg" className="mt-1 text-[10px] font-bold text-red-600">{emailProblem(customerEmail)}</p>
-                            ) : customerEmail && customerPhone.length !== 10 ? (
-                              <p id="customer-email-msg" className="mt-1 text-[10px] font-bold text-black">Add the mobile number to save this email</p>
-                            ) : null}
-                          </div>
-                          <div className="min-w-0 @sm:col-span-2 @lg:col-span-3">
+                          <div className="min-w-0 @sm:col-span-2">
                             <label className={custLabel} htmlFor="customer-remarks">
                               <span><L lang={billingLang} k="remarks">Remarks</L> (Optional)</span>
                             </label>
