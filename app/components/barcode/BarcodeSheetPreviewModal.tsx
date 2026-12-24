@@ -1,19 +1,17 @@
 'use client'
 
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { X, Printer, Eye, Layers } from 'lucide-react'
-import {
-  type BarcodeQueueItem,
-  type LabelSizeConfig,
-  renderBarcodeSvg,
-} from '@/lib/barcode'
+import type { BarcodeQueueItem, BarcodeSettings, LabelSizeConfig } from '@/lib/barcode'
+import { BarcodeLabel } from './BarcodeLabel'
 
 interface BarcodeSheetPreviewModalProps {
   isOpen: boolean
   onClose: () => void
   items: BarcodeQueueItem[]
   sizeConfig: LabelSizeConfig
+  settings: BarcodeSettings
   onPrint: () => void
 }
 
@@ -22,10 +20,9 @@ export const BarcodeSheetPreviewModal: React.FC<BarcodeSheetPreviewModalProps> =
   onClose,
   items,
   sizeConfig,
+  settings,
   onPrint,
 }) => {
-  const containerRef = useRef<HTMLDivElement>(null)
-
   // Expand all selected queue items into individual labels based on `noOfLabels`
   const individualLabels: BarcodeQueueItem[] = []
   items
@@ -36,41 +33,6 @@ export const BarcodeSheetPreviewModal: React.FC<BarcodeSheetPreviewModalProps> =
         individualLabels.push(it)
       }
     })
-
-  // Proportional card dimensions for preview sheet (matches physical label aspect ratio)
-  const cardScale = Math.min(4.8, 195 / sizeConfig.widthMm)
-  const cardWidthPx = Math.max(130, Math.round(sizeConfig.widthMm * cardScale))
-  const cardHeightPx = Math.max(85, Math.round(sizeConfig.heightMm * cardScale))
-  const cardBarcodeHeightPx = Math.max(22, Math.round(cardHeightPx * 0.4))
-  const cardBarcodeWidth = Math.max(0.80, Math.min(1.85, Math.round(((cardWidthPx * 0.85) / 115) * 100) / 100))
-
-  useEffect(() => {
-    if (!isOpen || !containerRef.current) return
-
-    // Render SVG barcode for each label using calculated dimensions
-    const svgs = containerRef.current.querySelectorAll<SVGSVGElement>('svg.preview-barcode-svg')
-    svgs.forEach((svg) => {
-      const code = svg.getAttribute('data-barcode')
-      if (code) {
-        renderBarcodeSvg(svg, code, {
-          width: cardBarcodeWidth,
-          height: cardBarcodeHeightPx,
-          fontSize: Math.max(7, Math.round(cardHeightPx * 0.08)),
-          displayValue: false,
-          margin: 0,
-        })
-      }
-    })
-  }, [
-    isOpen,
-    individualLabels.length,
-    sizeConfig.id,
-    sizeConfig.widthMm,
-    sizeConfig.heightMm,
-    cardBarcodeHeightPx,
-    cardBarcodeWidth,
-    cardHeightPx,
-  ])
 
   // Lock body scrolling and close on Escape
   useEffect(() => {
@@ -125,7 +87,6 @@ export const BarcodeSheetPreviewModal: React.FC<BarcodeSheetPreviewModalProps> =
 
         {/* Preview Sheet Body */}
         <div
-          ref={containerRef}
           className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 sm:p-8 bg-[#F7FAFF] flex justify-center" style={{ backgroundImage: 'radial-gradient(rgba(30,136,229,0.16) 1px, transparent 1px)', backgroundSize: '14px 14px' }}
         >
           <div className="flex flex-wrap items-start justify-center gap-5 w-full content-start">
@@ -134,64 +95,7 @@ export const BarcodeSheetPreviewModal: React.FC<BarcodeSheetPreviewModalProps> =
                 <span className="mb-2 rounded-full border border-[#64B5F6]/40 bg-white px-2.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-[#0A3780]">
                   Page {idx + 1}
                 </span>
-                {(() => {
-                  // Fit everything inside the label: text lines first, the barcode gets the height left.
-                  const fs = (k: number, min: number) => Math.max(min, Math.round(cardHeightPx * k))
-                  type L = { key: string; text: string; size: number; cls: string }
-                  const top: L[] = label.header
-                    ? [{ key: 'h', text: label.header, size: fs(0.075, 8), cls: 'font-black uppercase tracking-[0.06em] text-black' }]
-                    : []
-                  const codeLine: L = { key: 'c', text: label.barcodeValue, size: fs(0.068, 7), cls: 'font-semibold tracking-[0.18em] text-black/80' }
-                  const below: L[] = []
-                  if (label.line1) below.push({ key: 'l1', text: label.line1, size: fs(0.075, 7.5), cls: 'font-bold text-black' })
-                  if (label.line2) below.push({ key: 'l2', text: label.line2, size: fs(0.066, 7), cls: 'font-semibold text-black/70' })
-                  if (label.line3) below.push({ key: 'l3', text: label.line3, size: fs(0.08, 8), cls: 'font-black text-black' })
-                  if (label.line4) below.push({ key: 'l4', text: label.line4, size: fs(0.062, 6.5), cls: 'font-medium text-black/65' })
-                  const lineH = (l: L) => Math.ceil(l.size * 1.2)
-                  const padY = Math.max(6, Math.round(cardHeightPx * 0.06))
-                  const padX = Math.max(8, Math.round(cardWidthPx * 0.05))
-                  const gap = Math.max(1, Math.round(cardHeightPx * 0.012))
-                  const textH = [...top, codeLine, ...below].reduce((a, l) => a + lineH(l), 0)
-                  const barH = Math.max(18, cardHeightPx - padY * 2 - textH - gap * (top.length + below.length + 1) - 4)
-                  const renderLine = (l: L) => (
-                    <span
-                      className={`block w-full truncate text-center ${l.cls}`}
-                      style={{ fontSize: `${l.size}px`, lineHeight: `${lineH(l)}px`, height: `${lineH(l)}px` }}
-                    >
-                      {l.text}
-                    </span>
-                  )
-                  return (
-                    <div
-                      className="bg-white rounded-lg border border-black/10 shadow-[0_12px_30px_-12px_rgba(21,101,192,0.45)] flex flex-col items-center justify-center overflow-hidden"
-                      style={{
-                        width: `${cardWidthPx}px`,
-                        height: `${cardHeightPx}px`,
-                        padding: `${padY}px ${padX}px`,
-                        gap: `${gap}px`,
-                        boxSizing: 'border-box',
-                      }}
-                    >
-                      {top.map((l) => <React.Fragment key={l.key}>{renderLine(l)}</React.Fragment>)}
-                      <div className="flex w-full flex-col items-center" style={{ marginTop: 2 }}>
-                        <div className="flex w-full items-center justify-center overflow-hidden" style={{ height: `${barH}px` }}>
-                          <svg
-                            className="preview-barcode-svg block"
-                            preserveAspectRatio="none"
-                            style={{ width: '88%', height: `${barH}px` }}
-                            data-barcode={label.barcodeValue}
-                          />
-                        </div>
-                        {renderLine(codeLine)}
-                      </div>
-                      {below.length > 0 && (
-                        <div className="flex w-full flex-col items-center" style={{ gap: `${gap}px`, marginTop: 2 }}>
-                          {below.map((l) => <React.Fragment key={l.key}>{renderLine(l)}</React.Fragment>)}
-                        </div>
-                      )}
-                    </div>
-                  )
-                })()}
+                <BarcodeLabel item={label} size={sizeConfig} settings={settings} maxWidth={230} maxHeight={170} />
               </div>
           ))}
           </div>

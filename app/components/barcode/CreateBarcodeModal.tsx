@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect, useRef, useCallback } from 'react'
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import {
   X,
@@ -17,6 +17,7 @@ import {
   Type,
   ListChecks,
   Minus,
+  Loader2,
 } from 'lucide-react'
 import {
   type BarcodeQueueItem,
@@ -24,34 +25,27 @@ import {
   type LabelSizeConfig,
   getStoredBarcodeSettings,
   getAllLabelSizes,
-  renderBarcodeSvg,
-  generateBarcodeSvgString,
   generateItemCode,
 } from '@/lib/barcode'
+import {
+  LABEL_CSS,
+  LABEL_SELLING_TYPES,
+  labelHtml,
+  labelMoney,
+  sellingPriceLines,
+  type LabelSellingType,
+} from '@/lib/barcodeLabel'
 import { BRAND_EN } from '@/lib/brand'
-import { assignBarcodes } from '@/app/pos/barcodeActions'
+import { assignBarcodes, fetchBarcodeProducts, type BarcodeProduct, type BarcodeProductList } from '@/app/pos/barcodeActions'
+import { BarcodeLabel } from './BarcodeLabel'
 import { BarcodeSettingsDrawer } from './BarcodeSettingsDrawer'
 import { BarcodeSheetPreviewModal } from './BarcodeSheetPreviewModal'
 
-export interface ProductOption {
-  id: string
-  name: string
-  price: number
-  cost_price?: number
-  barcode?: string
-  stock_quantity?: number
-  category?: string
-  /** For one size / colour: the product it belongs to, and which variant. `id` is then "productId::variantId". */
-  productId?: string
-  productName?: string
-  variantId?: string
-  variantName?: string
-}
+type ProductOption = BarcodeProduct
 
 export interface CreateBarcodeModalProps {
   isOpen: boolean
   onClose: () => void
-  products: ProductOption[]
   preselectedProductId?: string
   /** Opened from an inventory row: reuse the product's existing barcode and default the label count to its stock. */
   reprintStock?: boolean
@@ -63,7 +57,6 @@ export interface CreateBarcodeModalProps {
 export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
   isOpen,
   onClose,
-  products,
   preselectedProductId,
   reprintStock = false,
   onSuccess,
@@ -100,6 +93,21 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
     }
   }, [isOpen])
 
+  // Packaged products straight from the inventory tables, read each time the generator opens.
+  const [list, setList] = useState<BarcodeProductList | null>(null)
+  const loadProducts = useCallback(async () => {
+    const res = await fetchBarcodeProducts().catch(
+      (): BarcodeProductList => ({ products: [], loose: [], unsaved: [], error: 'The products could not be loaded. Check the connection and try again.' })
+    )
+    setList(res)
+  }, [])
+  useEffect(() => {
+    // Loads once on open; the state is set after the server answers.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadProducts()
+  }, [loadProducts])
+  const products = useMemo(() => list?.products ?? [], [list])
+
   // Current Form State (Left Column)
   const [selectedProduct, setSelectedProduct] = useState<ProductOption | null>(null)
   const [productSearch, setProductSearch] = useState('')
@@ -110,8 +118,16 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
   const [header, setHeader] = useState(BRAND_EN)
   const [line1, setLine1] = useState('')
   const [line2, setLine2] = useState('')
-  const [line3, setLine3] = useState('Discount: 0%')
-  const [line4, setLine4] = useState('')
+  // What the person typed in Line 3 / Line 4. A line the Selling Type fills in is shown instead of it,
+  // and the typed text comes back when the line is free again.
+  const [ownLine3, setOwnLine3] = useState('')
+  const [ownLine4, setOwnLine4] = useState('')
+  const [sellingType, setSellingType] = useState<LabelSellingType>('RETAIL')
+  const priceLines = selectedProduct
+    ? sellingPriceLines(sellingType, { retail: selectedProduct.price, wholesale: selectedProduct.wholesalePrice })
+    : {}
+  const line3 = priceLines.line3 ?? ownLine3
+  const line4 = priceLines.line4 ?? ownLine4
 
   // Queue of items to generate (Bottom Table)
   const [queue, setQueue] = useState<BarcodeQueueItem[]>([])
@@ -125,16 +141,11 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
   const [generating, setGenerating] = useState(false)
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
 
-  // Preview SVG Ref
-  const previewSvgRef = useRef<SVGSVGElement>(null)
   const dropdownRef = useRef<HTMLDivElement>(null)
 
   const allSizes = getAllLabelSizes()
   const currentSizeConfig: LabelSizeConfig =
     allSizes.find((s) => s.id === settings.selectedSizeId) || allSizes[0]
-
-  const isSmall = currentSizeConfig.heightMm <= 25
-  const isLarge = currentSizeConfig.heightMm >= 40
 
   const selectProductItem = useCallback((prod: ProductOption) => {
     setSelectedProduct(prod)
@@ -151,8 +162,9 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
       setHeader(queued.header)
       setLine1(queued.line1)
       setLine2(queued.line2)
-      setLine3(queued.line3)
-      setLine4(queued.line4)
+      setSellingType(queued.sellingType ?? '')
+      setOwnLine3(queued.ownLine3 ?? queued.line3)
+      setOwnLine4(queued.ownLine4 ?? queued.line4)
       return
     }
 
@@ -162,7 +174,11 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
     setNoOfLabels('1')
     setLine1(prod.name)
     setLine2(prod.category || '')
-    setLine3(settings.showDiscount ? 'Discount: 0%' : `Price: ₹${prod.price}`)
+    if (settings.showDiscount) {
+      // "Show discount instead of price" is on in the label settings: Line 3 stays free text.
+      setSellingType('')
+      setOwnLine3((cur) => cur || 'Discount: 0%')
+    }
   }, [settings.showDiscount])
 
   // Initialize with preselected product if passed
@@ -172,6 +188,8 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
     const found = products.find((p) => p.id === preselectedProductId)
     if (found) {
       preselectDoneRef.current = preselectedProductId
+      // Once per opening, when the list has arrived.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       selectProductItem(found)
       if (reprintStock) setNoOfLabels(String(Math.max(1, Number(found.stock_quantity ?? 0))))
     }
@@ -187,42 +205,6 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
     document.addEventListener('mousedown', handleClickOutside)
     return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [])
-
-  // Update live preview SVG with dynamic dimension calculations
-  useEffect(() => {
-    const codeToRender = (itemCode && itemCode.trim()) || 'BB0000000'
-
-    // Proportional preview dimensions: fit comfortably within preview box
-    const previewScale = Math.min(230 / currentSizeConfig.widthMm, 150 / currentSizeConfig.heightMm)
-    const previewWidth = Math.round(currentSizeConfig.widthMm * previewScale)
-    const previewHeight = Math.round(currentSizeConfig.heightMm * previewScale)
-    const previewBarcodeHeight = Math.max(24, Math.round(previewHeight * 0.4))
-    const codeLength = codeToRender.length
-    const previewBarcodeWidth = Math.max(
-      0.82,
-      Math.min(1.85, Math.round(((previewWidth * 0.76) / ((codeLength + 2) * 11 + 2)) * 100) / 100)
-    )
-
-    if (previewSvgRef.current) {
-      renderBarcodeSvg(previewSvgRef.current, codeToRender, {
-        width: previewBarcodeWidth,
-        height: previewBarcodeHeight,
-        fontSize: Math.max(7, Math.round(previewHeight * 0.08)),
-        displayValue: false,
-        margin: 0,
-      })
-    }
-  }, [
-    itemCode,
-    header,
-    line1,
-    line2,
-    line3,
-    line4,
-    currentSizeConfig.id,
-    currentSizeConfig.widthMm,
-    currentSizeConfig.heightMm,
-  ])
 
   // Determine if currently selected item / variant already has a barcode assigned
   const assignedBarcode =
@@ -264,6 +246,11 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
       return
     }
 
+    if (priceLines.problem) {
+      setStatusMessage({ type: 'error', text: `${selectedProduct.name}: ${priceLines.problem}` })
+      return
+    }
+
     const parsedLabels = parseInt(noOfLabels.trim(), 10)
     const finalLabels = !isNaN(parsedLabels) && parsedLabels > 0 ? parsedLabels : 1
 
@@ -285,6 +272,9 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
       line2: line2.trim(),
       line3: line3.trim(),
       line4: line4.trim(),
+      sellingType,
+      ownLine3,
+      ownLine4,
       selected: true,
     }
 
@@ -346,6 +336,7 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
       })
 
       onSuccess?.()
+      void loadProducts()
       setShowSheetPreviewModal(true)
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to receive stock with barcodes'
@@ -355,11 +346,21 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
     }
   }
 
-  // Filter products for searchable dropdown
-  const filteredProducts = products.filter((p) =>
-    p.name.toLowerCase().includes(productSearch.toLowerCase()) ||
-    (p.barcode && p.barcode.toLowerCase().includes(productSearch.toLowerCase()))
-  )
+  // Search by product name (each word on its own, so "rice 1kg" finds "Ponni Rice – 1 kg Packet"), size,
+  // category or barcode. Right after picking a product its name is in the box: show the whole list again.
+  const squash = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '')
+  const searchWords =
+    selectedProduct && productSearch === selectedProduct.name
+      ? []
+      : productSearch.toLowerCase().split(/[^\p{L}\p{M}\p{N}.]+/u).filter(Boolean)
+  const matchesSearch = (text: string) => {
+    const hay = squash(text)
+    return searchWords.every((w) => hay.includes(squash(w)))
+  }
+  const filteredProducts = products.filter((p) => matchesSearch(`${p.name} ${p.category || ''} ${p.barcode || ''}`))
+  const looseMatches = searchWords.length ? (list?.loose ?? []).filter(matchesSearch) : list?.loose ?? []
+  const unsavedMatches = searchWords.length ? (list?.unsaved ?? []).filter(matchesSearch) : list?.unsaved ?? []
+  const shortNames = (names: string[]) => `${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`
 
   const printQueueDirectly = () => {
     const selectedItems = queue.filter((it) => it.selected)
@@ -384,61 +385,12 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
       }
 
     const isThermal = settings.printerType === 'label'
-    const isSmall = currentSizeConfig.heightMm <= 25
-    const isLarge = currentSizeConfig.heightMm >= 40
-
-    // Proportional barcode sizing preventing detail overlaps
-    const barcodeHeightPx = Math.max(16, Math.round(currentSizeConfig.heightMm * 0.32 * 3.7795))
-    const printableWidthPx = Math.max(30, (currentSizeConfig.widthMm - 4) * 3.7795)
-    const barcodeBarWidth = Math.max(0.80, Math.min(1.70, Math.round((printableWidthPx / 120) * 100) / 100))
-    const barcodeFontSize = Math.max(6, Math.min(9.5, Math.round(currentSizeConfig.heightMm * 0.20 * 10) / 10))
-
-    const headerFontSize = isSmall ? '7pt' : isLarge ? '10.5pt' : '8.5pt'
-    const titleFontSize = isSmall ? '6pt' : isLarge ? '9pt' : '7.5pt'
-    const tagFontSize = isSmall ? '5.5pt' : isLarge ? '8.5pt' : '7pt'
-    const priceFontSize = isSmall ? '8pt' : isLarge ? '12pt' : '9.5pt'
-    const stickerPadding = isSmall ? '0.6mm 1.2mm' : '1.0mm 1.6mm'
-
-    const esc = (t: string) =>
-      t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-
     // Generate individual sticker cards HTML with pre-rendered SVGs
     const allStickers: string[] = []
     selectedItems.forEach((item) => {
-      const count = Math.max(1, item.noOfLabels)
-      const fullTitle = `${item.productName}${item.variantName ? ` (${item.variantName})` : ''}`
-      const svgMarkup = generateBarcodeSvgString(item.barcodeValue, {
-        width: barcodeBarWidth,
-        height: barcodeHeightPx,
-        fontSize: barcodeFontSize,
-        font: 'Arial, sans-serif',
-        margin: 0,
-        textMargin: 1.5,
-        displayValue: true,
-      })
-      for (let i = 0; i < count; i++) {
-        // Print exactly what is in the queue row's boxes (header, line 1-4), as edited.
-        const header = esc(item.header.trim() || BRAND_EN)
-        const title = esc(item.line1.trim() || fullTitle)
-        const tag = esc(item.line2.trim())
-        const price = esc(item.line3.trim() || `₹${item.price}`)
-        const extra = esc(item.line4.trim())
-        const showFooter = Boolean(tag) || settings.showSalePrice
-        allStickers.push(`
-          <div class="label-sticker">
-            ${settings.showCompanyName ? `<div class="header">${header}</div>` : ''}
-            ${settings.showItemName ? `<div class="prod-title">${title}</div>` : ''}
-            <div class="barcode-box">
-              ${svgMarkup}
-            </div>
-            ${showFooter ? `<div class="footer${tag && settings.showSalePrice ? '' : ' single'}">
-              ${tag ? `<span class="tag">${tag}</span>` : ''}
-              ${settings.showSalePrice ? `<span class="price">${price}</span>` : ''}
-            </div>` : ''}
-            ${extra ? `<div class="extra">${extra}</div>` : ''}
-          </div>
-        `)
-      }
+      // Exactly the label shown in the previews: same HTML, same styles.
+      const sticker = labelHtml(item, currentSizeConfig, settings)
+      for (let i = 0; i < Math.max(1, item.noOfLabels); i++) allStickers.push(sticker)
     })
 
     let bodyContent = ''
@@ -515,105 +467,8 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
             .sticker-row + .sticker-row {
               ${isThermal ? 'break-before: page !important; page-break-before: always !important;' : ''}
             }
-            .label-sticker {
-              width: ${currentSizeConfig.widthMm}mm !important;
-              height: ${currentSizeConfig.heightMm}mm !important;
-              max-width: ${currentSizeConfig.widthMm}mm !important;
-              max-height: ${currentSizeConfig.heightMm}mm !important;
-              box-sizing: border-box;
-              padding: ${stickerPadding};
-              display: flex;
-              flex-direction: column;
-              justify-content: space-between;
-              align-items: center;
-              text-align: center;
-              overflow: hidden;
-              flex-shrink: 0;
-              break-inside: avoid !important;
-              page-break-inside: avoid !important;
-              background: #fff;
-              ${!isThermal ? 'border: 0.2mm dashed #bbb;' : ''}
-            }
-            .header {
-              font-size: ${headerFontSize};
-              font-weight: 900;
-              letter-spacing: 0.3px;
-              text-transform: uppercase;
-              line-height: 1.1;
-              color: #000;
-              flex-shrink: 0;
-            }
-            .prod-title {
-              font-size: ${titleFontSize};
-              font-weight: 700;
-              white-space: nowrap;
-              overflow: hidden;
-              text-overflow: ellipsis;
-              max-width: 98%;
-              margin-top: 0.3mm;
-              color: #111;
-              line-height: 1.1;
-            }
-            .barcode-box {
-              width: 100%;
-              flex: 1;
-              min-height: 0;
-              display: flex;
-              justify-content: center;
-              align-items: center;
-              margin: 0.4mm 0;
-              overflow: hidden;
-            }
-            .barcode-box svg {
-              display: block;
-              margin: 0 auto;
-              max-width: 98%;
-              max-height: 100%;
-              width: auto;
-              height: auto;
-            }
-            .footer {
-              width: 100%;
-              display: flex;
-              justify-content: space-between;
-              align-items: center;
-              border-top: 0.6pt solid #000;
-              padding-top: 0.5mm;
-              line-height: 1;
-              flex-shrink: 0;
-            }
-            .footer.single {
-              justify-content: center;
-            }
-            .extra {
-              font-size: ${tagFontSize};
-              font-weight: 600;
-              color: #444;
-              line-height: 1.1;
-              margin-top: 0.3mm;
-              white-space: nowrap;
-              overflow: hidden;
-              text-overflow: ellipsis;
-              max-width: 98%;
-              flex-shrink: 0;
-            }
-            .tag {
-              font-size: ${tagFontSize};
-              font-weight: 700;
-              color: #444;
-              min-width: 0;
-              white-space: nowrap;
-              overflow: hidden;
-              text-overflow: ellipsis;
-              margin-right: 1mm;
-            }
-            .price {
-              font-size: ${priceFontSize};
-              font-weight: 900;
-              white-space: nowrap;
-              flex-shrink: 0;
-              color: #000;
-            }
+            ${LABEL_CSS}
+            ${!isThermal ? '.label-sticker { border: 0.2mm dashed #bbb; }' : ''}
           </style>
         </head>
         <body data-gramm="false">
@@ -736,68 +591,26 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
                   </div>
 
                   <div
-                    className="relative flex min-h-[230px] flex-col items-center justify-center rounded-2xl border border-[#64B5F6]/40 bg-white p-4"
+                    className="relative flex min-h-[230px] flex-col items-center justify-center rounded-2xl border border-[#64B5F6]/40 bg-white p-3"
                     style={{ backgroundImage: 'radial-gradient(rgba(30,136,229,0.18) 1px, transparent 1px)', backgroundSize: '14px 14px' }}
                   >
-                    {(() => {
-                      const previewScale = Math.min(230 / currentSizeConfig.widthMm, 150 / currentSizeConfig.heightMm)
-                      const previewWidthPx = Math.max(140, Math.round(currentSizeConfig.widthMm * previewScale))
-                      const previewHeightPx = Math.max(90, Math.round(currentSizeConfig.heightMm * previewScale))
-                      // Fit everything inside the label: text lines first, the barcode gets the height left.
-                      const padY = Math.max(6, Math.round(previewHeightPx * 0.06))
-                      const padX = Math.max(8, Math.round(previewWidthPx * 0.05))
-                      const fs = (k: number, min: number) => Math.max(min, Math.round(previewHeightPx * k))
-                      const lines: { key: string; text: string; size: number; cls: string }[] = []
-                      if (settings.showCompanyName)
-                        lines.push({ key: 'h', text: header || BRAND_EN, size: fs(0.075, 8), cls: 'font-black uppercase tracking-[0.06em] text-black' })
-                      const codeLine = { key: 'c', text: itemCode || 'BB0000000', size: fs(0.068, 7), cls: 'font-semibold tracking-[0.18em] text-black/80' }
-                      const below: { key: string; text: string; size: number; cls: string }[] = []
-                      if (settings.showItemName)
-                        below.push({ key: 'n', text: line1 || selectedProduct?.name || 'Item Name', size: fs(0.075, 7.5), cls: 'font-bold text-black' })
-                      if (line2) below.push({ key: 'l2', text: line2, size: fs(0.066, 7), cls: 'font-semibold text-black/70' })
-                      if (settings.showSalePrice)
-                        below.push({ key: 'p', text: line3 || (settings.showDiscount ? 'Discount: 0%' : 'Price: ₹0'), size: fs(0.08, 8), cls: 'font-black text-black' })
-                      if (line4) below.push({ key: 'l4', text: line4, size: fs(0.062, 6.5), cls: 'font-medium text-black/65' })
-                      const lineH = (l: { size: number }) => Math.ceil(l.size * 1.2)
-                      const gap = Math.max(1, Math.round(previewHeightPx * 0.012))
-                      const textH = [...lines, codeLine, ...below].reduce((a, l) => a + lineH(l), 0)
-                      const gapsH = gap * (lines.length + below.length + 1) + 4
-                      const barH = Math.max(18, previewHeightPx - padY * 2 - textH - gapsH)
-                      const renderLine = (l: { key: string; text: string; size: number; cls: string }) => (
-                        <span
-                          className={`block w-full truncate text-center ${l.cls}`}
-                          style={{ fontSize: `${l.size}px`, lineHeight: `${lineH(l)}px`, height: `${lineH(l)}px` }}
-                        >
-                          {l.text}
-                        </span>
-                      )
-
-                      return (
-                        <div
-                          className="bg-white border border-black/10 rounded-lg shadow-[0_12px_30px_-12px_rgba(21,101,192,0.45)] flex flex-col items-center justify-center overflow-hidden"
-                          style={{
-                            width: `${previewWidthPx}px`,
-                            height: `${previewHeightPx}px`,
-                            padding: `${padY}px ${padX}px`,
-                            gap: `${gap}px`,
-                            boxSizing: 'border-box',
-                          }}
-                        >
-                          {lines.map((l) => <React.Fragment key={l.key}>{renderLine(l)}</React.Fragment>)}
-
-                          <div className="flex w-full flex-col items-center" style={{ marginTop: 2 }}>
-                            <div className="flex w-full items-center justify-center overflow-hidden" style={{ height: `${barH}px` }}>
-                              <svg ref={previewSvgRef} className="block" preserveAspectRatio="none" style={{ width: '88%', height: `${barH}px` }} />
-                            </div>
-                            {renderLine(codeLine)}
-                          </div>
-
-                          <div className="flex w-full flex-col items-center" style={{ gap: `${gap}px`, marginTop: 2 }}>
-                            {below.map((l) => <React.Fragment key={l.key}>{renderLine(l)}</React.Fragment>)}
-                          </div>
-                        </div>
-                      )
-                    })()}
+                    <BarcodeLabel
+                      item={{
+                        productName: selectedProduct?.productName || 'Item name',
+                        variantName: selectedProduct?.variantName,
+                        barcodeValue: itemCode || 'BB0000000',
+                        price: priceLines.problem ? 0 : selectedProduct?.price || 0,
+                        header,
+                        line1: line1 || (selectedProduct ? '' : 'Item name'),
+                        line2,
+                        line3: line3 || (selectedProduct ? '' : 'Retail: ₹0'),
+                        line4,
+                      }}
+                      size={currentSizeConfig}
+                      settings={settings}
+                      maxWidth={272}
+                      maxHeight={210}
+                    />
                     <p className="mt-3 text-center text-[10px] font-semibold text-black/65">
                       {settings.printerType === 'label'
                         ? `Thermal roll · ${(currentSizeConfig.labelsPerRow || 1) > 1 ? `${currentSizeConfig.labelsPerRow} labels per row` : '1 label per row'}`
@@ -878,6 +691,10 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
                           type="text"
                           placeholder="Enter / Select Item Name"
                           value={productSearch}
+                          onFocus={(e) => {
+                            setDropdownOpen(true)
+                            e.target.select()
+                          }}
                           onChange={(e) => {
                             setProductSearch(e.target.value)
                             setDropdownOpen(true)
@@ -893,8 +710,27 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
                           {/* Product Items List */}
                           <div className="max-h-60 overflow-y-auto divide-y divide-gray-100">
                             {filteredProducts.length === 0 ? (
-                              <div className="p-4 text-xs text-gray-500 text-center font-medium">
-                                No matching products found.
+                              <div className="p-4 text-center text-xs font-semibold text-black/75">
+                                {list === null ? (
+                                  <span className="inline-flex items-center gap-2"><Loader2 size={14} className="animate-spin text-[#0D47A1]" /> Loading packaged products…</span>
+                                ) : list.error ? (
+                                  <>
+                                    <p className="font-bold text-[#B91C1C]">{list.error}</p>
+                                    <button type="button" onClick={() => { setList(null); void loadProducts() }} className="mt-2 rounded-lg border border-[#0D47A1] px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-[#0D47A1] cursor-pointer">Try again</button>
+                                  </>
+                                ) : (
+                                  <>
+                                    <p className="font-black text-black">
+                                      {searchWords.length ? `No packaged product matches "${productSearch.trim()}".` : 'No packaged products in Inventory yet.'}
+                                    </p>
+                                    {looseMatches.length > 0 && (
+                                      <p className="mt-1">Sold loose, so no barcode: {shortNames(looseMatches)}. To print a label, add a package size in Edit product.</p>
+                                    )}
+                                    {unsavedMatches.length > 0 && (
+                                      <p className="mt-1">No selling type saved yet: {shortNames(unsavedMatches)}. Open Edit product, choose Packaged and save.</p>
+                                    )}
+                                  </>
+                                )}
                               </div>
                             ) : (
                               filteredProducts.map((p) => {
@@ -926,6 +762,7 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
                                     </div>
                                     <div className="text-right shrink-0">
                                       <span className="font-semibold text-gray-900">₹{p.price}</span>
+                                      {p.wholesalePrice ? <span className="block text-[10px] font-semibold text-[#4527A0]">Wholesale ₹{p.wholesalePrice}</span> : null}
                                       <span className="block text-[10px] text-gray-500 font-semibold">
                                         Stock: {p.stock_quantity ?? 0}
                                       </span>
@@ -963,6 +800,43 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
                       </div>
                     </div>
                   </div>
+                  {selectedProduct && (
+                    <div className="mt-3 grid grid-cols-1 items-start gap-3 sm:grid-cols-2">
+                      <div>
+                        <span id="barcode-selling-type" className="mb-1.5 block text-[9px] font-black uppercase tracking-wider text-black">
+                          Selling Type <span className="text-red-500">*</span>
+                        </span>
+                        <div role="radiogroup" aria-labelledby="barcode-selling-type" className="grid h-10 grid-cols-3 gap-1 rounded-xl border border-black/10 bg-white p-1">
+                          {LABEL_SELLING_TYPES.map(([key, label]) => (
+                            <button
+                              key={key}
+                              type="button"
+                              role="radio"
+                              aria-checked={sellingType === key}
+                              onClick={() => setSellingType(key)}
+                              className={`rounded-lg text-[10px] font-black uppercase tracking-wider transition-colors cursor-pointer ${
+                                sellingType === key ? 'bg-[#0D47A1] text-white' : 'text-black hover:bg-[#EAF3FF]'
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div>
+                        <span className="mb-1.5 block text-[9px] font-black uppercase tracking-wider text-black">Saved Prices</span>
+                        <div className="flex h-10 items-center gap-4 rounded-xl border border-black/5 bg-[#F7FAFF] px-3 text-xs font-bold text-black">
+                          <span>Retail: {selectedProduct.price > 0 ? labelMoney(selectedProduct.price) : 'not set'}</span>
+                          <span>Wholesale: {selectedProduct.wholesalePrice ? labelMoney(selectedProduct.wholesalePrice) : 'not set'}</span>
+                        </div>
+                      </div>
+                      {priceLines.problem && (
+                        <p role="alert" className="flex items-start gap-1.5 text-[11px] font-bold text-[#B91C1C] sm:col-span-2">
+                          <AlertCircle size={14} className="mt-px shrink-0" /> {priceLines.problem}
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </section>
 
                 {/* LABEL TEXT */}
@@ -1000,15 +874,50 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
                     {([
                       ['line1', 'Line 1', line1, setLine1],
                       ['line2', 'Line 2', line2, setLine2],
-                      ['line3', 'Line 3', line3, setLine3],
-                      ['line4', 'Line 4', line4, setLine4],
-                    ] as const).map(([id, label, value, setter]) => (
+                      ['line3', 'Line 3', line3, setOwnLine3],
+                      ['line4', 'Line 4', line4, setOwnLine4],
+                    ] as const).map(([id, label, value, setter]) => {
+                      // Filled in by the Selling Type: shown locked, with where it comes from.
+                      const auto =
+                        id === 'line3' && priceLines.line3 !== undefined
+                          ? sellingType === 'WHOLESALE' ? 'Wholesale price' : 'Retail price'
+                          : id === 'line4' && priceLines.line4 !== undefined
+                            ? 'Wholesale price'
+                            : ''
+                      return (
                       <div key={id}>
-                        <label htmlFor={`barcode-${id}`} className="block text-[9px] font-black uppercase tracking-wider text-black mb-1.5">{label}</label>
-                        <input id={`barcode-${id}`} name={id} type="text" placeholder={`Enter ${label}`} value={value} onChange={(e) => setter(e.target.value)} className="w-full h-10 px-3 rounded-xl border border-black/10 bg-white text-xs font-semibold text-black outline-none focus:border-[#64B5F6] focus:ring-2 focus:ring-[#64B5F6]/20" />
+                        <div className="mb-1.5 flex items-center justify-between gap-2">
+                          <label htmlFor={`barcode-${id}`} className="block text-[9px] font-black uppercase tracking-wider text-black">{label}</label>
+                          {auto && <span className="rounded bg-[#EAF3FF] px-1.5 py-px text-[9px] font-black text-[#0A3780]">From Selling Type · {auto}</span>}
+                        </div>
+                        <input
+                          id={`barcode-${id}`}
+                          name={id}
+                          type="text"
+                          placeholder={auto ? `${auto} not set` : `Enter ${label}`}
+                          value={value}
+                          readOnly={Boolean(auto)}
+                          title={auto ? 'Filled in by the Selling Type' : undefined}
+                          onChange={(e) => setter(e.target.value)}
+                          className={`w-full h-10 px-3 rounded-xl border text-xs font-semibold text-black outline-none focus:border-[#64B5F6] focus:ring-2 focus:ring-[#64B5F6]/20 ${auto ? 'border-[#64B5F6]/40 bg-[#F7FAFF]' : 'border-black/10 bg-white'}`}
+                        />
                       </div>
-                    ))}
+                      )
+                    })}
                   </div>
+                  <p className="mt-2 text-[10px] font-semibold text-black/65">
+                    {!selectedProduct || !sellingType
+                      ? 'Pick a product and a Selling Type to print its saved price on the label.'
+                      : sellingType === 'BOTH'
+                        ? 'Lines 3 and 4 hold the two prices. Your own Line 3 and Line 4 text is kept and comes back when a line is free.'
+                        : 'Line 3 holds the price. Line 4 stays free for your own text.'}
+                    {sellingType && (
+                      <button type="button" onClick={() => setSellingType('')} className="ml-1.5 font-black text-[#0D47A1] underline underline-offset-2 cursor-pointer">
+                        Type Line 3 myself
+                      </button>
+                    )}
+                    {!settings.showSalePrice && ' Sale Price is switched off in Barcode Settings, so Line 3 is not printed.'}
+                  </p>
                 </section>
 
                 {/* PRINT QUEUE */}
@@ -1171,6 +1080,7 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
           onClose={() => setShowSheetPreviewModal(false)}
           items={queue}
           sizeConfig={currentSizeConfig}
+          settings={settings}
           onPrint={printQueueDirectly}
         />
       )}

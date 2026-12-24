@@ -64,6 +64,8 @@ export type Quotation = {
   converted_at?: string | null;
   created_at?: string;
   updated_at?: string;
+  /** Login role that made the quotation (list only; never part of the shared customer page). */
+  created_by?: string | null;
   items: QuotationLine[];
 };
 

@@ -7,7 +7,7 @@ import { PERIOD_OPTIONS, type PeriodKey } from "@/lib/period";
 
 /**
  * The filter bar beside a page title: Period buttons, From / To dates and Export CSV.
- * One component for Advance Orders, Quotations and Order History, so they always look the same.
+ * One component for Advance Orders, Quotations, Order History and Analytics, so they always look the same.
  */
 export default function PeriodFilterBar({
   period,
@@ -15,16 +15,19 @@ export default function PeriodFilterBar({
   to,
   onChange,
   onExport,
+  align = "end",
 }: {
   period: PeriodKey;
   from: string;
   to: string;
   /** A period button clears the dates; typing a date switches to "custom". */
   onChange: (period: PeriodKey, from: string, to: string) => void;
-  onExport: () => void;
+  /** Export CSV button; left out where the page has its own export (Analytics). */
+  onExport?: () => void;
+  align?: "start" | "end";
 }) {
   return (
-    <div className="flex flex-wrap 2xl:flex-nowrap items-center gap-2 w-full xl:w-auto xl:justify-end">
+    <div className={`flex flex-wrap 2xl:flex-nowrap items-center gap-2 w-full xl:w-auto ${align === "end" ? "xl:justify-end" : ""}`}>
       <div className="flex flex-wrap 2xl:flex-nowrap items-center bg-white border border-black/10 rounded-2xl p-1.5 gap-0.5 shadow-xs max-w-full">
         <span className="text-[9px] font-black text-black uppercase tracking-wider px-2">Period:</span>
         {PERIOD_OPTIONS.map(([key, label]) => (
@@ -53,13 +56,13 @@ export default function PeriodFilterBar({
         </label>
       </div>
 
-      <button
+      {onExport && <button
         type="button"
         onClick={onExport}
         className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border-2 border-[#0D47A1] bg-white px-4 py-2.5 text-[11px] font-black uppercase tracking-wider text-[#0D47A1] hover:bg-[#0D47A1]/10 transition-colors cursor-pointer"
       >
         <Download className="w-4 h-4" /> Export CSV
-      </button>
+      </button>}
     </div>
   );
 }

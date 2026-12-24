@@ -431,28 +431,29 @@ export default function QuotationEditor({
           {/* Discount, coupon, delivery, notes + GST and totals */}
           <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[1fr_300px]">
             <div className="space-y-3">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              {/* Discount and delivery hold short amounts; the coupon gets the room its list and Apply button need. */}
+              <div className="grid grid-cols-2 items-end gap-3 sm:grid-cols-[140px_90px_minmax(0,1fr)]">
                 <div>
                   <label className={label}>Discount</label>
                   <div className="flex gap-1.5">
-                    <select className={`${box} w-16 cursor-pointer px-2`} value={form.discount_type} onChange={(e) => set("discount_type", e.target.value as "FIXED" | "PERCENT")} aria-label="Discount type">
+                    <select className={`${box.replace("h-10", "h-9")} w-16 cursor-pointer px-2`} value={form.discount_type} onChange={(e) => set("discount_type", e.target.value as "FIXED" | "PERCENT")} aria-label="Discount type">
                       <option value="FIXED">₹</option>
                       <option value="PERCENT">%</option>
                     </select>
-                    <input className={`${box} text-right`} type="number" min="0" step="any" value={form.discount_value || ""} placeholder="0"
+                    <input className={`${box.replace("h-10", "h-9")} text-right`} type="number" min="0" step="any" value={form.discount_value || ""} placeholder="0"
                       onWheel={(e) => e.currentTarget.blur()} onChange={(e) => set("discount_value", Math.max(0, Number(e.target.value) || 0))} aria-label="Discount" />
                   </div>
                 </div>
                 <div>
-                  <label className={label} htmlFor="quote-delivery">Delivery charges (₹)</label>
-                  <input id="quote-delivery" className={`${box} text-right`} type="number" min="0" step="any" value={form.delivery_charge || ""} placeholder="0"
+                  <label className={label} htmlFor="quote-delivery">Delivery (₹)</label>
+                  <input id="quote-delivery" className={`${box.replace("h-10", "h-9")} text-right`} type="number" min="0" step="any" value={form.delivery_charge || ""} placeholder="0"
                     onWheel={(e) => e.currentTarget.blur()} onChange={(e) => set("delivery_charge", Math.max(0, Number(e.target.value) || 0))} />
                 </div>
-                <div>
+                <div className="col-span-2 min-w-0 sm:col-span-1">
                   {/* Coupon: carried over from Billing, can be changed or removed here. Never counted as used until invoiced. */}
                   <label className={label}>Coupon</label>
                   <CouponSelect
-                    heightClass="h-10"
+                    heightClass="h-9"
                     subtotal={totals.subtotal}
                     phone={form.phone}
                     applied={form.coupon_code ? { code: form.coupon_code, percentage: Number(form.coupon_percentage) || 0, discount: totals.couponDiscount } : null}

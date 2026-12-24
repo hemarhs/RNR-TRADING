@@ -1,6 +1,6 @@
 "use client";
 
-import { formatLineQty, lineRateSuffix } from "@/lib/inventory";
+import { formatLineQty, formatPrintQty, lineRateSuffix } from "@/lib/inventory";
 import React from "react";
 import { BRAND_EN, BRAND_LOGO, BRAND_ADDRESS, BRAND_PHONE_DISPLAY, BRAND_EMAIL, DEFAULT_INVOICE_TERMS } from "@/lib/brand";
 import { formatINR } from "@/lib/money";
@@ -242,12 +242,19 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
         qty,
         unitPrice,
         loose,
-        qtyLabel: formatLineQty(qty, item.unit, item.sell_type, item.tier_qty_base),
+        qtyLabel: formatPrintQty(qty, item.unit, item.sell_type, item.tier_qty_base),
         rateSuffix: lineRateSuffix(item.unit, item.sell_type, item.tier_qty_base),
         total: Math.round(unitPrice * qty * 100) / 100,
         taxNote: lineTaxNote(item),
       };
     });
+    // Each number column is as wide as its longest figure, so "1.5 kg" and "1,000.00" never run into each
+    // other. When little is left for the item name (narrow 58 mm roll, big amounts) it gets its own row.
+    const longest = (texts: string[], min: number) => Math.max(min, ...texts.map((t) => t.length)) + 1;
+    const qtyW = longest(lines.map((l) => l.qtyLabel), 3);
+    const rateW = longest(lines.map((l) => num(l.unitPrice)), 4);
+    const amtW = longest(lines.map((l) => num(l.total)), 6);
+    const nameOnTop = (roll === 58 ? 34 : 40) - qtyW - rateW - amtW < 11;
     // Loose lines count as one item each; weights are never added to piece counts.
     const itemCount = lines.reduce((n, l) => n + (l.loose ? 1 : l.qty), 0);
     const when = new Date(order.created_at || new Date());
@@ -325,14 +332,14 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
         <table className="w-full table-fixed border-collapse">
           <colgroup>
             <col />
-            <col className={roll === 58 ? "w-[4ch]" : "w-[5ch]"} />
-            <col className={roll === 58 ? "w-[8ch]" : "w-[10ch]"} />
-            <col className={roll === 58 ? "w-[9ch]" : "w-[11ch]"} />
+            <col style={{ width: `${qtyW}ch` }} />
+            <col style={{ width: `${rateW}ch` }} />
+            <col style={{ width: `${amtW}ch` }} />
           </colgroup>
           <thead>
             <tr className="font-black">
               <th className="text-left font-black">Item</th>
-              <th className="text-center font-black">Qty</th>
+              <th className="text-right font-black">Qty</th>
               <th className="text-right font-black">Rate</th>
               <th className="text-right font-black">Amount</th>
             </tr>
@@ -340,15 +347,25 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
           </thead>
           <tbody>
             {lines.map((l, i) => (
-              <tr key={i} className="align-top">
-                <td className="break-words pr-1 py-0.5">
-                  {l.name}
-                  {l.taxNote ? <span className="block text-[0.85em]">{l.taxNote}</span> : null}
-                </td>
-                <td className="text-center tabular-nums py-0.5">{l.qtyLabel}</td>
-                <td className="text-right tabular-nums py-0.5">{num(l.unitPrice)}{l.rateSuffix}</td>
-                <td className="text-right tabular-nums py-0.5">{num(l.total)}</td>
-              </tr>
+              <React.Fragment key={i}>
+                {nameOnTop && (
+                  <tr>
+                    <td colSpan={4} className="break-words pt-0.5">{l.name}</td>
+                  </tr>
+                )}
+                <tr className="align-top">
+                  <td className={`break-words pr-1 ${nameOnTop ? "pb-0.5" : "py-0.5"}`}>
+                    {nameOnTop ? null : l.name}
+                    {l.taxNote ? <span className="block text-[0.85em]">{l.taxNote}</span> : null}
+                  </td>
+                  <td className={`whitespace-nowrap text-right tabular-nums ${nameOnTop ? "pb-0.5" : "py-0.5"}`}>{l.qtyLabel}</td>
+                  <td className={`whitespace-nowrap text-right tabular-nums ${nameOnTop ? "pb-0.5" : "py-0.5"}`}>
+                    {num(l.unitPrice)}
+                    {l.rateSuffix ? <span className="block text-[0.85em]">{l.rateSuffix}</span> : null}
+                  </td>
+                  <td className={`whitespace-nowrap text-right tabular-nums ${nameOnTop ? "pb-0.5" : "py-0.5"}`}>{num(l.total)}</td>
+                </tr>
+              </React.Fragment>
             ))}
           </tbody>
         </table>

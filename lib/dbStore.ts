@@ -143,6 +143,42 @@ const productExtras = (p: any) => {
   };
 };
 
+/**
+ * Bills made before the login role was saved with the bill: the role recorded on their stock movement
+ * when they were sold. Advances are left out, because their stock moves when somebody receives the
+ * balance, which is not always who booked them.
+ */
+async function creatorsFromStockLog(orders: any[]): Promise<Map<string, string>> {
+  const found = new Map<string, string>();
+  const missing = orders
+    .filter((o) => {
+      const d = o.split_details && typeof o.split_details === 'object' ? o.split_details : {};
+      const fromAdvance = o.is_advance || o.order_type === 'ADVANCE' || o.reference_number || d.advance_booked_at || Number(d.advance_paid) > 0;
+      return o.invoice_no && !d.created_by && !fromAdvance;
+    })
+    .map((o) => String(o.invoice_no));
+  const read = async (nos: string[]): Promise<void> => {
+    const { data, error } = await supabase
+      .from('inventory_logs')
+      .select('reference_id, actor')
+      .eq('movement_type', 'SALE')
+      .not('actor', 'is', null)
+      .in('reference_id', nos);
+    if (error) return; // older database without the movement columns: the role stays unknown
+    // The server returns at most 1,000 rows: a full page may have left bills out, so ask in halves.
+    if ((data || []).length >= 1000 && nos.length > 1) {
+      const half = Math.ceil(nos.length / 2);
+      await Promise.all([read(nos.slice(0, half)), read(nos.slice(half))]);
+      return;
+    }
+    for (const r of data || []) found.set(String(r.reference_id), String(r.actor));
+  };
+  const chunks: string[][] = [];
+  for (let i = 0; i < missing.length; i += 150) chunks.push(missing.slice(i, i + 150));
+  await Promise.all(chunks.map(read));
+  return found;
+}
+
 /** True when the database has not had the loose / packaged migration yet. */
 const isMissingInventorySchema = (error: any): boolean => {
   const msg = String(error?.message || '');
@@ -1309,6 +1345,8 @@ export const dbStore = {
             return String(o.status || '').toUpperCase() === 'COMPLETED'; // Completed advance order
           });
 
+          const oldCreators = await creatorsFromStockLog(visibleOrders);
+
           return visibleOrders.map((o: any) => {
             let items: any[] = [];
             if (Array.isArray(o.items)) {
@@ -1334,16 +1372,18 @@ export const dbStore = {
             const discount = Number(o.discount_amount ?? o.manual_discount_amount ?? 0);
             const total = Number(o.total || o.grand_total || 0);
             const rawSubtotal = Number(o.subtotal || (mappedItems.reduce((sum, it) => sum + (it.snapshot_price * it.quantity), 0)) || total);
+            // Very old bills saved no GST amount: what the total has over the items, delivery aside, was GST.
+            const overItems = Math.round((total - rawSubtotal - Number(o.delivery_charge || o.delivery_fee || 0)) * 100) / 100;
             const isGst = Boolean(
               Number(o.total_gst || o.gst_amount || 0) > 0 ||
               o.is_gst ||
               o.gst_enabled ||
-              (o.gst_enabled == null && o.is_gst == null && total > 0 && rawSubtotal > 0 && total > rawSubtotal)
+              (o.gst_enabled == null && o.is_gst == null && total > 0 && rawSubtotal > 0 && overItems > 0)
             );
             const gstAmount = Number(
               o.total_gst ||
               o.gst_amount ||
-              (isGst && total > rawSubtotal ? total - rawSubtotal : 0)
+              (isGst && overItems > 0 ? overItems : 0)
             );
             const subtotal = rawSubtotal > 0 && (rawSubtotal !== total || gstAmount === 0)
               ? rawSubtotal
@@ -1381,13 +1421,15 @@ export const dbStore = {
               split_cash: Number(metaToOrderFields(o).fields.split_cash) || 0,
               split_gpay: Number(metaToOrderFields(o).fields.split_gpay) || 0,
               ...metaToOrderFields(o).fields,
+              created_by: metaToOrderFields(o).fields.created_by || oldCreators.get(String(o.invoice_no)) || null,
               payment_mode: (String(o.payment_mode || o.payment_method || 'CASH').toUpperCase()) as PaymentMode,
               bill_date: o.created_at || new Date().toISOString(),
               created_at: o.created_at || new Date().toISOString(),
               coupon_code: o.coupon_code || null,
-              remarks: o.remarks || null,
+              remarks: o.notes || o.remarks || null,
               reference_number: o.reference_number || null,
               quotation_no: (o.split_details && typeof o.split_details === 'object' && o.split_details.quotation_no) || null,
+              quotation_id: (o.split_details && typeof o.split_details === 'object' && o.split_details.quotation_id) || null,
               is_credit: Boolean(o.is_credit || o.payment_mode === 'CREDIT' || o.payment_method === 'credit' || o.credit_status),
               credit_status: o.credit_status || (o.is_credit || o.payment_mode === 'CREDIT' || o.payment_method === 'credit' ? 'outstanding' : null),
               credit_due_date: o.credit_due_date || null,
@@ -1794,6 +1836,8 @@ export const dbStore = {
     clientRef?: string | null;
     /** Receiving the balance of this advance order: its open bill becomes the final one, same number. */
     settleAdvanceNo?: string | null;
+    /** Login role that first made this order (an advance keeps the role that booked it). */
+    createdBy?: string | null;
   }): Promise<{ orderId: string; id?: string; invoiceNo?: string; duplicate?: boolean; alreadyConverted?: boolean; quotationNo?: string; couponRecorded?: boolean }> {
     // 'AUTO' = the database gives the next INV-<year>-00001 number when the bill is saved.
     // An older database (2026-12-20 update not run yet) cannot, so a random number is used as before.
@@ -1893,6 +1937,7 @@ export const dbStore = {
               : undefined,
             saleType,
             gstin,
+            createdBy: payload.createdBy,
           }),
           coupon_code: payload.couponCode || null,
           items: structuredItems,
@@ -2926,6 +2971,7 @@ export const dbStore = {
             taxMode: payload.taxMode,
             saleType: advSaleType,
             gstin: advGstin,
+            createdBy: payload.actor,
           }),
           sale_type: advSaleType,
           customer_gstin: advGstin,
@@ -3381,6 +3427,8 @@ export const dbStore = {
       referenceNumber: sameNumber ? null : payload.advanceOrderId,
       remarks: `Advance order hold completed: #${payload.advanceOrderId}`,
       actor: payload.actor || null,
+      // Who booked the advance, not who receives the balance.
+      createdBy: advMeta.createdBy || (advance as { created_by?: string | null }).created_by || null,
     });
 
     if (sameNumber) return { orderId };

@@ -105,7 +105,8 @@ export function formatBaseQty(base: number, measure: Measure, countWord = 'pack'
     return `${trimNum(b)} ml`;
   }
   const n = Math.round(b);
-  return `${n.toLocaleString('en-IN')} ${countWord}${Math.abs(n) === 1 ? '' : 's'}`;
+  const plural = /(s|x|ch|sh)$/i.test(countWord) ? 'es' : 's';
+  return `${n.toLocaleString('en-IN')} ${countWord}${Math.abs(n) === 1 ? '' : plural}`;
 }
 
 /** Same as formatBaseQty but starting from an amount in `unit`. */
@@ -237,6 +238,22 @@ export function formatLineQty(qty: number, unit: unknown, sellType?: unknown, ti
   }
   const n = Number(qty) || 0;
   return Number.isInteger(n) ? String(n) : trimNum(n);
+}
+
+/**
+ * Quantity for a narrow printed column and for detail views: the whole amount with its own unit, no
+ * trailing zeros, no thousands separators and nothing rounded away. "1 kg", "500 g", "2.25 kg", "100 ml".
+ * Two of a fixed 500 g size are "1 kg"; packs stay a plain count.
+ */
+export function formatPrintQty(qty: number, unit: unknown, sellType?: unknown, tierQtyBase?: number | null): string {
+  const u = normalizeUnit(unit);
+  const n = Number(qty) || 0;
+  const plain = (v: number) => String(Number(v.toFixed(6)));
+  if (String(sellType || '').toUpperCase() !== 'LOOSE' || !u || measureOf(u) === 'COUNT') return plain(n);
+  const base = tierQtyBase && tierQtyBase > 0 ? roundBase(tierQtyBase * n) : toBase(n, u);
+  const steps: [number, string][] = measureOf(u) === 'WEIGHT' ? [[1_000_000, 'kg'], [1_000, 'g'], [1, 'mg']] : [[1_000, 'L'], [1, 'ml']];
+  const [size, name] = steps.find(([s]) => Math.abs(base) >= s) || steps[steps.length - 1];
+  return `${plain(base / size)} ${name}`;
 }
 
 /** Rate shown on a bill line: "700.00/kg" for loose lines, "15.00/200 g" for fixed ones, plain price otherwise. */

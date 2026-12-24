@@ -470,10 +470,11 @@ export async function submitOrder(payload: {
 }): Promise<{ orderId: string; id?: string; invoiceNo?: string; duplicate?: boolean; alreadyConverted?: boolean; quotationNo?: string; error?: string }> {
   try {
     const sessionNow = await currentRole();
+    // Who made the bill comes from the signed login, never from what the browser sends.
+    if (sessionNow) payload = { ...payload, actor: sessionNow };
     if (sessionNow === 'sales') {
       // Sales login: paid bills and quotation conversions, but no credit bills.
       if (String(payload.paymentMode).toUpperCase() === 'CREDIT') return { orderId: '', error: 'A Sales login cannot make credit bills. Ask admin or staff.' };
-      payload = { ...payload, actor: 'sales' };
     }
     if (payload.customerGstin) {
       const why = gstinProblem(payload.customerGstin);
@@ -485,7 +486,7 @@ export async function submitOrder(payload: {
       if (!role) return { orderId: '', error: 'Please log out and log in again, then convert the quotation.' };
       payload = { ...payload, actor: role };
     }
-    const result = await dbStore.submitOrder(payload);
+    const result = await dbStore.submitOrder({ ...payload, createdBy: sessionNow });
     // A retried bill that was already saved must not count the coupon twice. With the updated
     // database the sale itself counted the coupon (once, same transaction); older databases count it here.
     if (!result.duplicate && !result.couponRecorded) await recordCouponUse(payload.couponCode);

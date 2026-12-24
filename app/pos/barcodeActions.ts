@@ -3,6 +3,7 @@
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 import { friendlyStockError, stockItemToVariant } from "@/lib/dbStore";
 import type { SellType } from "@/lib/inventory";
+import { currentRole } from "@/lib/session";
 
 const norm = (code: string | null | undefined) => (code ?? "").trim().toUpperCase();
 
@@ -71,6 +72,82 @@ export async function lookupBarcode(code: string): Promise<ScannedProduct | null
     console.error("[lookupBarcode] failed:", err);
     return null;
   }
+}
+
+/** One package size that can get a barcode label. `id` is "productId::variantId". */
+export type BarcodeProduct = {
+  id: string;
+  name: string;
+  /** Retail price of this pack. */
+  price: number;
+  /** Wholesale price of this pack; null when none is set. */
+  wholesalePrice: number | null;
+  cost_price?: number;
+  barcode?: string;
+  stock_quantity: number;
+  category?: string;
+  productId: string;
+  productName: string;
+  variantId: string;
+  variantName: string;
+};
+
+export type BarcodeProductList = {
+  products: BarcodeProduct[];
+  /** Names left out because they are only sold loose, and those never saved with a selling type. */
+  loose: string[];
+  unsaved: string[];
+  error?: string;
+};
+
+/**
+ * The Barcode Generator's products: every active package size in Inventory, with its own prices, stock
+ * and barcode. Loose stock never gets a barcode, so loose-only products come back by name only.
+ */
+export async function fetchBarcodeProducts(): Promise<BarcodeProductList> {
+  const none = { products: [], loose: [], unsaved: [] };
+  const role = await currentRole();
+  if (role !== "admin" && role !== "staff") return { ...none, error: "Please log out and log in again to load the products." };
+  if (!isSupabaseConfigured) return { ...none, error: "Database not connected." };
+  const { data, error } = await supabase
+    .from("products")
+    .select("id, name, category, item_type, product_stock_items(*)")
+    .eq("is_active", true)
+    .order("name", { ascending: true });
+  if (error) {
+    console.error("[fetchBarcodeProducts] failed:", error);
+    return { ...none, error: friendlyStockError(error) };
+  }
+  const out: BarcodeProductList = { ...none, products: [], loose: [], unsaved: [] };
+  for (const p of (data || []) as any[]) {
+    const options = (p.product_stock_items || [])
+      .filter((r: any) => r.is_active !== false)
+      .sort((a: any, b: any) => (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0))
+      .map(stockItemToVariant);
+    const packs = options.filter((v: { sellType?: string }) => v.sellType === "PACKAGED");
+    if (!packs.length) {
+      if (options.length) out.loose.push(String(p.name || ""));
+      else if (String(p.item_type || "").toLowerCase() !== "service") out.unsaved.push(String(p.name || ""));
+      continue;
+    }
+    for (const v of packs) {
+      out.products.push({
+        id: `${p.id}::${v.id}`,
+        name: `${p.name} – ${v.name}`,
+        price: Number(v.price) || 0,
+        wholesalePrice: v.wholesalePrice ?? null,
+        cost_price: v.cost,
+        barcode: v.barcode || undefined,
+        stock_quantity: v.stock,
+        category: p.category || undefined,
+        productId: String(p.id),
+        productName: String(p.name || ""),
+        variantId: v.id,
+        variantName: v.name,
+      });
+    }
+  }
+  return out;
 }
 
 /**

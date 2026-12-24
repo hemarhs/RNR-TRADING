@@ -15,7 +15,7 @@ export async function listQuotations(): Promise<Quotation[]> {
     .order('created_at', { ascending: false })
     .limit(2000);
   if (error) throw new Error(friendlyQuotationError(error));
-  return (data || []).map((r: any) => quotationFromRow(r, r.quotation_items || []));
+  return (data || []).map((r: any) => ({ ...quotationFromRow(r, r.quotation_items || []), created_by: r.created_by || null }));
 }
 
 export async function getQuotation(id: string): Promise<Quotation | null> {

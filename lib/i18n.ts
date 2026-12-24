@@ -48,6 +48,8 @@ const TA = {
   mobileNumber: 'கைபேசி எண்',
   billDate: 'ரசீது தேதி',
   walkInCustomer: 'நேரடி வாடிக்கையாளர்',
+  additionalDetails: 'கூடுதல் விவரங்கள்',
+  remarks: 'குறிப்புகள்',
   gstin: 'GST எண்',
   email: 'மின்னஞ்சல்',
   sellingTypeBill: 'விற்பனை வகை',
