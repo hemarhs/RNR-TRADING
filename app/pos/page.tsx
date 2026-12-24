@@ -979,7 +979,7 @@ export default function POSBilling() {
     try {
       const [productsData, ordersData, expensesData, categoriesData, advanceData] = await Promise.all([
         fetchProducts(),
-        // One refused or failed list never stops billing. A Sales login gets no expenses.
+        // One refused or failed list never stops billing. A Sales login gets expense amounts and dates only.
         fetchOrders().catch(() => [] as Awaited<ReturnType<typeof fetchOrders>>),
         fetchExpenses().catch(() => [] as Awaited<ReturnType<typeof fetchExpenses>>),
         fetchCategories(),
@@ -7694,8 +7694,8 @@ export default function POSBilling() {
 
             {analyticsSubTab === "revenue" && (
               <>
-                {/* Net earnings and expenses: admin only (expenses are not split by bill type, so All Bills only) */}
-                {!isSales && analyticsFilter.scope === "all" && (() => {
+                {/* Net earnings and expenses, the same for Admin and Sales (expenses are not split by bill type, so All Bills only) */}
+                {analyticsFilter.scope === "all" && (() => {
                   const net = analytics.gst.revenue + analytics.nonGst.revenue - analyticsExpensesTotal;
                   const positive = net >= 0;
                   return (
@@ -7724,12 +7724,17 @@ export default function POSBilling() {
                             </div>
                           </div>
                           <div className="text-2xl font-black text-[#B91C1C]">− ₹{money2(analyticsExpensesTotal)}</div>
-                          <button
-                            onClick={() => setActiveTab("expenses")}
-                            className="text-[9px] text-[#B91C1C] font-bold mt-1 underline underline-offset-2 cursor-pointer hover:opacity-80 block"
-                          >
-                            Money out — Expense Tracker
-                          </button>
+                          {isSales ? (
+                            // The Expense Tracker itself stays with Admin.
+                            <span className="text-[9px] text-[#B91C1C] font-bold mt-1 block">Money out — Expense Tracker</span>
+                          ) : (
+                            <button
+                              onClick={() => setActiveTab("expenses")}
+                              className="text-[9px] text-[#B91C1C] font-bold mt-1 underline underline-offset-2 cursor-pointer hover:opacity-80 block"
+                            >
+                              Money out — Expense Tracker
+                            </button>
+                          )}
                         </div>
                       </div>
                       <div className="bg-white border border-slate-200 rounded-xl px-4 py-2.5 shadow-xs flex flex-wrap items-center justify-between gap-2 text-xs">
