@@ -1,5 +1,7 @@
 "use client";
 
+import UserRoleFilter from "@/app/components/UserRoleFilter";
+import { matchesRoleFilter, type RoleFilter } from "@/lib/userRole";
 import DateParts from "@/app/components/DateParts";
 import { localIso, todayIST } from "@/lib/istDate";
 import React, { useMemo, useState } from "react";
@@ -109,6 +111,7 @@ export default function OutstandingCredits({
   const [search, setSearch] = useState("");
   const [searchName, setSearchName] = useState("");
   const [searchPhone, setSearchPhone] = useState("");
+  const [roleFilter, setRoleFilter] = useState<RoleFilter>("ALL");
   const [datePreset, setDatePreset] = useState<DatePreset>("all");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
@@ -182,6 +185,7 @@ export default function OutstandingCredits({
     if (q && !inv.includes(q)) return false;
     if (n && !(o.customer_name || "").toLowerCase().includes(n)) return false;
     if (p && !(o.customer_phone || "").replace(/\D/g, "").includes(p)) return false;
+    if (!matchesRoleFilter(r.created_by, roleFilter)) return false;
     return true;
   };
 
@@ -205,11 +209,11 @@ export default function OutstandingCredits({
         ...o,
         daysOverdue: toDaysOverdue(o.credit_due_date),
       }));
-  }, [allOutstanding, search, searchName, searchPhone, fromDate, toDate, datePreset]);
+  }, [allOutstanding, search, searchName, searchPhone, roleFilter, fromDate, toDate, datePreset]);
 
   const filteredHistory = useMemo(() => {
     return allHistory.filter((o) => matchesSearch(o, search)).filter(matchesDate);
-  }, [allHistory, search, searchName, searchPhone, fromDate, toDate, datePreset]);
+  }, [allHistory, search, searchName, searchPhone, roleFilter, fromDate, toDate, datePreset]);
 
   // Export CSV: every row of the active tab (Outstanding or Settled History) that passes the
   // current search / period / date filters — the same rows the table shows, not just one page.
@@ -398,7 +402,7 @@ export default function OutstandingCredits({
     {
       label: "Amount Received",
       value: formatCurrency(totalReceived),
-      subtext: `${allHistory.length} Settled Invoices`,
+      subtext: `${filteredHistory.length} Settled Invoices`,
       icon: CheckCircle2,
       textColor: "text-emerald-600",
       bgColor: "bg-emerald-50",
@@ -408,7 +412,7 @@ export default function OutstandingCredits({
     {
       label: "Outstanding Balance",
       value: formatCurrency(totalOutstanding),
-      subtext: `${allOutstanding.length} Pending Credit Bills`,
+      subtext: `${filteredOutstanding.length} Pending Credit Bills`,
       icon: IndianRupee,
       textColor: "text-shop",
       bgColor: "bg-[#EAF3FF]/70",
@@ -536,7 +540,7 @@ export default function OutstandingCredits({
       </div>
 
       {/* ── FILTER CARD (matches Advance Orders) ── */}
-      <div className="bg-white border border-black/10 rounded-2xl p-5 shadow-sm grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="bg-white border border-black/10 rounded-2xl p-5 shadow-sm grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         <label className="block">
           <span className="block text-[9px] font-black uppercase tracking-wider text-black mb-1.5">Search Invoice No</span>
           <div className="relative">
@@ -581,6 +585,7 @@ export default function OutstandingCredits({
             <option value="history">Settled History ({filteredHistory.length})</option>
           </select>
         </label>
+        <UserRoleFilter value={roleFilter} onChange={setRoleFilter} />
       </div>
 
       {/* ── TAB 1: OUTSTANDING TABLE ── */}
@@ -592,7 +597,7 @@ export default function OutstandingCredits({
                 <CheckCircle2 className="w-7 h-7" />
               </div>
               <p className="text-sm font-black text-gray-900">
-                {search || searchName || searchPhone || fromDate || toDate
+                {search || searchName || searchPhone || fromDate || toDate || datePreset !== "all" || roleFilter !== "ALL"
                   ? "No outstanding credit bills match your filters."
                   : "All credit invoices have been settled!"}
               </p>
@@ -861,7 +866,7 @@ export default function OutstandingCredits({
           {filteredHistory.length === 0 ? (
             <div className="p-10 text-center">
               <p className="text-xs font-black text-gray-500">
-                {search || searchName || searchPhone || fromDate || toDate
+                {search || searchName || searchPhone || fromDate || toDate || datePreset !== "all" || roleFilter !== "ALL"
                   ? "No settled credit bills match your search criteria."
                   : "No credit bills have been settled yet."}
               </p>

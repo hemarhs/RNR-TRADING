@@ -162,6 +162,10 @@ export interface BarcodeQueueItem {
   line2: string
   line3: string
   line4: string
+  /** Selling Type that filled in the price lines ('' = typed by hand), and the person's own text for them. */
+  sellingType?: '' | 'RETAIL' | 'WHOLESALE' | 'BOTH'
+  ownLine3?: string
+  ownLine4?: string
   selected: boolean
 }
 

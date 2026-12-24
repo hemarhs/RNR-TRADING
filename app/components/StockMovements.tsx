@@ -5,6 +5,8 @@ import { todayIST } from "@/lib/istDate";
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { PackagePlus, ShoppingCart, AlertCircle, PackageOpen, RefreshCw, Download, Search, Calendar } from 'lucide-react';
 import { fetchStockMovements, type StockMovementRow } from '@/app/pos/actions';
+import UserRoleFilter from "@/app/components/UserRoleFilter";
+import { matchesRoleFilter, type RoleFilter } from "@/lib/userRole";
 import { formatBaseQty, type Measure } from '@/lib/inventory';
 
 type MoveType =
@@ -102,6 +104,7 @@ export default function StockMovements() {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [search, setSearch] = useState('');
+  const [roleFilter, setRoleFilter] = useState<RoleFilter>('ALL');
   const [typeFilter, setTypeFilter] = useState<'ALL' | MoveType>('ALL');
 
   const load = useCallback(async () => {
@@ -155,16 +158,18 @@ export default function StockMovements() {
     [rows],
   );
 
+  // Period and user role: both the cards and the ledger follow them.
   const inRange = useMemo(() => {
+    const byRole = parsed.filter(r => matchesRoleFilter(r.actor, roleFilter));
     if (range === 'custom') {
       // An empty date means no limit on that side.
       const a = from ? new Date(`${from}T00:00:00`).getTime() : -Infinity;
       const b = to ? new Date(`${to}T23:59:59.999`).getTime() : Infinity;
-      return parsed.filter(r => { const t = new Date(r.created_at).getTime(); return t >= a && t <= b; });
+      return byRole.filter(r => { const t = new Date(r.created_at).getTime(); return t >= a && t <= b; });
     }
     const start = startOf(range);
-    return start ? parsed.filter(r => new Date(r.created_at) >= start) : parsed;
-  }, [parsed, range, from, to]);
+    return start ? byRole.filter(r => new Date(r.created_at) >= start) : byRole;
+  }, [parsed, range, from, to, roleFilter]);
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -275,6 +280,7 @@ export default function StockMovements() {
               <option value="ALL">All Types</option>
               {(Object.keys(TYPE_META) as MoveType[]).map(t => <option key={t} value={t}>{TYPE_META[t].label}</option>)}
             </select>
+            <UserRoleFilter inline value={roleFilter} onChange={setRoleFilter} />
           </div>
         </div>
 
@@ -325,7 +331,7 @@ export default function StockMovements() {
               {visible.length === 0 && (
                 <tr>
                   <td colSpan={7} className="py-12 text-center text-sm font-medium text-gray-500">
-                    {loading ? 'Loading movements…' : 'No stock movements in this period.'}
+                    {loading ? 'Loading movements…' : 'No stock movements match the current filters.'}
                   </td>
                 </tr>
               )}

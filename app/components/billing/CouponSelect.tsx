@@ -47,6 +47,12 @@ export default function CouponSelect({
     return () => document.removeEventListener("mousedown", close);
   }, [open, load]);
 
+  // Inside a scrolling form the list can open below the fold: bring all of it, Apply included, into view.
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (open) panel.current?.scrollIntoView({ block: "nearest" });
+  }, [open, coupons]);
+
   const apply = async (code: string) => {
     const clean = code.trim().toUpperCase();
     if (!clean) return;
@@ -96,7 +102,7 @@ export default function CouponSelect({
       </button>
       {error && <p role="alert" className="mt-1 text-[10px] font-bold text-[#DC2626]">{error}</p>}
       {open && (
-        <div className="absolute left-0 right-0 z-[60] mt-1 max-h-72 overflow-y-auto rounded-xl border border-black/10 bg-white p-1.5 shadow-xl" role="listbox" aria-label="Coupons">
+        <div ref={panel} className="absolute left-0 right-0 z-[60] scroll-mb-3 mt-1 max-h-72 overflow-y-auto rounded-xl border border-black/10 bg-white p-1.5 shadow-xl" role="listbox" aria-label="Coupons">
           {coupons === null && (
             <p className="flex items-center gap-2 px-2 py-3 text-xs font-semibold text-black/70"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading coupons…</p>
           )}

@@ -1,7 +1,6 @@
 "use server";
 
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
-import { emailProblem } from "@/lib/email";
 
 const MIGRATION_HINT = "Birthdays need a database update: run supabase_birthdays_migration.sql in Supabase.";
 
@@ -22,13 +21,12 @@ export type BirthdayCustomer = {
   orders: number;
 };
 
-export async function getCustomerProfile(phone: string): Promise<{ name: string | null; birth_date: string | null; email: string | null } | null> {
+export async function getCustomerProfile(phone: string): Promise<{ name: string | null; birth_date: string | null } | null> {
   const key = phoneKey(phone);
   if (!isSupabaseConfigured || key.length !== 10) return null;
   try {
-    // "*" so this keeps working on a database that does not have the email column yet.
-    const { data } = await supabase.from("customer_profiles").select("*").eq("phone", key).maybeSingle();
-    return data ? { name: data.name ?? null, birth_date: data.birth_date ?? null, email: data.email ?? null } : null;
+    const { data } = await supabase.from("customer_profiles").select("name, birth_date").eq("phone", key).maybeSingle();
+    return data ? { name: data.name ?? null, birth_date: data.birth_date ?? null } : null;
   } catch {
     return null;
   }
@@ -50,34 +48,6 @@ export async function saveCustomerBirthday(input: { phone: string; name?: string
     return { success: true };
   } catch (err: any) {
     return { success: false, error: friendly(err, "Failed to save birthday") };
-  }
-}
-
-/**
- * Saves a customer's email. A blank email never wipes one already saved. Kept apart from the birthday
- * so a database without the email column still saves birthdays.
- */
-export async function saveCustomerEmail(input: { phone: string; email: string }) {
-  const key = phoneKey(input.phone);
-  const email = (input.email || "").trim().toLowerCase();
-  if (!isSupabaseConfigured) return { success: false, error: "Database not configured" };
-  if (key.length !== 10) return { success: false, error: "Enter a valid 10-digit mobile number" };
-  const why = emailProblem(email);
-  if (!email || why) return { success: false, error: why || "Enter an email" };
-  try {
-    const { error } = await supabase
-      .from("customer_profiles")
-      .upsert({ phone: key, email, updated_at: new Date().toISOString() }, { onConflict: "phone" });
-    if (error) throw error;
-    return { success: true };
-  } catch (err: any) {
-    const msg = String(err?.message || "");
-    return {
-      success: false,
-      error: /email/.test(msg)
-        ? "Customer emails need a database update: run 2026-12-22d_customer_email.sql in Supabase."
-        : msg || "Failed to save email",
-    };
   }
 }
 

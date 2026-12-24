@@ -6,12 +6,14 @@ import { downloadCsv } from "@/lib/csv";
 import { todayIST } from "@/lib/istDate";
 import PeriodFilterBar from "@/app/components/PeriodFilterBar";
 import { isDateInPeriod, type PeriodKey } from "@/lib/period";
+import UserRoleFilter from "@/app/components/UserRoleFilter";
+import { matchesRoleFilter, type RoleFilter } from "@/lib/userRole";
 import QuotationDocument from "./QuotationDocument";
 import { fmtQuoteDate, QUOTATION_CSV_HEADER, quotationCsvRows, quotationDisplayStatus, type Quotation } from "@/lib/quotations";
 
 const money = (n: number) => `₹${(Number(n) || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-const STATUS_CLS: Record<string, string> = {
+export const STATUS_CLS: Record<string, string> = {
   Open: "bg-[#EAF3FF] text-[#0A3780] border-[#64B5F6]/60",
   Expired: "bg-amber-50 text-amber-800 border-amber-300",
   Converted: "bg-[#DCFCE7] text-[#166534] border-[#16A34A]/40",
@@ -29,7 +31,10 @@ const LIST_STATUS_CLS: Record<string, string> = {
 const iconBtn = "flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer";
 
 export type QuotationActions = {
+  /** Eye icon: the details popup. */
   onView: (q: Quotation) => void;
+  /** Document icon: the A4 quotation on screen. */
+  onDocument: (q: Quotation) => void;
   onPrint: (q: Quotation) => void;
   onWhatsApp: (q: Quotation) => void;
   onEdit: (q: Quotation) => void;
@@ -37,7 +42,7 @@ export type QuotationActions = {
   onViewInvoice: (invoiceNo: string) => void;
 };
 
-/** One quotation, full size, with every action (opened from the eye icon or after saving). */
+/** One quotation as its A4 document, with every action (opened from the document icon or after saving). */
 export function QuotationViewModal({ quotation: q, onClose, ...a }: { quotation: Quotation; onClose: () => void } & QuotationActions) {
   const status = quotationDisplayStatus(q);
   const open = q.status === "OPEN";
@@ -108,6 +113,7 @@ export default function Quotations({
   const [searchName, setSearchName] = useState("");
   const [searchPhone, setSearchPhone] = useState("");
   const [status, setStatus] = useState<"ALL" | "Open" | "Expired" | "Converted">("ALL");
+  const [roleFilter, setRoleFilter] = useState<RoleFilter>("ALL");
   const [period, setPeriod] = useState<PeriodKey>("all");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
@@ -121,10 +127,11 @@ export default function Quotations({
       if (n && !q.customer_name.toLowerCase().includes(n)) return false;
       if (ph && !q.phone.includes(ph)) return false;
       if (status !== "ALL" && quotationDisplayStatus(q) !== status) return false;
+      if (!matchesRoleFilter(q.created_by, roleFilter)) return false;
       // The quotation date is a plain day: read it as local midnight, like the From / To dates.
       return isDateInPeriod(`${String(q.quotation_date).slice(0, 10)}T00:00:00`, period, fromDate, toDate);
     });
-  }, [quotations, search, searchName, searchPhone, status, period, fromDate, toDate]);
+  }, [quotations, search, searchName, searchPhone, status, roleFilter, period, fromDate, toDate]);
 
   const counts = useMemo(() => {
     const c = { Open: 0, Expired: 0, Converted: 0 } as Record<string, number>;
@@ -165,7 +172,7 @@ export default function Quotations({
         />
       </div>
 
-      <div className="mb-5 grid grid-cols-1 gap-4 rounded-2xl border border-black/10 bg-white p-5 shadow-sm sm:grid-cols-2 lg:grid-cols-4">
+      <div className="mb-5 grid grid-cols-1 gap-4 rounded-2xl border border-black/10 bg-white p-5 shadow-sm sm:grid-cols-2 lg:grid-cols-5">
         <label className="block">
           <span className="mb-1.5 block text-[9px] font-black uppercase tracking-wider text-black">Search QT No</span>
           <div className="relative">
@@ -190,6 +197,7 @@ export default function Quotations({
             <option value="Converted">Converted ({counts.Converted || 0})</option>
           </select>
         </label>
+        <UserRoleFilter value={roleFilter} onChange={setRoleFilter} />
       </div>
 
       <div className="overflow-hidden rounded-2xl border border-black/10 bg-white shadow-sm">
@@ -208,14 +216,14 @@ export default function Quotations({
             <table className="w-full min-w-[860px] border-collapse text-left text-xs">
               <thead className="select-none border-b border-black/10 text-[11px] font-black uppercase tracking-wider text-black">
                 <tr>
-                  <th className="px-3 py-4">QT No</th>
-                  <th className="px-3 py-4">Customer</th>
-                  <th className="px-3 py-4">Quotation Date</th>
-                  <th className="px-3 py-4">Valid Until</th>
-                  <th className="px-3 py-4">Type</th>
-                  <th className="px-3 py-4 text-right">Amount</th>
-                  <th className="px-3 py-4">Status</th>
-                  <th className="px-3 py-4 text-center">Actions</th>
+                  <th className="px-3 max-[1439px]:px-1.5 py-4">QT No</th>
+                  <th className="px-3 max-[1439px]:px-1.5 py-4">Customer</th>
+                  <th className="px-3 max-[1439px]:px-1.5 py-4">Quotation Date</th>
+                  <th className="px-3 max-[1439px]:px-1.5 py-4">Valid Until</th>
+                  <th className="px-3 max-[1439px]:px-1.5 py-4">Type</th>
+                  <th className="px-3 max-[1439px]:px-1.5 py-4 text-right">Amount</th>
+                  <th className="px-3 max-[1439px]:px-1.5 py-4">Status</th>
+                  <th className="px-3 max-[1439px]:px-1.5 py-4 text-center">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-black/5">
@@ -224,20 +232,20 @@ export default function Quotations({
                   const open = q.status === "OPEN";
                   return (
                     <tr key={q.id} className="transition-colors hover:bg-[#F8FAFD]">
-                      <td className="whitespace-nowrap px-3 py-4 font-black tabular-nums text-black">{q.quotation_no}</td>
-                      <td className="px-3 py-4">
+                      <td className="whitespace-nowrap px-3 max-[1439px]:px-1.5 py-4 font-black tabular-nums text-black">{q.quotation_no}</td>
+                      <td className="px-3 max-[1439px]:px-1.5 py-4">
                         <div className="text-xs font-bold text-black">{q.customer_name || "—"}</div>
                         <div className="font-mono text-[10px] font-bold text-black/70">{q.phone || "—"}</div>
                       </td>
-                      <td className="whitespace-nowrap px-3 py-4 font-black text-black">{fmtQuoteDate(q.quotation_date)}</td>
-                      <td className={`whitespace-nowrap px-3 py-4 font-black ${st === "Expired" ? "text-amber-700" : "text-black"}`}>{fmtQuoteDate(q.valid_until)}</td>
-                      <td className="px-3 py-4">
+                      <td className="whitespace-nowrap px-3 max-[1439px]:px-1.5 py-4 font-black text-black">{fmtQuoteDate(q.quotation_date)}</td>
+                      <td className={`whitespace-nowrap px-3 max-[1439px]:px-1.5 py-4 font-black ${st === "Expired" ? "text-amber-700" : "text-black"}`}>{fmtQuoteDate(q.valid_until)}</td>
+                      <td className="px-3 max-[1439px]:px-1.5 py-4">
                         <span className={`rounded px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-black ${q.sale_type === "WHOLESALE" ? "bg-[#EDE7F6]" : "bg-black/5"}`}>
                           {q.sale_type === "WHOLESALE" ? "Wholesale" : "Retail"}
                         </span>
                       </td>
-                      <td className="px-3 py-4 text-right text-sm font-black text-black">{money(q.grand_total)}</td>
-                      <td className="px-3 py-4">
+                      <td className="px-3 max-[1439px]:px-1.5 py-4 text-right text-sm font-black text-black">{money(q.grand_total)}</td>
+                      <td className="px-3 max-[1439px]:px-1.5 py-4">
                         <span className={`whitespace-nowrap rounded-md border px-2 py-0.5 text-[9px] font-black uppercase tracking-wider ${LIST_STATUS_CLS[st]}`}>{st}</span>
                         {q.status === "CONVERTED" && q.converted_invoice_no && (
                           <button type="button" onClick={() => a.onViewInvoice(q.converted_invoice_no!)} className="mt-1 block whitespace-nowrap tabular-nums text-[10px] font-bold text-black underline cursor-pointer">
@@ -245,10 +253,13 @@ export default function Quotations({
                           </button>
                         )}
                       </td>
-                      <td className="px-3 py-4">
+                      <td className="px-3 max-[1439px]:px-1.5 py-4">
                         <div className="flex items-center justify-center gap-1">
-                          <button type="button" onClick={() => a.onView(q)} title="View quotation" aria-label={`View ${q.quotation_no}`} className={`${iconBtn} bg-black/5 text-black hover:bg-black/10`}>
+                          <button type="button" onClick={() => a.onView(q)} title="Quotation details" aria-label={`Details of ${q.quotation_no}`} className={`${iconBtn} bg-black/5 text-black hover:bg-black/10`}>
                             <Eye className="h-4 w-4" />
+                          </button>
+                          <button type="button" onClick={() => a.onDocument(q)} title="Open A4 quotation" aria-label={`Open A4 quotation ${q.quotation_no}`} className={`${iconBtn} bg-[#EDE7F6] text-[#4527A0] hover:bg-[#D1C4E9]`}>
+                            <FileText className="h-4 w-4" />
                           </button>
                           <button type="button" onClick={() => a.onPrint(q)} title="Print quotation" aria-label={`Print ${q.quotation_no}`} className={`${iconBtn} bg-[#64B5F6]/15 text-[#0A3780] hover:bg-[#64B5F6]/30`}>
                             <Printer className="h-4 w-4" />
@@ -262,7 +273,7 @@ export default function Quotations({
                           </button>
                           {open ? (
                             <button type="button" onClick={() => a.onConvert(q)} className="ml-1 inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg bg-[#0D47A1] px-2.5 text-[10px] font-black uppercase tracking-wider text-white hover:bg-[#0A3780] cursor-pointer">
-                              <ArrowRightLeft className="h-3.5 w-3.5" /> Convert to INV
+                              <ArrowRightLeft className="h-3.5 w-3.5" /> Convert<span className="max-[1439px]:hidden">to INV</span>
                             </button>
                           ) : (
                             <span className="ml-1 inline-flex h-8 items-center whitespace-nowrap rounded-lg bg-black/5 px-3 text-[10px] font-black uppercase tracking-wider text-black/60">Converted</span>

@@ -496,7 +496,7 @@ function GstConfig({
   const shopText = shopGst.on ? `${fmtRate(shopGst.rate)} ${shopGst.mode === "exclusive" ? "exclusive" : "inclusive"}` : "No GST";
   return (
     <>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+      <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[230px_270px] lg:grid-cols-[230px_270px_minmax(0,1fr)]">
         <div>
           <label className={lbl}><span><L lang={lang} k="gstRate">GST Rate</L></span></label>
           <select
@@ -532,14 +532,14 @@ function GstConfig({
             ))}
           </div>
         </div>
+        <p className="flex min-h-10 items-center text-[10px] font-semibold leading-snug text-black/65 sm:col-span-2 lg:col-span-1">
+          {gst.choice === ""
+            ? `Not set: billing uses the shop default (${shopText}, Settings → Billing defaults). Pick a rate to save it with this product.`
+            : gst.mode === "inclusive"
+              ? "Inclusive: the selling prices already contain GST; the bill shows the GST inside them."
+              : "Exclusive: GST is added on top of the selling prices on the bill."}
+        </p>
       </div>
-      <p className={pfHint}>
-        {gst.choice === ""
-          ? `Not set: billing uses the shop default (${shopText}, Settings → Billing defaults). Pick a rate to save it with this product.`
-          : gst.mode === "inclusive"
-            ? "Inclusive: the selling prices already contain GST; the bill shows the GST inside them."
-            : "Exclusive: GST is added on top of the selling prices on the bill."}
-      </p>
     </>
   );
 }
