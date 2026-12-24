@@ -2068,10 +2068,12 @@ export default function POSBilling() {
       name: string;
       price: string;
       priceNum: number;
-      stock: string; // what is available now, with its unit: "9.9 kg" for every loose size, "35 packets" for a pack
-      status: { label: string; cls: string };
+      stock?: string;
+      stockTone?: string;
+      status?: { label: string; cls: string };
       pack?: ProductVariant;
       imageUrl?: string | null; // this variant's own photo
+      kind?: string; // "Loose size" / "Loose" / "Pack"
     }[] = [];
     const statusFor = (out: boolean, low: boolean) =>
       out
@@ -2085,18 +2087,21 @@ export default function POSBilling() {
         [...v.priceTiers]
           .sort((a, b) => a.qtyBase - b.qtyBase)
           .forEach((t) => {
-            // Every loose size is sold from ONE stock (the loose option's): each row shows that stock, never a
-            // separate quantity per size. A size bigger than what is left cannot be sold.
+            // Every loose size draws from ONE pool (the loose option's stock). The row shows how many of this
+            // size that pool can still make.
             const pool = Math.max(0, Number(v.stockBase ?? 0));
-            const short = pool > 0 && t.qtyBase > pool;
+            const count = t.qtyBase > 0 ? Math.floor(pool / t.qtyBase + 1e-9) : 0;
+            const low = optionIsLow(p, v);
             variantRows.push({
               key: `${v.id}:${t.id}`,
               name: `${hasPacks ? "Loose · " : ""}${formatBaseQty(t.qtyBase, measureOf(unit))}`,
               price: cleanPrice(Number(t.price) || 0),
               priceNum: Number(t.price) || 0,
               imageUrl: t.imageUrl || null,
-              stock: optionStockLabel(v),
-              status: short ? { ...statusFor(true, false), label: "Not Enough Stock" } : statusFor(pool <= 0, optionIsLow(p, v)),
+              kind: "Loose size",
+              stock: `${count.toLocaleString("en-IN")} × ${formatBaseQty(t.qtyBase, measureOf(unit))}`,
+              stockTone: "text-black",
+              status: statusFor(count <= 0, low),
             });
           });
       } else if (v.sellType === "LOOSE") {
@@ -2108,7 +2113,9 @@ export default function POSBilling() {
           price: optionPrice(v),
           priceNum: Number(v.price) || 0,
           imageUrl: v.imageUrl || null,
+          kind: "Loose",
           stock: optionStockLabel(v),
+          stockTone: "text-black",
           status: statusFor(out, low),
         });
       } else {
@@ -2120,6 +2127,8 @@ export default function POSBilling() {
           price: optionPrice(v),
           priceNum: variantPrice(p, v),
           stock: optionStockLabel(v),
+          stockTone: "text-black",
+          kind: "Pack",
           status: out
             ? { label: "Out of Stock", cls: "bg-[#FEE2E2] text-[#B91C1C] border-[#DC2626]/30" }
             : vLow
@@ -2131,12 +2140,6 @@ export default function POSBilling() {
       }
     }
     const showVariants = variantRows.length > 1;
-    // Under the opened variants: the product's stock value, once, and for loose sizes that they use one stock.
-    const looseOptions = options.filter((v) => v.sellType === "LOOSE" && v.pricingMode === "FIXED" && (v.priceTiers?.length || 0) > 1);
-    const variantNote = [
-      ...looseOptions.map((v) => `Loose sizes are all sold from the same ${optionStockLabel(v)}`),
-      `Total stock value ₹${productStockValue(p).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`,
-    ].join("  ·  ");
     // Product thumbnail: the product's own photo, else the first variant photo.
     const thumbUrl = p.imageUrl || variantRows.find((r) => r.imageUrl)?.imageUrl || null;
     const prices = variantRows.map((r) => r.priceNum).filter((n) => n > 0);
@@ -2145,7 +2148,7 @@ export default function POSBilling() {
         ? cleanPrice(prices[0])
         : `${cleanPrice(Math.min(...prices))} – ${cleanPrice(Math.max(...prices))}`
       : "—";
-    return { options, hasOptions, packOptions, stock, low, isService, status, sellTypes, productCode, optionPrice, optionName, variantRows, showVariants, variantNote, priceSummary, thumbUrl };
+    return { options, hasOptions, packOptions, stock, low, isService, status, sellTypes, productCode, optionPrice, optionName, variantRows, showVariants, priceSummary, thumbUrl };
   };
 
   const productRange = (p: CatalogItem, kind: "price" | "cost") => {
@@ -9355,7 +9358,7 @@ export default function POSBilling() {
               {/* Phones: one card per product */}
               <div className="md:hidden space-y-3">
                 {filteredInventory.map((p) => {
-                  const { options, hasOptions, packOptions, stock, isService, status, sellTypes, optionPrice, optionName, variantRows, showVariants, variantNote, priceSummary, thumbUrl } = inventoryRowView(p);
+                  const { options, hasOptions, packOptions, stock, isService, status, sellTypes, optionPrice, optionName, variantRows, showVariants, priceSummary, thumbUrl } = inventoryRowView(p);
                   const open = expandedInventory.has(p.id);
                   return (
                     <div key={p.id} className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm">
@@ -9428,12 +9431,11 @@ export default function POSBilling() {
                                     ) : null}
                                     <span className="min-w-0">
                                       <span className="block font-black">{r.name}</span>
-                                      <span className="block text-[11px] font-bold text-black/70">Available stock: <b className="font-black text-black">{r.stock}</b></span>
+                                      {r.stock && <span className={`block text-[11px] font-bold ${r.stockTone || "text-black"}`}>{r.stock}</span>}
                                     </span>
                                   </span>
                                   <span className="text-right">
                                     <span className="block font-black text-black">{r.price}</span>
-                                    <span className={`mt-1 inline-block whitespace-nowrap rounded-md border px-2 py-0.5 text-[9px] font-black uppercase tracking-wider ${r.status.cls}`}>{r.status.label}</span>
                                     {r.pack && (
                                       <button
                                         type="button"
@@ -9451,7 +9453,6 @@ export default function POSBilling() {
                                   </span>
                                 </div>
                               ))}
-                              <p className="px-3 py-2 text-[10px] font-bold text-black/75">{variantNote}</p>
                             </div>
                           )}
                         </>
@@ -9493,14 +9494,14 @@ export default function POSBilling() {
                     <thead className="border-b border-black/10 select-none">
                       <tr>
                         {["Product", "Category", "Stock", "Selling Price", "Stock Value", "Status"].map((h, i) => (
-                          <th key={h} className={`px-4 max-[1359px]:px-2 py-4 text-[11px] font-black text-black uppercase tracking-wider ${i === 0 ? "w-[24%]" : ""} ${i >= 2 && i <= 4 ? "text-right" : ""}`}>{h}</th>
+                          <th key={h} className={`px-4 max-[1359px]:px-2 py-4 text-[11px] font-black text-black uppercase tracking-wider ${i >= 2 && i <= 4 ? "text-right" : ""}`}>{h}</th>
                         ))}
                         <th className="px-4 max-[1359px]:px-2 py-4 text-[11px] font-black text-black uppercase tracking-wider text-right">Actions</th>
                       </tr>
                     </thead>
                     <tbody>
                       {filteredInventory.map((p) => {
-                        const { options, hasOptions, packOptions, stock, low, isService, status, sellTypes, optionPrice, variantRows, showVariants, variantNote, priceSummary, thumbUrl } = inventoryRowView(p);
+                        const { options, hasOptions, packOptions, stock, low, isService, status, sellTypes, optionPrice, variantRows, showVariants, priceSummary, thumbUrl } = inventoryRowView(p);
                         const open = expandedInventory.has(p.id);
                         return (
                           <React.Fragment key={p.id}>
@@ -9529,7 +9530,7 @@ export default function POSBilling() {
                                       type="button"
                                       onClick={() => toggleInventoryVariants(p.id)}
                                       aria-expanded={open}
-                                      className="mt-1.5 inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-[#64B5F6]/50 bg-white px-2 py-0.5 text-[9px] font-black uppercase tracking-wider text-[#0A3780] hover:bg-[#EAF3FF] cursor-pointer"
+                                      className="mt-1.5 inline-flex items-center gap-1 rounded-md border border-[#64B5F6]/50 bg-white px-2 py-0.5 text-[9px] font-black uppercase tracking-wider text-[#0A3780] hover:bg-[#EAF3FF] cursor-pointer"
                                     >
                                       {open ? "Hide Variants" : "Show Variants"} <ChevronDown className={`h-3 w-3 transition-transform ${open ? "rotate-180" : ""}`} />
                                     </button>
@@ -9633,81 +9634,71 @@ export default function POSBilling() {
                               </div>
                             </td>
                           </tr>
-                          {showVariants && open && (
-                            <tr className="bg-[#F7FAFF]">
-                              <td colSpan={7} className="px-4 max-[1359px]:px-2 pb-4">
-                                {/* The variants have their own columns: name and available stock side by side. */}
-                                <div className="overflow-hidden rounded-xl border border-[#64B5F6]/40 bg-white">
-                                  <table className="w-full table-fixed text-left" aria-label={`Variants of ${p.name}`}>
-                                    <thead className="bg-[#EAF3FF]">
-                                      <tr className="text-[10px] font-black uppercase tracking-wider text-[#0A3780]">
-                                        <th className="w-[30%] px-4 py-2">Variant</th>
-                                        <th className="px-4 py-2 text-right">Available Stock</th>
-                                        <th className="px-4 py-2 text-right">Selling Price</th>
-                                        <th className="w-[19%] py-2 pl-8 pr-4">Status</th>
-                                        <th className="w-[18%] px-4 py-2 text-right">{packOptions.length > 0 ? "Actions" : ""}</th>
-                                      </tr>
-                                    </thead>
-                                    <tbody>
-                                      {variantRows.map((r) => (
-                                        <tr key={r.key} className="border-t border-black/5 align-middle text-xs font-black text-black">
-                                          <td className="px-4 py-2">
-                                            <div className="flex items-center gap-2.5">
-                                              {r.imageUrl ? (
-                                                // eslint-disable-next-line @next/next/no-img-element
-                                                <img src={r.imageUrl} alt={r.name} className="h-12 w-12 shrink-0 rounded-lg border border-black/10 bg-white object-cover" />
-                                              ) : variantRows.some((x) => x.imageUrl) ? (
-                                                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-black/10 bg-white text-black/30" aria-hidden><Package className="h-5 w-5" /></span>
-                                              ) : null}
-                                              <div className="min-w-0">
-                                                <p className="break-words">{r.name}</p>
-                                                {r.pack && (
-                                                  <p className="font-mono text-[10px] font-bold text-black/65">{r.pack.barcode || "No barcode yet"}</p>
-                                                )}
-                                              </div>
-                                            </div>
-                                          </td>
-                                          <td className="px-4 py-2 text-right tabular-nums">{r.stock}</td>
-                                          <td className="whitespace-nowrap px-4 py-2 text-right tabular-nums">{r.price}</td>
-                                          <td className="py-2 pl-8 pr-4">
-                                            <span className={`whitespace-nowrap rounded-md border px-2 py-0.5 text-[9px] uppercase tracking-wider ${r.status.cls}`}>{r.status.label}</span>
-                                          </td>
-                                          <td className="px-4 py-2">
-                                            {r.pack && (
-                                              <div className="flex items-center justify-end gap-1.5">
-                                                <button
-                                                  onClick={() => {
-                                                    setAdjustVariantId(r.pack!.id);
-                                                    setAdjustProduct(p);
-                                                  }}
-                                                  title={`Adjust stock of ${r.name} only`}
-                                                  aria-label={`Adjust stock of ${r.name}`}
-                                                  className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#64B5F6]/15 text-[#0A3780] hover:bg-[#64B5F6]/30 cursor-pointer"
-                                                >
-                                                  <SlidersHorizontal className="h-4 w-4" />
-                                                </button>
-                                                <button
-                                                  onClick={() => {
-                                                    setBarcodeForProductId(`${p.id}::${r.pack!.id}`);
-                                                    setShowBarcodeModal(true);
-                                                  }}
-                                                  title={r.pack.barcode ? "Barcode and labels for this pack" : "Create a barcode for this pack"}
-                                                  className="inline-flex items-center gap-1 rounded-lg bg-black/5 px-2 py-1.5 text-[9px] font-black uppercase tracking-wider text-black hover:bg-black/10 cursor-pointer"
-                                                >
-                                                  <ScanBarcode className="h-3.5 w-3.5" /> {r.pack.barcode ? "Barcode" : "Create"}
-                                                </button>
-                                              </div>
-                                            )}
-                                          </td>
-                                        </tr>
-                                      ))}
-                                    </tbody>
-                                  </table>
-                                  <p className="border-t border-black/5 px-4 py-2 text-[11px] font-bold text-black/75">{variantNote}</p>
-                                </div>
-                              </td>
-                            </tr>
-                          )}
+                          {showVariants && open &&
+                            variantRows.map((r) => (
+                              <tr key={r.key} className="bg-[#F7FAFF] align-middle">
+                                <td className="py-2.5 pl-8 pr-4 max-[1359px]:pl-4 max-[1359px]:pr-2">
+                                  <div className="flex items-center gap-2.5 border-l-2 border-[#64B5F6] pl-3">
+                                    {r.imageUrl ? (
+                                      // eslint-disable-next-line @next/next/no-img-element
+                                      <img src={r.imageUrl} alt={r.name} className="h-12 w-12 shrink-0 rounded-lg border border-black/10 bg-white object-cover" />
+                                    ) : variantRows.some((x) => x.imageUrl) ? (
+                                      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-black/10 bg-white text-black/30" aria-hidden><Package className="h-5 w-5" /></span>
+                                    ) : null}
+                                    <div className="min-w-0">
+                                      <p className="text-xs font-black text-black">{r.name}</p>
+                                      {r.stock && (
+                                        <p className={`text-[11px] font-bold ${r.stockTone || "text-black"}`}>
+                                          {r.stock}
+                                        </p>
+                                      )}
+                                      {r.pack && (
+                                        <p className="font-mono text-[10px] font-bold text-black/65">{r.pack.barcode || "No barcode yet"}</p>
+                                      )}
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="px-4 max-[1359px]:px-2 py-2.5">
+                                  <span className="text-[9px] font-black uppercase tracking-wider text-black/70">{r.kind || "Variant"}</span>
+                                </td>
+                                {/* Stock and Stock Value say "Variant" on every row of the product; the figure is under the variant's name. */}
+                                <td className="px-4 max-[1359px]:px-2 py-2.5 text-right text-xs font-black text-black">Variant</td>
+                                <td className="px-4 max-[1359px]:px-2 py-2.5 text-right text-xs font-black text-black whitespace-nowrap">{r.price}</td>
+                                <td className="px-4 max-[1359px]:px-2 py-2.5 text-right text-xs font-black text-black">Variant</td>
+                                <td className="px-4 max-[1359px]:px-2 py-2.5">
+                                  {r.status && (
+                                    <span className={`whitespace-nowrap rounded-md border px-2 py-0.5 text-[9px] font-black uppercase tracking-wider ${r.status.cls}`}>{r.status.label}</span>
+                                  )}
+                                </td>
+                                <td className="px-4 max-[1359px]:px-2 py-2.5 text-right">
+                                  {r.pack && (
+                                    <div className="flex items-center justify-end gap-1.5">
+                                    <button
+                                      onClick={() => {
+                                        setAdjustVariantId(r.pack!.id);
+                                        setAdjustProduct(p);
+                                      }}
+                                      title={`Adjust stock of ${r.name} only`}
+                                      aria-label={`Adjust stock of ${r.name}`}
+                                      className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#64B5F6]/15 text-[#0A3780] hover:bg-[#64B5F6]/30 cursor-pointer"
+                                    >
+                                      <SlidersHorizontal className="h-4 w-4" />
+                                    </button>
+                                    <button
+                                      onClick={() => {
+                                        setBarcodeForProductId(`${p.id}::${r.pack!.id}`);
+                                        setShowBarcodeModal(true);
+                                      }}
+                                      title={r.pack.barcode ? "Barcode and labels for this pack" : "Create a barcode for this pack"}
+                                      className="inline-flex items-center gap-1 rounded-lg bg-black/5 px-2 py-1.5 text-[9px] font-black uppercase tracking-wider text-black hover:bg-black/10 cursor-pointer"
+                                    >
+                                      <ScanBarcode className="h-3.5 w-3.5" /> {r.pack.barcode ? "Barcode" : "Create"}
+                                    </button>
+                                    </div>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
                           </React.Fragment>
                         );
                       })}
