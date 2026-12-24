@@ -24,10 +24,11 @@ export default function PeriodFilterBar({
   onChange: (period: PeriodKey, from: string, to: string) => void;
   /** Export CSV button; left out where the page has its own export (Analytics). */
   onExport?: () => void;
-  align?: "start" | "end";
+  /** "split" (Analytics): Period on the left, the dates at the right edge. */
+  align?: "split" | "end";
 }) {
   return (
-    <div className={`flex flex-wrap 2xl:flex-nowrap items-center gap-2 w-full xl:w-auto ${align === "end" ? "xl:justify-end" : ""}`}>
+    <div className={`flex flex-wrap 2xl:flex-nowrap items-center gap-2 w-full ${align === "end" ? "xl:w-auto xl:justify-end" : ""}`}>
       <div className="flex flex-wrap 2xl:flex-nowrap items-center bg-white border border-black/10 rounded-2xl p-1.5 gap-0.5 shadow-xs max-w-full">
         <span className="text-[9px] font-black text-black uppercase tracking-wider px-2">Period:</span>
         {PERIOD_OPTIONS.map(([key, label]) => (
@@ -45,7 +46,7 @@ export default function PeriodFilterBar({
         ))}
       </div>
 
-      <div className="flex flex-wrap 2xl:flex-nowrap items-center bg-white border border-black/10 rounded-2xl px-2.5 py-2 gap-2 shadow-xs">
+      <div className={`flex flex-wrap 2xl:flex-nowrap items-center bg-white border border-black/10 rounded-2xl px-2.5 py-2 gap-2 shadow-xs ${align === "split" ? "sm:ml-auto" : ""}`}>
         <label className="flex items-center gap-1.5">
           <span className="text-[9px] font-black uppercase tracking-wider text-black">From:</span>
           <DateParts value={from} onChange={(v) => onChange("custom", v, to)} />

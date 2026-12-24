@@ -88,7 +88,7 @@ export async function sessionRole(): Promise<PasscodeRole | null> {
 }
 
 /**
- * What a Sales login may NOT do: settings, users, products, stock, expenses, coupons, birthdays and
+ * What a Sales login may NOT do: settings, users, products, stock, expense details, coupons, birthdays and
  * collecting credit payments. Those server actions call this first. Sales may use Billing, Advance
  * Orders, Quotations, Order History, Outstanding Credits (view) and Analytics.
  */
@@ -538,12 +538,22 @@ export async function updateCreditDueDate(orderId: string, dueDate: string): Pro
 
 // Expenses
 export async function fetchExpenses(): Promise<Expense[]> {
-  await assertLoggedIn();
-  {
-    const blocked = await salesBlocked();
-    if (blocked) return [];
+  const role = await assertLoggedIn();
+  const rows = await dbStore.listExpenses();
+  // Sales sees the same totals in Analytics, but not what the money was spent on: amount and date only.
+  if (role === "sales") {
+    return rows.map((e, i) => ({
+      id: `total-${i}`,
+      title: "",
+      category: "",
+      amount: Number(e.amount) || 0,
+      payment_mode: "",
+      notes: null,
+      expense_date: serialize(e.expense_date),
+      created_at: "",
+    }) as unknown as Expense);
   }
-  return serialize(await dbStore.listExpenses());
+  return serialize(rows);
 }
 
 export async function createExpense(data: {
