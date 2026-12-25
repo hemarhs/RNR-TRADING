@@ -47,7 +47,7 @@ export function QuotationViewModal({ quotation: q, onClose }: { quotation: Quota
   const status = quotationDisplayStatus(q);
   return (
     <div className="fixed inset-0 z-[320] flex items-center justify-center bg-black/60 p-2 sm:p-4" role="dialog" aria-modal="true" aria-label={`Quotation ${q.quotation_no}`}>
-      <div className="flex h-[94dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl sm:h-[90dvh]">
+      <div className="flex max-h-[94dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl sm:max-h-[90dvh]">
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#64B5F6]/30 bg-gradient-to-br from-[#EAF3FF] via-white to-[#DCEBFF] px-4 py-3">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <span className="h-2.5 w-2.5 rounded-full bg-[#0D47A1]" />
@@ -60,7 +60,7 @@ export function QuotationViewModal({ quotation: q, onClose }: { quotation: Quota
             <X className="h-4 w-4" />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto bg-[#F7FAFF] p-3 sm:p-6">
+        <div className="min-h-0 overflow-y-auto bg-[#F7FAFF] p-3 sm:p-6">
           <QuotationDocument quotation={q} tapToZoom />
         </div>
       </div>

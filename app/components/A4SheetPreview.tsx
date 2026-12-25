@@ -6,7 +6,7 @@ import { ZoomIn, ZoomOut } from "lucide-react";
 const A4_PX = (210 * 96) / 25.4; // 210 mm on screen
 
 /**
- * Shows a full A4 page on screen exactly as it prints. Where the space is narrower than the page (phones),
+ * Shows the A4 page on screen as it prints, without the blank paper under a short document. Where the space is narrower than the page (phones),
  * the whole page is scaled down to fit, with a button to read it at full size and scroll.
  * `tapToZoom`: no button; tapping the page switches between the whole page and full size.
  */

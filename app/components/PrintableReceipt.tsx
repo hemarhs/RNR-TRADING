@@ -114,7 +114,7 @@ export interface PrintableReceiptProps {
   hidePayment?: boolean;
   /** Line under "Terms & Notes" (e.g. quotation notes). */
   notes?: string | null;
-  /** On screen, always the full A4 page as it prints (never the stacked phone layout). See A4SheetPreview. */
+  /** On screen, always the A4 layout at full page width, only as tall as its content (never the stacked phone layout). See A4SheetPreview. */
   sheet?: boolean;
 }
 
@@ -420,7 +420,7 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
   }
 
   return (
-    <div className={`invoice-sheet mx-auto bg-white font-sans text-black border border-zinc-200 print:border-none print:p-0 print:m-0 print:max-w-none ${sheet ? "w-[210mm] min-h-[297mm] px-[15mm] py-[14mm] print:min-h-0" : "w-full max-w-[210mm] p-3.5 sm:p-6 md:p-8 rounded-lg"}`}>
+    <div className={`invoice-sheet mx-auto bg-white font-sans text-black border border-zinc-200 print:border-none print:p-0 print:m-0 print:max-w-none ${sheet ? "w-[210mm] px-[15mm] py-[14mm]" : "w-full max-w-[210mm] p-3.5 sm:p-6 md:p-8 rounded-lg"}`}>
       <style>{`
         @media print {
           @page {
