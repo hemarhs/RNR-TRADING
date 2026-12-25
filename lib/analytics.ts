@@ -21,12 +21,11 @@ export type BillScope = 'all' | 'retail' | 'wholesale' | 'gst' | 'nongst';
 export type TaxScope = 'all' | 'gst' | 'nongst';
 export type BillFilter = { scope: BillScope; tax: TaxScope };
 
+/** The filter buttons. GST and Non-GST are shown inside each of them, not as buttons of their own. */
 export const BILL_SCOPES: readonly (readonly [BillScope, string])[] = [
   ['all', 'All Bills'],
   ['retail', 'Retail'],
   ['wholesale', 'Wholesale'],
-  ['gst', 'GST'],
-  ['nongst', 'Non-GST'],
 ];
 
 export const TAX_SCOPES: readonly (readonly [TaxScope, string])[] = [

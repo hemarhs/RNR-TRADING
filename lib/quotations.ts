@@ -2,6 +2,7 @@
 // never touches stock, bills, credits or analytics. Only "Convert to Invoice" makes a real bill
 // (through the normal billing path) and that is where stock comes off, once.
 // Tables / functions: supabase_migrations/2026-12-18_quotations.sql.
+import { formatPrintQty, lineRateSuffix, packWord, PACK_TYPES } from './inventory';
 import { calculateBillTotals } from './orderTotals';
 import { addDaysIsoDate, todayIST } from './istDate';
 import { normalizeSaleType, normalizeTaxMode, type SaleType, type TaxMode } from './gst';
@@ -274,6 +275,27 @@ export function quotationPrintDoc(q: Quotation) {
     hidePayment: true,
     notes: q.notes || null,
   };
+}
+
+type QtyLine = { qty: number; unit?: string | null; sellType?: string | null; tierQtyBase?: number | null };
+
+/**
+ * Quantity of a quotation line, the same on screen and on paper: one number with its unit. "50 kg", "300 g",
+ * "1.5 kg" (3 of a 500 g size), "50 Packets". An item typed by hand has no unit and shows its count.
+ */
+export function quoteQty({ qty, unit, sellType, tierQtyBase }: QtyLine): string {
+  const text = formatPrintQty(qty, unit, sellType, tierQtyBase);
+  const word = String(unit || '').trim().toLowerCase();
+  if (String(sellType || '').toUpperCase() !== 'PACKAGED' || !['pack', ...PACK_TYPES].includes(word)) return text;
+  const plural = Number(qty) === 1 ? '' : /(s|x|ch|sh)$/.test(word) ? 'es' : 's';
+  return `${text} ${packWord(word)}${plural}`;
+}
+
+/** What a loose rate is for ("300 g", "kg"). Empty when that is the very quantity already shown, and for packs. */
+export function quoteRateFor({ qty, unit, sellType, tierQtyBase }: QtyLine): string {
+  if (tierQtyBase && Number(qty) === 1) return '';
+  if (tierQtyBase) return formatPrintQty(1, unit, sellType, tierQtyBase);
+  return lineRateSuffix(unit, sellType).replace(/^\//, '');
 }
 
 export const QUOTATION_CSV_HEADER = [

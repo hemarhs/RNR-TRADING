@@ -19,6 +19,7 @@ import type { ProductVariant, StockAdjustType } from '@/lib/types';
 import {
   formatBaseQty,
   measureOf,
+  packWord,
   parseNonNegative,
   roundBase,
   toBase,
@@ -112,7 +113,7 @@ export default function StockAdjustmentModal({
 
   const unit = (variant.unit as Unit) || 'piece';
   const measure = isLoose ? measureOf(unit) : 'COUNT';
-  const countWord = (variant.packType || 'pack').toLowerCase();
+  const countWord = packWord(variant.packType);
   const fmt = (base: number) => (isLoose ? formatBaseQty(base, measure) : formatBaseQty(base, 'COUNT', countWord));
   const currentBase = variant.stockBase ?? 0;
 
@@ -323,7 +324,7 @@ export default function StockAdjustmentModal({
                 </button>
               )}
             </div>
-            {!isLoose && <p className="mt-1.5 text-[10px] font-semibold text-black/65">In {countWord}s (whole numbers).</p>}
+            {!isLoose && <p className="mt-1.5 text-[10px] font-semibold text-black/65">In {formatBaseQty(2, 'COUNT', countWord).replace(/^\S+ /, '')} (whole numbers).</p>}
           </div>
 
           {/* Summary */}

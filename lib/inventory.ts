@@ -109,6 +109,12 @@ export function formatBaseQty(base: number, measure: Measure, countWord = 'pack'
   return `${n.toLocaleString('en-IN')} ${countWord}${Math.abs(n) === 1 ? '' : plural}`;
 }
 
+/** Pack type as the inventory shows it, with a capital: "Packet", "Box". The saved value stays as it is. */
+export const packWord = (packType?: string | null): string => {
+  const w = (packType || 'pack').trim().toLowerCase();
+  return w.charAt(0).toUpperCase() + w.slice(1);
+};
+
 /** Same as formatBaseQty but starting from an amount in `unit`. */
 export function formatQty(qty: number, unit: Unit, countWord?: string): string {
   const m = measureOf(unit);

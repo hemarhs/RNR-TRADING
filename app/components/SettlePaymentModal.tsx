@@ -57,6 +57,8 @@ export default function SettlePaymentModal({ open, title, balance, order, busy, 
   const dueRaw = order ? order.credit_due_date || order.due_date : null;
   const due = dueRaw ? new Date(String(dueRaw)) : null;
 
+  const fieldLabel = "mb-1.5 block text-[10px] font-bold uppercase tracking-wider text-gray-600";
+  const moneyInput = "h-10 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm font-bold tabular-nums text-black focus:border-[#64B5F6] focus:outline-none";
   const row = (l: string, v: string, cls = "") => (
     <div key={l} className="flex justify-between items-center text-xs">
       <span className="font-semibold text-gray-600">{l}</span>
@@ -134,53 +136,65 @@ export default function SettlePaymentModal({ open, title, balance, order, busy, 
         </div>
 
         {/* Collect payment */}
-        <div className="rounded-xl p-4 sm:p-5 border border-[#64B5F6]/30 bg-[#64B5F6]/5 space-y-3">
-          <div className="text-[10px] font-extrabold text-gray-500 uppercase tracking-widest">
+        <div className="space-y-4 rounded-xl border border-[#64B5F6]/30 bg-[#64B5F6]/5 p-4 sm:p-5">
+          <div className="border-b border-[#64B5F6]/30 pb-2 text-[10px] font-extrabold uppercase tracking-widest text-gray-600">
             How is the customer paying {money(payNow)}?
           </div>
-          <label className="block text-[10px] font-bold uppercase text-gray-600">
-            Amount received now ₹
-            <input
-              type="number"
-              min="0"
-              step="0.01"
-              value={amount}
-              onChange={(e) => {
-                setAmount(e.target.value);
-                setCash("");
-                setGpay("");
-              }}
-              className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm font-bold text-black bg-white"
-            />
-          </label>
-          <p className={`text-[11px] font-bold ${amountOk ? "text-black" : "text-rose-600"}`}>
-            {amountOk
-              ? leftAfter > 0
-                ? `Part payment. ${money(leftAfter)} will stay outstanding on this invoice.`
-                : "Full payment. This bill will be marked as paid."
-              : `Enter an amount between ₹0.01 and ${money(balance)}.`}
-          </p>
-          <div className="grid grid-cols-3 gap-2">
-            {(["CASH", "GPAY", "SPLIT"] as const).map((m) => (
-              <button
-                key={m}
-                onClick={() => setMode(m)}
-                className={`py-2.5 rounded-lg text-xs font-black border cursor-pointer ${
-                  mode === m ? "bg-[#0D47A1] text-white border-[#0D47A1]" : "bg-white text-gray-700 border-gray-200"
-                }`}
-              >
-                {m === "GPAY" ? "GPay" : m === "CASH" ? "Cash" : "Split"}
-              </button>
-            ))}
+          <div className="grid grid-cols-1 gap-x-5 gap-y-3 sm:grid-cols-[176px_minmax(0,1fr)]">
+            <label className="block">
+              <span className={fieldLabel}>Amount received now</span>
+              <span className="relative block max-w-[176px]">
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-black text-black/65">₹</span>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="0.01"
+                  value={amount}
+                  onChange={(e) => {
+                    setAmount(e.target.value);
+                    setCash("");
+                    setGpay("");
+                  }}
+                  className={`${moneyInput} pl-7`}
+                />
+              </span>
+            </label>
+            <div className="min-w-0">
+              <span className={fieldLabel}>Payment method</span>
+              <div className="grid grid-cols-3 gap-2" role="group" aria-label="Payment method">
+                {(["CASH", "GPAY", "SPLIT"] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    aria-pressed={mode === m}
+                    onClick={() => setMode(m)}
+                    className={`h-10 rounded-lg border text-xs font-black cursor-pointer ${
+                      mode === m ? "border-[#0D47A1] bg-[#0D47A1] text-white" : "border-gray-200 bg-white text-gray-700 hover:border-[#64B5F6]"
+                    }`}
+                  >
+                    {m === "GPAY" ? "UPI" : m === "CASH" ? "Cash" : "Split"}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <p className={`text-[11px] font-bold sm:col-span-2 ${amountOk ? "text-black" : "text-rose-600"}`}>
+              {amountOk
+                ? leftAfter > 0
+                  ? `Part payment. ${money(leftAfter)} will stay outstanding on this invoice.`
+                  : "Full payment. This bill will be marked as paid."
+                : `Enter an amount between ₹0.01 and ${money(balance)}.`}
+            </p>
           </div>
 
           {mode === "SPLIT" && (
-            <div className="space-y-2">
-              <div className="grid grid-cols-2 gap-2">
-                <label className="text-[10px] font-bold uppercase text-gray-500">
-                  Cash ₹
+            <div className="rounded-lg border border-[#64B5F6]/30 bg-white p-3">
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block">
+                  <span className={fieldLabel}>Cash ₹</span>
                   <input
                     type="number"
+                    inputMode="decimal"
                     min="0"
                     value={cash}
                     onChange={(e) => {
@@ -188,13 +202,14 @@ export default function SettlePaymentModal({ open, title, balance, order, busy, 
                       setCash(v);
                       setGpay(v === "" ? "" : String(Math.max(0, Math.round((payNow - (Number(v) || 0)) * 100) / 100)));
                     }}
-                    className="mt-1 w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white"
+                    className={moneyInput}
                   />
                 </label>
-                <label className="text-[10px] font-bold uppercase text-gray-500">
-                  GPay ₹
+                <label className="block">
+                  <span className={fieldLabel}>UPI ₹</span>
                   <input
                     type="number"
+                    inputMode="decimal"
                     min="0"
                     value={gpay}
                     onChange={(e) => {
@@ -202,24 +217,25 @@ export default function SettlePaymentModal({ open, title, balance, order, busy, 
                       setGpay(v);
                       setCash(v === "" ? "" : String(Math.max(0, Math.round((payNow - (Number(v) || 0)) * 100) / 100)));
                     }}
-                    className="mt-1 w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white"
+                    className={moneyInput}
                   />
                 </label>
               </div>
-              <p className={`text-[11px] font-bold ${diff === 0 ? "text-emerald-600" : "text-rose-600"}`}>
+              <p className={`mt-2 text-[11px] font-bold ${diff === 0 ? "text-emerald-600" : "text-rose-600"}`}>
                 {diff === 0 ? "Split matches the amount" : diff > 0 ? `₹${inr(diff)} still short` : `₹${inr(-diff)} extra`}
               </p>
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-2.5">
-            <button onClick={onClose} className="bg-white border border-gray-300 hover:bg-gray-50 text-black py-2.5 px-3 rounded-lg font-bold text-[10px] uppercase tracking-wider cursor-pointer">
+          <div className="grid grid-cols-2 gap-3 border-t border-[#64B5F6]/30 pt-4">
+            <button type="button" onClick={onClose} className="h-10 rounded-lg border border-gray-300 bg-white px-3 text-[11px] font-bold uppercase tracking-wider text-black hover:bg-gray-50 cursor-pointer">
               Cancel
             </button>
             <button
+              type="button"
               disabled={!splitOk || !amountOk || busy}
               onClick={() => onConfirm({ mode, cash: cashN, gpay: gpayN, amount: payNow, key: payKey })}
-              className="bg-[#0D47A1] hover:bg-[#0A3780] text-white py-2.5 px-3 rounded-lg font-bold text-[10px] uppercase tracking-wider disabled:opacity-40 cursor-pointer"
+              className="h-10 rounded-lg bg-[#0D47A1] px-3 text-[11px] font-bold uppercase tracking-wider text-white hover:bg-[#0A3780] disabled:opacity-40 cursor-pointer"
             >
               {busy ? "Saving…" : "Confirm Payment"}
             </button>

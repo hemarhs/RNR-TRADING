@@ -173,7 +173,8 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
     setItemCode(code)
     setNoOfLabels('1')
     setLine1(prod.name)
-    setLine2(prod.category || '')
+    // The category is not printed. Line 2 starts empty and is free for the shop's own text.
+    setLine2('')
     if (settings.showDiscount) {
       // "Show discount instead of price" is on in the label settings: Line 3 stays free text.
       setSellingType('')

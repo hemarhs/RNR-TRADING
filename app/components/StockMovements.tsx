@@ -249,10 +249,10 @@ export default function StockMovements() {
       </div>
 
       {/* STAT CARDS */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         {cards.map(c => (
-          <div key={c.label} className="flex items-center gap-4 rounded-2xl border border-gray-200 bg-white px-5 py-5 shadow-sm">
-            <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border ${c.box}`}>
+          <div key={c.label} className="flex items-center gap-4 rounded-2xl border border-gray-200 bg-white px-3.5 py-4 sm:px-5 sm:py-5 shadow-sm">
+            <span className={`max-sm:hidden flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border ${c.box}`}>
               <c.Icon size={20} />
             </span>
             <div>
@@ -270,8 +270,8 @@ export default function StockMovements() {
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 bg-gray-50/60 px-4 py-3">
           <h3 className="text-sm font-black uppercase tracking-wider text-black">Movement Audit Ledger ({visible.length})</h3>
           {/* Same fields as the Advance Orders filters: label on top, control under it. */}
-          <div className="grid w-full grid-cols-1 gap-3 sm:w-auto sm:grid-cols-[16rem_11rem_11rem]">
-            <label className="block">
+          <div className="grid w-full grid-cols-2 gap-3 sm:w-auto sm:grid-cols-[16rem_11rem_11rem]">
+            <label className="block max-sm:col-span-2">
               <span className="mb-1.5 block text-[9px] font-black uppercase tracking-wider text-black">Search</span>
               <span className="relative block">
                 <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" />
@@ -292,8 +292,8 @@ export default function StockMovements() {
         </div>
 
         <div className="max-h-[36rem] overflow-auto">
-          <table className="w-full min-w-[760px] text-left text-xs">
-            <thead className="sticky top-0 bg-white">
+          <table className="w-full md:min-w-[760px] text-left text-xs max-md:block">
+            <thead className="max-md:hidden sticky top-0 bg-white">
               <tr className="border-b border-gray-200 text-[11px] font-bold uppercase tracking-wider text-black">
                 <th className="px-4 py-3">Date &amp; Time</th>
                 <th className="px-4 py-3">Product</th>
@@ -304,15 +304,15 @@ export default function StockMovements() {
                 <th className="px-4 py-3">User</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="max-md:block">
               {visible.map(r => (
-                <tr key={r.id} className="border-b border-gray-100 last:border-0 hover:bg-gray-50/60">
-                  <td className="whitespace-nowrap px-4 py-3 font-medium text-gray-700">{fmtDateTime(r.created_at)}</td>
-                  <td className="px-4 py-3 font-bold text-black">
+                <tr key={r.id} className="border-b border-gray-100 last:border-0 hover:bg-gray-50/60 max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-x-3 max-md:gap-y-1.5 max-md:px-4 max-md:py-3">
+                  <td className="whitespace-nowrap px-4 py-3 font-medium text-gray-700 max-md:order-5 max-md:p-0">{fmtDateTime(r.created_at)}</td>
+                  <td className="px-4 py-3 font-bold text-black max-md:order-1 max-md:p-0">
                     {r.product_name}
                     {r.kind && <span className={`ml-1.5 rounded px-1.5 py-0.5 text-[9px] font-black uppercase ${r.kind === 'Loose' ? 'bg-emerald-50 text-emerald-700' : 'bg-blue-50 text-blue-700'}`}>{r.kind}</span>}
                   </td>
-                  <td className="px-4 py-3">
+                  <td className="px-4 py-3 max-md:order-3 max-md:p-0">
                     <span className={`rounded-md border px-2 py-1 text-[10px] font-bold uppercase tracking-wider ${TYPE_META[r.type].cls}`}>
                       {TYPE_META[r.type].label}
                     </span>
@@ -323,16 +323,17 @@ export default function StockMovements() {
                       </span>
                     )}
                   </td>
-                  <td className={`whitespace-nowrap px-4 py-3 text-right font-black ${r.sign > 0 ? 'text-emerald-600' : r.sign < 0 ? 'text-red-600' : 'text-gray-500'}`}>
+                  <td className={`whitespace-nowrap px-4 py-3 text-right font-black max-md:order-2 max-md:p-0 ${r.sign > 0 ? 'text-emerald-600' : r.sign < 0 ? 'text-red-600' : 'text-gray-500'}`}>
                     {r.changeLabel}
                   </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-right font-bold text-black">
+                  <td className="whitespace-nowrap px-4 py-3 text-right font-bold text-black max-md:order-4 max-md:p-0">
+                    <span className="font-medium md:hidden">Stock </span>
                     {r.levelLabel}
                   </td>
-                  <td className="px-4 py-3 font-medium text-gray-600">
+                  <td className="px-4 py-3 font-medium text-gray-600 max-md:order-7 max-md:col-span-2 max-md:p-0">
                     {[r.reference_id, r.note].filter(Boolean).join(' · ') || '—'}
                   </td>
-                  <td className="px-4 py-3 font-medium capitalize text-gray-600">{r.actor || '—'}</td>
+                  <td className="px-4 py-3 font-medium capitalize text-gray-600 max-md:order-6 max-md:p-0 max-md:text-right">{r.actor || '—'}</td>
                 </tr>
               ))}
               {visible.length === 0 && (

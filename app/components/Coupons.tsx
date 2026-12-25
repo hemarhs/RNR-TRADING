@@ -228,7 +228,7 @@ export default function Coupons() {
       </div>
 
       {/* METRIC CARDS */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 max-sm:[&>*:first-child]:col-span-2">
         {[
           { label: 'Total Coupons', value: coupons.length, sub: 'Configured promotional codes', Icon: Tag, color: 'text-black', tile: 'bg-[#64B5F6]/15 text-[#0A3780]' },
           { label: 'Active Coupons', value: coupons.filter(c => c.is_active).length, sub: 'Live & ready at POS checkout', Icon: CheckCircle2, color: 'text-emerald-600', tile: 'bg-[#DCFCE7] text-[#16A34A]' },

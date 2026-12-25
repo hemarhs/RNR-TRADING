@@ -1,29 +1,25 @@
 "use client";
 
 import React from "react";
-import { ArrowRightLeft, FileText, MessageCircle, Pencil, Printer, X } from "lucide-react";
-import { formatPrintQty, lineRateSuffix } from "@/lib/inventory";
+import { X } from "lucide-react";
 import { saleTypeLabel } from "@/lib/gst";
-import { fmtQuoteDate, quotationDisplayStatus, quotationTotals, type Quotation } from "@/lib/quotations";
-import { STATUS_CLS, type QuotationActions } from "./Quotations";
+import { fmtQuoteDate, quotationDisplayStatus, quotationTotals, quoteQty, quoteRateFor, type Quotation } from "@/lib/quotations";
+import { STATUS_CLS } from "./Quotations";
 
 const money = (n: number) => `₹${(Number(n) || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 /**
  * The quotation's details, in the same layout as Order History's Order Details: Quotations → eye icon, and
- * right after Create Quotation in Billing. Without `actions` (Billing) the only button is the X.
+ * right after Create Quotation in Billing. The only button is the X; every action is on the quotation's row.
  */
 export default function QuotationDetailsModal({
   quotation: q,
   onClose,
-  actions: a,
 }: {
   quotation: Quotation;
   onClose: () => void;
-  actions?: { onOpenDocument: (q: Quotation) => void } & Omit<QuotationActions, "onView" | "onDocument">;
 }) {
   const status = quotationDisplayStatus(q);
-  const open = q.status === "OPEN";
   const t = quotationTotals(q);
 
   const field = (label: string, value: React.ReactNode) => (
@@ -38,12 +34,11 @@ export default function QuotationDetailsModal({
       <span className={`tabular-nums ${strong ? "font-black text-[#0A3780]" : "font-bold text-black"}`}>{value}</span>
     </div>
   );
-  const btn = "inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[10px] font-black uppercase tracking-wider transition-colors cursor-pointer";
 
   return (
     <div className="fixed inset-0 z-[310] flex items-center justify-center bg-black/60 p-3 sm:p-4" role="dialog" aria-modal="true" aria-label={`Quotation details ${q.quotation_no}`}>
       <div className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
-        <div className="flex items-center justify-between border-b border-black/10 p-6">
+        <div className="flex items-center justify-between border-b border-black/10 px-4 py-4 sm:p-6">
           <div>
             <h3 className="text-xl font-bold text-black">Quotation Details</h3>
             <p className="mt-1 text-sm font-black tabular-nums tracking-wider text-[#0A3780]">{q.quotation_no}</p>
@@ -53,7 +48,7 @@ export default function QuotationDetailsModal({
           </button>
         </div>
 
-        <div className="overflow-y-auto p-6">
+        <div className="overflow-y-auto p-4 sm:p-6">
           <div className="mb-8 grid grid-cols-2 gap-x-6 gap-y-5">
             {field("Customer Name", q.customer_name || "N/A")}
             {field("Contact Number", q.phone || "N/A")}
@@ -64,11 +59,7 @@ export default function QuotationDetailsModal({
               "Status",
               <span className="flex flex-wrap items-center gap-2">
                 <span className={`rounded border px-2 py-0.5 text-[10px] font-black uppercase tracking-wider ${STATUS_CLS[status]}`}>{status}</span>
-                {a && q.converted_invoice_no && (
-                  <button type="button" onClick={() => a.onViewInvoice(q.converted_invoice_no!)} className="text-xs font-bold tabular-nums text-[#0A3780] underline cursor-pointer">
-                    {q.converted_invoice_no}
-                  </button>
-                )}
+                {q.converted_invoice_no && <span className="text-xs font-bold tabular-nums text-black">{q.converted_invoice_no}</span>}
               </span>,
             )}
             {q.customer_gstin && field("GSTIN", q.customer_gstin)}
@@ -81,6 +72,8 @@ export default function QuotationDetailsModal({
             {q.items.map((l, i) => {
               const tax = t.taxLines[i];
               const rate = Number(l.gst_rate) || 0;
+              const sold = { qty: l.quantity, unit: l.unit, sellType: l.sell_type, tierQtyBase: l.tier_qty_base };
+              const rateFor = quoteRateFor(sold);
               return (
                 <div key={i} className="flex items-start justify-between gap-4">
                   <div className="min-w-0">
@@ -92,9 +85,10 @@ export default function QuotationDetailsModal({
                   </div>
                   <div className="shrink-0 text-right">
                     <div className="text-sm font-bold tabular-nums text-black">{money(tax?.gross ?? (Number(l.rate) || 0) * (Number(l.quantity) || 0))}</div>
-                    <div className="text-[11px] font-medium tabular-nums text-black">
-                      {formatPrintQty(l.quantity, l.unit, l.sell_type, l.tier_qty_base)} × {money(l.rate)}
-                      {lineRateSuffix(l.unit, l.sell_type, l.tier_qty_base)}
+                    <div className="text-xs font-bold tabular-nums text-black">{quoteQty(sold)}</div>
+                    <div className="text-[11px] font-medium tabular-nums text-black/75">
+                      Rate {money(l.rate)}
+                      {rateFor && ` per ${rateFor}`}
                     </div>
                   </div>
                 </div>
@@ -123,29 +117,6 @@ export default function QuotationDetailsModal({
           </div>
         </div>
 
-        {a && (
-        <div className="flex flex-wrap items-center gap-2 border-t border-black/10 bg-[#F7FAFF] px-4 py-3 sm:px-6">
-          <button type="button" onClick={() => a.onOpenDocument(q)} className={`${btn} bg-[#0D47A1] text-white hover:bg-[#0A3780]`}>
-            <FileText className="h-4 w-4" /> A4 Quotation
-          </button>
-          <button type="button" onClick={() => a.onPrint(q)} className={`${btn} border border-black/15 bg-white text-black hover:bg-black/5`}>
-            <Printer className="h-4 w-4" /> Print
-          </button>
-          <button type="button" onClick={() => a.onWhatsApp(q)} className={`${btn} border border-black/15 bg-white text-black hover:bg-black/5`}>
-            <MessageCircle className="h-4 w-4 text-[#10B981]" /> WhatsApp
-          </button>
-          {open && (
-            <button type="button" onClick={() => a.onEdit(q)} className={`${btn} border border-black/15 bg-white text-black hover:bg-black/5`}>
-              <Pencil className="h-4 w-4" /> Edit
-            </button>
-          )}
-          {open && (
-            <button type="button" onClick={() => a.onConvert(q)} className={`${btn} bg-[#16A34A] text-white hover:bg-[#15803D]`}>
-              <ArrowRightLeft className="h-4 w-4" /> Convert
-            </button>
-          )}
-        </div>
-        )}
       </div>
     </div>
   );

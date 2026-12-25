@@ -416,10 +416,10 @@ export default function CatalogPicker({
 
         <div className="flex min-h-0 flex-1 basis-0 flex-col">{listEl}</div>
 
-        <div className="flex min-h-0 flex-1 basis-0 flex-col border-t-2 border-[#0D47A1]/20 bg-[#F7FAFF] px-3 pb-2 pt-2">
+        <div className={`flex min-h-0 flex-1 basis-0 flex-col ${selected.length === 0 ? "max-sm:flex-none" : ""} border-t-2 border-[#0D47A1]/20 bg-[#F7FAFF] px-3 pb-2 pt-2`}>
           <p className="shrink-0 px-1 text-[11px] font-black uppercase tracking-wider text-black">Selected Items: {selected.length}</p>
           {selected.length === 0 && (
-            <p className="mt-1.5 flex min-h-0 flex-1 items-center justify-center rounded-lg border border-dashed border-black/15 bg-white text-[11px] font-semibold text-black/65">Ticked items appear here.</p>
+            <p className="mt-1.5 flex min-h-0 flex-1 max-sm:py-3 items-center justify-center rounded-lg border border-dashed border-black/15 bg-white text-[11px] font-semibold text-black/65">Ticked items appear here.</p>
           )}
           {selected.length > 0 && (
             <ul className="mt-1.5 min-h-0 flex-1 divide-y divide-black/5 overflow-y-auto overflow-x-hidden overscroll-contain rounded-lg border border-black/10 bg-white" aria-label="Selected items">

@@ -1,6 +1,7 @@
 "use client";
 
 import { formatLineQty, formatPrintQty, lineRateSuffix } from "@/lib/inventory";
+import { quoteQty, quoteRateFor } from "@/lib/quotations";
 import React from "react";
 import { BRAND_EN, BRAND_LOGO, BRAND_ADDRESS, BRAND_PHONE_DISPLAY, BRAND_EMAIL, DEFAULT_INVOICE_TERMS } from "@/lib/brand";
 import { formatINR } from "@/lib/money";
@@ -224,6 +225,7 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
       : [];
 
 
+  const soldAs = (item: PrintableReceiptItem, qty: number) => ({ qty, unit: item.unit, sellType: item.sell_type, tierQtyBase: item.tier_qty_base });
   const payRows = hidePayment ? [] : buildPaymentRows(order);
 
   if (paper === "thermal") {
@@ -244,8 +246,8 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
         qty,
         unitPrice,
         loose,
-        qtyLabel: formatPrintQty(qty, item.unit, item.sell_type, item.tier_qty_base),
-        rateSuffix: lineRateSuffix(item.unit, item.sell_type, item.tier_qty_base),
+        qtyLabel: isQuote ? quoteQty(soldAs(item, qty)) : formatPrintQty(qty, item.unit, item.sell_type, item.tier_qty_base),
+        rateSuffix: isQuote ? quoteRateFor(soldAs(item, qty)).replace(/^(?=.)/, "/") : lineRateSuffix(item.unit, item.sell_type, item.tier_qty_base),
         total: Math.round(unitPrice * qty * 100) / 100,
         taxNote: lineTaxNote(item),
       };
@@ -545,8 +547,9 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
             const unitPrice = Number(item.snapshot_price ?? (item as any).price ?? (item as any).rate ?? 0);
             const qty = Number(item.quantity ?? (item as any).qty ?? 1);
             const itemTotal = Math.round(unitPrice * qty * 100) / 100;
-            const qtyLabel = formatLineQty(qty, item.unit, item.sell_type, item.tier_qty_base);
-            const rateSuffix = lineRateSuffix(item.unit, item.sell_type, item.tier_qty_base);
+            const qtyLabel = isQuote ? quoteQty(soldAs(item, qty)) : formatLineQty(qty, item.unit, item.sell_type, item.tier_qty_base);
+            const rateSuffix = isQuote ? "" : lineRateSuffix(item.unit, item.sell_type, item.tier_qty_base);
+              const rateFor = isQuote ? quoteRateFor(soldAs(item, qty)) : "";
             const name = item.snapshot_name || (item as any).name || (item as any).product_name || "Item";
             return (
               <div key={index} className="py-2.5 space-y-1.5">
@@ -564,7 +567,7 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
                 </div>
                 <div className="flex justify-between items-center text-[11px] text-zinc-600 font-mono">
                   <span>Qty: <strong className="text-zinc-800 font-medium">{qtyLabel}</strong></span>
-                  <span className="tabular-nums">Rate: ₹{formatINR(unitPrice)}{rateSuffix}</span>
+                  <span className="tabular-nums">Rate: ₹{formatINR(unitPrice)}{rateSuffix}{rateFor && ` per ${rateFor}`}</span>
                 </div>
               </div>
             );
@@ -587,8 +590,9 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
               const unitPrice = Number(item.snapshot_price ?? (item as any).price ?? (item as any).rate ?? 0);
               const qty = Number(item.quantity ?? (item as any).qty ?? 1);
               const itemTotal = Math.round(unitPrice * qty * 100) / 100;
-              const qtyLabel = formatLineQty(qty, item.unit, item.sell_type, item.tier_qty_base);
-              const rateSuffix = lineRateSuffix(item.unit, item.sell_type, item.tier_qty_base);
+              const qtyLabel = isQuote ? quoteQty(soldAs(item, qty)) : formatLineQty(qty, item.unit, item.sell_type, item.tier_qty_base);
+              const rateSuffix = isQuote ? "" : lineRateSuffix(item.unit, item.sell_type, item.tier_qty_base);
+              const rateFor = isQuote ? quoteRateFor(soldAs(item, qty)) : "";
               const name = item.snapshot_name || (item as any).name || (item as any).product_name || "Item";
               return (
                 <tr key={index} className="border-b border-zinc-100">
@@ -612,6 +616,7 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
                   </td>
                   <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap text-zinc-600 w-[18%]">
                     ₹{formatINR(unitPrice)}{rateSuffix}
+                    {rateFor && <span className="block font-sans text-[10px] text-zinc-500">per {rateFor}</span>}
                   </td>
                   <td className="py-2.5 px-2 text-right font-mono font-semibold tabular-nums whitespace-nowrap text-zinc-900 w-[20%]">
                     ₹{formatINR(itemTotal)}
