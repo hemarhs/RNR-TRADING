@@ -4426,7 +4426,7 @@ export default function POSBilling() {
 
   /** The Revenue / Today's Sales / Products / Coupons buttons of Analytics. */
   const analyticsTabs = (
-    <div className="flex items-center gap-0.5 rounded-2xl border border-black/10 bg-white p-1.5 shadow-xs overflow-x-auto scrollbar-none max-w-full shrink-0 max-sm:w-full">
+    <div className="flex w-full items-center gap-0.5 rounded-2xl border border-black/10 bg-white p-1.5 shadow-xs overflow-x-auto scrollbar-none max-w-full shrink-0">
       {(["revenue", "today", "products", "coupons"] as const).map(
         (tab) => {
           const isActive = analyticsSubTab === tab;
@@ -4442,7 +4442,7 @@ export default function POSBilling() {
             <button
               key={tab}
               onClick={() => setAnalyticsSubTab(tab)}
-              className={`px-4 py-1.5 max-sm:py-2 max-sm:flex-1 max-sm:px-1 max-sm:tracking-normal rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer shrink-0 ${
+              className={`flex-1 px-4 py-1.5 max-sm:py-2 max-sm:px-1 max-sm:tracking-normal rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer shrink-0 ${
                 isActive
                   ? "bg-[#0D47A1] text-white shadow-sm"
                   : "text-black hover:bg-black/5"
@@ -7427,14 +7427,12 @@ export default function POSBilling() {
                 {analyticsFilterName ? `${analyticsFilterName} bills only, in every card and chart below` : "All completed invoices — full store & channel insights"}
               </p>
             </div>
-            {/* Filters in two rows. First: Period (left), bill type (right edge). Second: page tabs with the dates
-                beside them, and under Retail or Wholesale the GST / Non-GST choice at the right edge.
-                Today's Sales has no period, so its tabs take the place of the Period buttons. */}
-            <div className="mb-6 space-y-2">
-              <div className="flex flex-wrap items-stretch justify-between gap-2">
-                {analyticsSubTab === "today" ? (
-                  analyticsTabs
-                ) : (
+            {/* Filters: a grid of two equal columns, the same columns as the Net Earnings and Total Expenses cards, so
+                every box starts and ends in line. Period | bill type, page tabs | dates, and under Retail or
+                Wholesale a full-width GST / Non-GST row. Today's Sales has no period: tabs | bill type. */}
+            <div className="mb-6 grid grid-cols-1 gap-2 xl:grid-cols-2 xl:gap-x-4">
+              {analyticsSubTab !== "today" && (
+                <div className="flex min-w-0 max-xl:order-1">
                   <PeriodFilterBar
                     part="periods"
                     period={analyticsPeriod}
@@ -7442,15 +7440,17 @@ export default function POSBilling() {
                     to={analyticsEndDate}
                     onChange={setAnalyticsRange}
                   />
-                )}
-                <div className="flex max-w-full items-center gap-0.5 overflow-x-auto scrollbar-none rounded-2xl border border-black/10 bg-white p-1.5 shadow-xs max-sm:w-full" role="group" aria-label="Bill type">
+                </div>
+              )}
+              <div className={`flex min-w-0 max-xl:order-2 ${analyticsSubTab === "today" ? "xl:order-2" : ""}`}>
+                <div className="flex w-full max-w-full items-center gap-0.5 overflow-x-auto scrollbar-none rounded-2xl border border-black/10 bg-white p-1.5 shadow-xs" role="group" aria-label="Bill type">
                   {BILL_SCOPES.map(([key, label]) => (
                     <button
                       key={key}
                       type="button"
                       aria-pressed={analyticsFilter.scope === key}
                       onClick={() => setAnalyticsFilter({ scope: key, tax: "all" })}
-                      className={`shrink-0 max-sm:flex-1 px-2 sm:px-5 py-1.5 max-sm:py-2 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
+                      className={`shrink-0 flex-1 px-2 py-1.5 max-sm:py-2 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
                         analyticsFilter.scope === key ? "bg-[#0D47A1] text-white shadow-sm" : "text-black hover:bg-black/5"
                       }`}
                     >
@@ -7459,43 +7459,40 @@ export default function POSBilling() {
                   ))}
                 </div>
               </div>
-              {(analyticsSubTab !== "today" || hasNestedTax(analyticsFilter.scope)) && (
-                <div className="flex flex-wrap items-stretch gap-2">
-                  {analyticsSubTab !== "today" && (
-                    <>
-                      <div className="flex max-w-full max-sm:order-3 max-sm:w-full">{analyticsTabs}</div>
-                      <div className="flex max-w-full max-sm:order-2 max-sm:w-full">
-                        <PeriodFilterBar
-                          part="dates"
-                          period={analyticsPeriod}
-                          from={analyticsStartDate}
-                          to={analyticsEndDate}
-                          onChange={setAnalyticsRange}
-                        />
-                      </div>
-                    </>
-                  )}
-                  {hasNestedTax(analyticsFilter.scope) && (
-                    <div
-                      className="flex max-w-full items-center gap-0.5 rounded-2xl border border-[#64B5F6]/60 bg-[#F7FAFF] p-1.5 shadow-xs sm:ml-auto max-sm:order-1 max-sm:w-full"
-                      role="group"
-                      aria-label={`${analyticsFilter.scope === "retail" ? "Retail" : "Wholesale"} GST filter`}
+              <div className={`flex min-w-0 max-xl:order-5 ${analyticsSubTab === "today" ? "xl:order-1" : ""}`}>{analyticsTabs}</div>
+              {analyticsSubTab !== "today" && (
+                <div className="flex min-w-0 max-xl:order-4">
+                  <PeriodFilterBar
+                    part="dates"
+                    period={analyticsPeriod}
+                    from={analyticsStartDate}
+                    to={analyticsEndDate}
+                    onChange={setAnalyticsRange}
+                  />
+                </div>
+              )}
+              {hasNestedTax(analyticsFilter.scope) && (
+                <div
+                  className="flex w-full max-w-full items-center gap-0.5 rounded-2xl border border-[#64B5F6]/60 bg-[#F7FAFF] p-1.5 shadow-xs max-xl:order-3 xl:order-last xl:col-span-2"
+                  role="group"
+                  aria-label={`${analyticsFilter.scope === "retail" ? "Retail" : "Wholesale"} GST filter`}
+                >
+                  <span className="px-2 text-[9px] font-black uppercase tracking-wider text-[#0A3780]">
+                    {analyticsFilter.scope === "retail" ? "Retail" : "Wholesale"}:
+                  </span>
+                  {TAX_SCOPES.map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      aria-pressed={analyticsFilter.tax === key}
+                      onClick={() => setAnalyticsFilter((f) => ({ ...f, tax: key }))}
+                      className={`shrink-0 flex-1 px-3 py-1.5 max-sm:py-2 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
+                        analyticsFilter.tax === key ? "bg-[#0D47A1] text-white shadow-sm" : "text-black hover:bg-black/5"
+                      }`}
                     >
-                      {TAX_SCOPES.map(([key, label]) => (
-                        <button
-                          key={key}
-                          type="button"
-                          aria-pressed={analyticsFilter.tax === key}
-                          onClick={() => setAnalyticsFilter((f) => ({ ...f, tax: key }))}
-                          className={`shrink-0 max-sm:flex-1 px-3 py-1.5 max-sm:py-2 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
-                            analyticsFilter.tax === key ? "bg-[#0D47A1] text-white shadow-sm" : "text-black hover:bg-black/5"
-                          }`}
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                      {label}
+                    </button>
+                  ))}
                 </div>
               )}
             </div>
