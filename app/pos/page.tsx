@@ -4418,6 +4418,44 @@ export default function POSBilling() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
+  const setAnalyticsRange = (p: PeriodKey, from: string, to: string) => {
+    setAnalyticsPeriod(p);
+    setAnalyticsStartDate(from);
+    setAnalyticsEndDate(to);
+  };
+
+  /** The Revenue / Today's Sales / Products / Coupons buttons of Analytics. */
+  const analyticsTabs = (
+    <div className="flex items-center gap-0.5 rounded-2xl border border-black/10 bg-white p-1.5 shadow-xs overflow-x-auto scrollbar-none max-w-full shrink-0 max-sm:w-full">
+      {(["revenue", "today", "products", "coupons"] as const).map(
+        (tab) => {
+          const isActive = analyticsSubTab === tab;
+          const displayLabel =
+            tab === "today"
+              ? "Today's Sales"
+              : tab === "revenue"
+                ? "Revenue"
+                : tab === "products"
+                  ? "Products"
+                  : "Coupons";
+          return (
+            <button
+              key={tab}
+              onClick={() => setAnalyticsSubTab(tab)}
+              className={`px-4 py-1.5 max-sm:py-2 max-sm:flex-1 max-sm:px-1 max-sm:tracking-normal rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer shrink-0 ${
+                isActive
+                  ? "bg-[#0D47A1] text-white shadow-sm"
+                  : "text-black hover:bg-black/5"
+              }`}
+            >
+              {displayLabel}
+            </button>
+          );
+        },
+      )}
+    </div>
+  );
+
   /** Edit and delete of an expense, the same in the table and on the phone cards. */
   const expenseActions = (e: (typeof expenseStats.filtered)[number]) => (
     <div className="flex items-center justify-center gap-1.5">
@@ -7381,52 +7419,75 @@ export default function POSBilling() {
         {(role === "admin" || isSales) && activeTab === "analytics" && (
           <div className="flex-1 flex flex-col max-w-[1400px] min-w-0 mx-auto w-full pb-8 sm:pr-2">
             {/* Header Panel */}
-            <div className="mb-5">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="min-w-0">
-                  <div>
-                    <h2 className="text-[28px] font-black text-black tracking-tight leading-tight">
-                      {analyticsFilterName ? `${analyticsFilterName} Revenue` : "Revenue Analytics"}
-                    </h2>
-                    <p className="text-xs text-black/70 font-semibold mt-1">
-                      {analyticsFilterName ? `${analyticsFilterName} bills only, in every card and chart below` : "All completed invoices — full store & channel insights"}
-                    </p>
-                  </div>
+            <div className="mb-4">
+              <h2 className="text-[28px] font-black text-black tracking-tight leading-tight">
+                {analyticsFilterName ? `${analyticsFilterName} Revenue` : "Revenue Analytics"}
+              </h2>
+              <p className="text-xs text-black/70 font-semibold mt-1">
+                {analyticsFilterName ? `${analyticsFilterName} bills only, in every card and chart below` : "All completed invoices — full store & channel insights"}
+              </p>
+            </div>
+            {/* Filters in two rows. First: Period (left), bill type (right edge). Second: page tabs with the dates
+                beside them, and under Retail or Wholesale the GST / Non-GST choice at the right edge.
+                Today's Sales has no period, so its tabs take the place of the Period buttons. */}
+            <div className="mb-6 space-y-2">
+              <div className="flex flex-wrap items-stretch justify-between gap-2">
+                {analyticsSubTab === "today" ? (
+                  analyticsTabs
+                ) : (
+                  <PeriodFilterBar
+                    part="periods"
+                    period={analyticsPeriod}
+                    from={analyticsStartDate}
+                    to={analyticsEndDate}
+                    onChange={setAnalyticsRange}
+                  />
+                )}
+                <div className="flex max-w-full items-center gap-0.5 overflow-x-auto scrollbar-none rounded-2xl border border-black/10 bg-white p-1.5 shadow-xs max-sm:w-full" role="group" aria-label="Bill type">
+                  {BILL_SCOPES.map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      aria-pressed={analyticsFilter.scope === key}
+                      onClick={() => setAnalyticsFilter({ scope: key, tax: "all" })}
+                      className={`shrink-0 max-sm:flex-1 px-2 sm:px-5 py-1.5 max-sm:py-2 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
+                        analyticsFilter.scope === key ? "bg-[#0D47A1] text-white shadow-sm" : "text-black hover:bg-black/5"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
                 </div>
-                {/* Which bills the whole page counts: one row at the top right, beside the heading.
-                    GST and Non-GST are inside every figure below. Retail and Wholesale also open a second row to narrow them to GST or Non-GST. */}
-                <div className="flex max-w-full flex-col items-start gap-2 max-sm:w-full sm:items-end">
-                  <div className="flex max-w-full items-center gap-0.5 overflow-x-auto scrollbar-none rounded-2xl border border-black/10 bg-white p-1.5 shadow-xs max-sm:w-full" role="group" aria-label="Bill type">
-                    {BILL_SCOPES.map(([key, label]) => (
-                      <button
-                        key={key}
-                        type="button"
-                        aria-pressed={analyticsFilter.scope === key}
-                        onClick={() => setAnalyticsFilter({ scope: key, tax: "all" })}
-                        className={`shrink-0 max-sm:flex-1 px-2 sm:px-5 py-1.5 max-sm:py-2 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
-                          analyticsFilter.scope === key ? "bg-[#0D47A1] text-white shadow-sm" : "text-black hover:bg-black/5"
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
+              </div>
+              {(analyticsSubTab !== "today" || hasNestedTax(analyticsFilter.scope)) && (
+                <div className="flex flex-wrap items-stretch gap-2">
+                  {analyticsSubTab !== "today" && (
+                    <>
+                      <div className="flex max-w-full max-sm:order-3 max-sm:w-full">{analyticsTabs}</div>
+                      <div className="flex max-w-full max-sm:order-2 max-sm:w-full">
+                        <PeriodFilterBar
+                          part="dates"
+                          period={analyticsPeriod}
+                          from={analyticsStartDate}
+                          to={analyticsEndDate}
+                          onChange={setAnalyticsRange}
+                        />
+                      </div>
+                    </>
+                  )}
                   {hasNestedTax(analyticsFilter.scope) && (
                     <div
-                      className="flex max-w-full items-center gap-0.5 rounded-2xl border border-[#64B5F6]/60 bg-[#F7FAFF] p-1 shadow-xs"
+                      className="flex max-w-full items-center gap-0.5 rounded-2xl border border-[#64B5F6]/60 bg-[#F7FAFF] p-1.5 shadow-xs sm:ml-auto max-sm:order-1 max-sm:w-full"
                       role="group"
                       aria-label={`${analyticsFilter.scope === "retail" ? "Retail" : "Wholesale"} GST filter`}
                     >
-                      <span className="px-2 text-[9px] font-black uppercase tracking-wider text-[#0A3780]">
-                        {analyticsFilter.scope === "retail" ? "Retail" : "Wholesale"}:
-                      </span>
                       {TAX_SCOPES.map(([key, label]) => (
                         <button
                           key={key}
                           type="button"
                           aria-pressed={analyticsFilter.tax === key}
                           onClick={() => setAnalyticsFilter((f) => ({ ...f, tax: key }))}
-                          className={`shrink-0 px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
+                          className={`shrink-0 max-sm:flex-1 px-3 py-1.5 max-sm:py-2 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
                             analyticsFilter.tax === key ? "bg-[#0D47A1] text-white shadow-sm" : "text-black hover:bg-black/5"
                           }`}
                         >
@@ -7436,52 +7497,6 @@ export default function POSBilling() {
                     </div>
                   )}
                 </div>
-              </div>
-            </div>
-            {/* Period buttons on the left, From / To dates in their own box at the right, under the bill type box */}
-            {analyticsSubTab !== "today" && (
-              <div className="mb-3">
-                <PeriodFilterBar
-                  align="split"
-                  period={analyticsPeriod}
-                  from={analyticsStartDate}
-                  to={analyticsEndDate}
-                  onChange={(p, from, to) => {
-                    setAnalyticsPeriod(p);
-                    setAnalyticsStartDate(from);
-                    setAnalyticsEndDate(to);
-                  }}
-                />
-              </div>
-            )}
-
-            {/* Sub Navigation Tabs */}
-            <div className="inline-flex self-start items-center gap-0.5 rounded-2xl border border-black/10 bg-white p-1.5 shadow-xs mb-6 overflow-x-auto scrollbar-none max-w-full shrink-0 max-sm:w-full">
-              {(["revenue", "today", "products", "coupons"] as const).map(
-                (tab) => {
-                  const isActive = analyticsSubTab === tab;
-                  const displayLabel =
-                    tab === "today"
-                      ? "Today's Sales"
-                      : tab === "revenue"
-                        ? "Revenue"
-                        : tab === "products"
-                          ? "Products"
-                          : "Coupons";
-                  return (
-                    <button
-                      key={tab}
-                      onClick={() => setAnalyticsSubTab(tab)}
-                      className={`px-4 py-2 max-sm:flex-1 max-sm:px-1 max-sm:tracking-normal rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer shrink-0 ${
-                        isActive
-                          ? "bg-[#0D47A1] text-white shadow-sm"
-                          : "text-black hover:bg-black/5"
-                      }`}
-                    >
-                      {displayLabel}
-                    </button>
-                  );
-                },
               )}
             </div>
 

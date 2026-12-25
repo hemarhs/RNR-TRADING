@@ -15,7 +15,7 @@ export default function PeriodFilterBar({
   to,
   onChange,
   onExport,
-  align = "end",
+  part,
 }: {
   period: PeriodKey;
   from: string;
@@ -24,38 +24,45 @@ export default function PeriodFilterBar({
   onChange: (period: PeriodKey, from: string, to: string) => void;
   /** Export CSV button; left out where the page has its own export (Analytics). */
   onExport?: () => void;
-  /** "split" (Analytics): Period on the left, the dates at the right edge. */
-  align?: "split" | "end";
+  /** Only the Period buttons or only the dates, for a page that places them itself (Analytics). */
+  part?: "periods" | "dates";
 }) {
-  return (
-    <div className={`flex flex-wrap 2xl:flex-nowrap items-center gap-2 w-full ${align === "end" ? "xl:w-auto xl:justify-end" : ""}`}>
-      <div className="flex flex-wrap 2xl:flex-nowrap items-center bg-white border border-black/10 rounded-2xl p-1.5 gap-0.5 shadow-xs max-w-full max-sm:grid max-sm:w-full max-sm:grid-cols-3">
-        <span className="text-[9px] font-black text-black uppercase tracking-wider px-2 max-sm:text-center">Period:</span>
-        {PERIOD_OPTIONS.map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            aria-pressed={period === key}
-            onClick={() => onChange(key, "", "")}
-            className={`px-2.5 py-1.5 max-sm:py-2 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
-              period === key ? "bg-[#0D47A1] text-white shadow-sm" : "text-black hover:bg-black/5"
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+  const periods = (
+    <div className="flex flex-wrap 2xl:flex-nowrap items-center bg-white border border-black/10 rounded-2xl p-1.5 gap-0.5 shadow-xs max-w-full max-sm:grid max-sm:w-full max-sm:grid-cols-3">
+      <span className="text-[9px] font-black text-black uppercase tracking-wider px-2 max-sm:text-center">Period:</span>
+      {PERIOD_OPTIONS.map(([key, label]) => (
+        <button
+          key={key}
+          type="button"
+          aria-pressed={period === key}
+          onClick={() => onChange(key, "", "")}
+          className={`px-2.5 py-1.5 max-sm:py-2 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
+            period === key ? "bg-[#0D47A1] text-white shadow-sm" : "text-black hover:bg-black/5"
+          }`}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+  const dates = (
+    <div className="flex flex-wrap 2xl:flex-nowrap items-center bg-white border border-black/10 rounded-2xl px-2.5 py-2 gap-2 shadow-xs max-sm:w-full max-sm:justify-between max-sm:px-3.5 max-sm:py-2.5">
+      <label className="flex items-center gap-1.5">
+        <span className="text-[9px] font-black uppercase tracking-wider text-black">From:</span>
+        <DateParts value={from} onChange={(v) => onChange("custom", v, to)} />
+      </label>
+      <label className="flex items-center gap-1.5">
+        <span className="text-[9px] font-black uppercase tracking-wider text-black">To:</span>
+        <DateParts value={to} onChange={(v) => onChange("custom", from, v)} />
+      </label>
+    </div>
+  );
+  if (part) return part === "periods" ? periods : dates;
 
-      <div className={`flex flex-wrap 2xl:flex-nowrap items-center bg-white border border-black/10 rounded-2xl px-2.5 py-2 gap-2 shadow-xs max-sm:w-full max-sm:justify-between max-sm:px-3.5 max-sm:py-2.5 ${align === "split" ? "sm:ml-auto" : ""}`}>
-        <label className="flex items-center gap-1.5">
-          <span className="text-[9px] font-black uppercase tracking-wider text-black">From:</span>
-          <DateParts value={from} onChange={(v) => onChange("custom", v, to)} />
-        </label>
-        <label className="flex items-center gap-1.5">
-          <span className="text-[9px] font-black uppercase tracking-wider text-black">To:</span>
-          <DateParts value={to} onChange={(v) => onChange("custom", from, v)} />
-        </label>
-      </div>
+  return (
+    <div className="flex flex-wrap 2xl:flex-nowrap items-center gap-2 w-full xl:w-auto xl:justify-end">
+      {periods}
+      {dates}
 
       {onExport && <button
         type="button"
