@@ -348,8 +348,8 @@ export default function QuotationEditor({
           <>
           <p className="mt-3 text-[10px] font-black uppercase tracking-[0.15em] text-black">Custom items</p>
           <div className="mt-1.5 overflow-x-auto rounded-xl border border-black/10">
-            <table className="w-full min-w-[700px] table-fixed text-left text-xs">
-              <thead>
+            <table className="w-full md:min-w-[700px] table-fixed text-left text-xs max-md:block">
+              <thead className="max-md:hidden">
                 <tr className="bg-[#F7FAFF] text-[9px] font-black uppercase tracking-wider text-black">
                   <th className="w-[32%] px-3 py-2">Item</th>
                   <th className="w-[15%] px-2 py-2">Qty</th>
@@ -360,13 +360,13 @@ export default function QuotationEditor({
                   <th className="w-[5%] px-2 py-2" />
                 </tr>
               </thead>
-              <tbody className="divide-y divide-black/5">
+              <tbody className="max-md:block divide-y divide-black/5">
                 {otherRows.map((r) => {
                   const q = Number(r.qtyText) || 0;
                   const rate = Number(r.rateText) || 0;
                   return (
-                    <tr key={r.key} className="align-middle">
-                      <td className="px-3 py-2">
+                    <tr key={r.key} className="align-middle max-md:grid max-md:grid-cols-2 max-md:gap-3 max-md:p-3">
+                      <td className="px-3 py-2 max-md:col-span-2 max-md:p-0">
                         <div className="flex items-center gap-2">
                           {r.image_url && (
                             // eslint-disable-next-line @next/next/no-img-element
@@ -377,7 +377,8 @@ export default function QuotationEditor({
                           </div>
                         </div>
                       </td>
-                      <td className="px-2 py-2">
+                      <td className="px-2 py-2 max-md:p-0">
+                        <span className="mb-1 block text-[9px] font-black uppercase tracking-wider text-black md:hidden">Qty</span>
                         {isWeighed(r) ? (
                           <input className={`${cell} text-center`} type="number" min="0" step="any" value={r.qtyText}
                             aria-label={`Quantity of ${r.name || "item"}`} onWheel={(e) => e.currentTarget.blur()} onChange={(e) => patchRow(r.key, { qtyText: e.target.value })} />
@@ -391,18 +392,21 @@ export default function QuotationEditor({
                           />
                         )}
                       </td>
-                      <td className="px-2 py-2">
+                      <td className="px-2 py-2 max-md:p-0">
+                        <span className="mb-1 block text-[9px] font-black uppercase tracking-wider text-black md:hidden">Unit</span>
                         {r.stock_item_id ? (
                           <span className="flex h-9 items-center text-xs font-bold text-black/80">{unitText(r)}</span>
                         ) : (
                           <input className={cell} value={r.unit || ""} placeholder="pcs" aria-label="Unit" onChange={(e) => patchRow(r.key, { unit: e.target.value })} />
                         )}
                       </td>
-                      <td className="px-2 py-2">
+                      <td className="px-2 py-2 max-md:p-0">
+                        <span className="mb-1 block text-[9px] font-black uppercase tracking-wider text-black md:hidden">Rate ₹</span>
                         <input className={`${cell} text-right`} type="number" min="0" step="any" value={r.rateText} aria-label={`Rate of ${r.name || "item"}`}
                           onWheel={(e) => e.currentTarget.blur()} onChange={(e) => patchRow(r.key, { rateText: e.target.value, rateEdited: true })} />
                       </td>
-                      <td className="px-2 py-2">
+                      <td className="px-2 py-2 max-md:p-0">
+                        <span className="mb-1 block text-[9px] font-black uppercase tracking-wider text-black md:hidden">GST</span>
                         <LineGstControl
                           idPrefix={`qc-${r.key}`}
                           rate={r.gst_rate ?? defaultTax.gst_rate}
@@ -410,10 +414,11 @@ export default function QuotationEditor({
                           onChange={(t) => patchRow(r.key, t)}
                         />
                       </td>
-                      <td className="px-2 py-2 text-right">
-                        <span className="flex h-9 items-center justify-end font-mono text-xs font-black text-black">{money(q * rate)}</span>
+                      <td className="px-2 py-2 text-right max-md:p-0 max-md:text-left">
+                        <span className="mb-1 block text-[9px] font-black uppercase tracking-wider text-black md:hidden">Amount</span>
+                        <span className="flex h-9 items-center justify-end max-md:justify-start font-mono text-xs font-black text-black">{money(q * rate)}</span>
                       </td>
-                      <td className="px-2 py-2 text-right">
+                      <td className="px-2 py-2 text-right max-md:flex max-md:items-end max-md:justify-end max-md:p-0">
                         <button type="button" onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))} aria-label={`Remove ${r.name || "item"}`}
                           className="flex h-9 w-8 items-center justify-center rounded-md text-[#DC2626] hover:bg-[#FEE2E2] cursor-pointer">
                           <Trash2 className="h-4 w-4" />

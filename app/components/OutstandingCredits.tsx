@@ -468,8 +468,8 @@ export default function OutstandingCredits({
         </div>
 
         <div className="flex flex-wrap 2xl:flex-nowrap items-center gap-2.5 w-full xl:w-auto xl:justify-end">
-          <div className="flex flex-wrap 2xl:flex-nowrap items-center bg-white border border-black/10 rounded-2xl p-1.5 gap-0.5 shadow-xs max-w-full">
-            <span className="text-[9px] font-black text-black uppercase tracking-wider px-2">Period:</span>
+          <div className="flex flex-wrap 2xl:flex-nowrap items-center bg-white border border-black/10 rounded-2xl p-1.5 gap-0.5 shadow-xs max-w-full max-sm:grid max-sm:w-full max-sm:grid-cols-3">
+            <span className="text-[9px] font-black text-black uppercase tracking-wider px-2 max-sm:text-center">Period:</span>
             {(
               [
                 ["all", "All Time"],
@@ -483,7 +483,7 @@ export default function OutstandingCredits({
                 key={val}
                 type="button"
                 onClick={() => applyDatePreset(val)}
-                className={`px-2.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
+                className={`px-2.5 py-1.5 max-sm:py-2 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
                   datePreset === val ? "bg-[#0D47A1] text-white shadow-sm" : "text-black hover:bg-black/5"
                 }`}
               >
@@ -492,7 +492,7 @@ export default function OutstandingCredits({
             ))}
           </div>
 
-          <div className="flex flex-wrap 2xl:flex-nowrap items-center bg-white border border-black/10 rounded-2xl px-3 py-2 gap-3 shadow-xs">
+          <div className="flex flex-wrap 2xl:flex-nowrap items-center bg-white border border-black/10 rounded-2xl px-3 py-2 gap-3 shadow-xs max-sm:w-full max-sm:justify-between max-sm:px-3.5 max-sm:py-2.5">
             <label className="flex items-center gap-1.5">
               <span className="text-[9px] font-black uppercase tracking-wider text-black">From:</span>
               <DateParts value={fromDate} onChange={(v: string) => {
@@ -513,7 +513,7 @@ export default function OutstandingCredits({
             type="button"
             onClick={exportCSV}
             title={activeTab === "outstanding" ? "Download the outstanding credit bills as CSV" : "Download the settled credit bills as CSV"}
-            className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border-2 border-[#0D47A1] bg-white px-4 py-2.5 text-[11px] font-black uppercase tracking-wider text-[#0D47A1] hover:bg-[#0D47A1]/10 transition-colors cursor-pointer"
+            className="inline-flex max-sm:w-full max-sm:justify-center shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border-2 border-[#0D47A1] bg-white px-4 py-2.5 text-[11px] font-black uppercase tracking-wider text-[#0D47A1] hover:bg-[#0D47A1]/10 transition-colors cursor-pointer"
           >
             <Download className="w-4 h-4" /> Export CSV
           </button>
@@ -521,17 +521,17 @@ export default function OutstandingCredits({
       </div>
 
       {/* ── STAT CARDS ── */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {kpiCards.map((card) => {
           const Icon = card.icon;
           return (
-            <div key={card.label} className="bg-white border border-black/10 rounded-2xl px-4 py-4 shadow-sm flex justify-between items-center gap-3">
+            <div key={card.label} className="bg-white border border-black/10 rounded-2xl px-3.5 sm:px-4 py-4 shadow-sm flex justify-between items-center gap-3">
               <div className="min-w-0">
-                <p className="text-[10px] font-black text-[#0D47A1] uppercase tracking-wider truncate">{card.label}</p>
+                <p className="text-[10px] font-black text-[#0D47A1] uppercase tracking-wider sm:truncate">{card.label}</p>
                 <p className="text-xl font-black text-black mt-1.5">{card.value}</p>
                 <p className="text-[10px] font-semibold text-black/65 mt-0.5">{card.subtext}</p>
               </div>
-              <div className={`w-10 h-10 rounded-lg border border-black/5 flex items-center justify-center shrink-0 ${card.iconBg}`}>
+              <div className={`w-10 h-10 rounded-lg border border-black/5 flex items-center justify-center shrink-0 max-sm:hidden ${card.iconBg}`}>
                 <Icon className="w-5 h-5" />
               </div>
             </div>
@@ -540,8 +540,8 @@ export default function OutstandingCredits({
       </div>
 
       {/* ── FILTER CARD (matches Advance Orders) ── */}
-      <div className="bg-white border border-black/10 rounded-2xl p-5 shadow-sm grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-        <label className="block">
+      <div className="bg-white border border-black/10 rounded-2xl p-4 sm:p-5 shadow-sm grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
+        <label className="block max-sm:col-span-2">
           <span className="block text-[9px] font-black uppercase tracking-wider text-black mb-1.5">Search Invoice No</span>
           <div className="relative">
             <Search className="w-4 h-4 text-black/65 absolute left-3 top-1/2 -translate-y-1/2" />

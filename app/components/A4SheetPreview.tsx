@@ -8,8 +8,9 @@ const A4_PX = (210 * 96) / 25.4; // 210 mm on screen
 /**
  * Shows a full A4 page on screen exactly as it prints. Where the space is narrower than the page (phones),
  * the whole page is scaled down to fit, with a button to read it at full size and scroll.
+ * `tapToZoom`: no button; tapping the page switches between the whole page and full size.
  */
-export default function A4SheetPreview({ children }: { children: React.ReactNode }) {
+export default function A4SheetPreview({ children, tapToZoom }: { children: React.ReactNode; tapToZoom?: boolean }) {
   const boxRef = React.useRef<HTMLDivElement>(null);
   const [fit, setFit] = React.useState(1);
   const [full, setFull] = React.useState(false);
@@ -30,7 +31,10 @@ export default function A4SheetPreview({ children }: { children: React.ReactNode
   return (
     <div className="w-full min-w-0">
       <style>{`@media print { .a4-sheet-scale { zoom: 1 !important; width: auto !important; } .a4-sheet-box { overflow: visible !important; } }`}</style>
-      {fit < 0.8 && (
+      {fit < 0.8 && tapToZoom && (
+        <p className="mb-2 text-center text-[11px] font-semibold text-black/65 print:hidden">{full ? "Tap the page to see all of it" : "Tap the page to read it larger"}</p>
+      )}
+      {fit < 0.8 && !tapToZoom && (
         <div className="mb-2 flex justify-end print:hidden">
           <button
             type="button"
@@ -41,7 +45,7 @@ export default function A4SheetPreview({ children }: { children: React.ReactNode
           </button>
         </div>
       )}
-      <div ref={boxRef} className={`a4-sheet-box w-full ${full ? "overflow-x-auto" : "overflow-hidden"}`}>
+      <div ref={boxRef} onClick={tapToZoom && fit < 0.8 ? () => setFull((v) => !v) : undefined} className={`a4-sheet-box w-full ${full ? "overflow-x-auto" : "overflow-hidden"}`}>
         <div className="a4-sheet-scale mx-auto w-[210mm]" style={{ zoom: full ? 1 : fit }}>
           {children}
         </div>

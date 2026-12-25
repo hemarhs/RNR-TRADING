@@ -824,7 +824,9 @@ export default function SellingOptionsEditor({
                       </button>
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-[58px_minmax(0,0.8fr)_minmax(0,0.95fr)_minmax(0,1.1fr)_minmax(0,0.85fr)_minmax(0,0.95fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.8fr)] gap-2">
+                  {/* First row: what the pack is. Second row: its prices and stock. */}
+                  <div className="space-y-3">
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-[58px_repeat(3,minmax(0,1fr))]">
                     <div className="col-span-2 sm:col-span-1">
                       <label className={lbl}><span><L lang={lang} k="productImage">Image</L></span></label>
                       <div className="flex h-10 items-center">
@@ -852,7 +854,7 @@ export default function SellingOptionsEditor({
                         ))}
                       </select>
                     </div>
-                    <div>
+                    <div className="max-sm:col-span-2">
                       <label className={lbl}><span><L lang={lang} k="packType">Pack Type</L></span></label>
                       <select className={`${pfInput} cursor-pointer`} value={p.packType} onChange={(e) => setPack(p.key, { packType: e.target.value })}>
                         {PACK_TYPES.map((t) => (
@@ -860,20 +862,9 @@ export default function SellingOptionsEditor({
                         ))}
                       </select>
                     </div>
-                    <div>
-                      <label className={lbl}><span>
-                        {p.id ? <><L lang={lang} k="currentStock">Stock</L>{lang === "ta" ? "" : " (packs)"}</> : <L lang={lang} k="openingPacks">Opening (packs)</L>}
-                      </span></label>
-                      {p.id ? (
-                        <div className="flex h-10 w-full items-center rounded-xl border border-[#64B5F6]/40 bg-[#EAF3FF] px-3 text-xs font-black text-black">
-                          {Math.round(p.stockBase ?? 0)}
-                        </div>
-                      ) : (
-                        <input type="number" min="0" step="1" placeholder="0" className={`${pfInput} font-bold`} value={p.opening}
-                          onWheel={(e) => e.currentTarget.blur()} onChange={(e) => setPack(p.key, { opening: e.target.value })} />
-                      )}
-                    </div>
-                    <div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 border-t border-[#64B5F6]/25 pt-3 sm:grid-cols-5">
+                    <div className="max-sm:col-span-2">
                       <label className={lbl}><span><L lang={lang} k="costPrice">Cost</L> (₹)</span></label>
                       <input type="number" min="0" step="any" placeholder="0.00" className={pfInput} value={p.cost}
                         onWheel={(e) => e.currentTarget.blur()} onChange={(e) => setPack(p.key, { cost: e.target.value })} />
@@ -891,10 +882,24 @@ export default function SellingOptionsEditor({
                         onWheel={(e) => e.currentTarget.blur()} onChange={(e) => setPack(p.key, { wholesale: e.target.value })} />
                     </div>
                     <div>
+                      <label className={lbl}><span>
+                        {p.id ? <><L lang={lang} k="currentStock">Stock</L>{lang === "ta" ? "" : " (packs)"}</> : <L lang={lang} k="openingPacks">Opening (packs)</L>}
+                      </span></label>
+                      {p.id ? (
+                        <div className="flex h-10 w-full items-center rounded-xl border border-[#64B5F6]/40 bg-[#EAF3FF] px-3 text-xs font-black text-black">
+                          {Math.round(p.stockBase ?? 0)}
+                        </div>
+                      ) : (
+                        <input type="number" min="0" step="1" placeholder="0" className={`${pfInput} font-bold`} value={p.opening}
+                          onWheel={(e) => e.currentTarget.blur()} onChange={(e) => setPack(p.key, { opening: e.target.value })} />
+                      )}
+                    </div>
+                    <div>
                       <label className={lbl}><span><L lang={lang} k="lowStockAlert">Low Stock</L></span></label>
                       <input type="number" min="0" step="1" placeholder="0" className={pfInput} value={p.alert}
                         onWheel={(e) => e.currentTarget.blur()} onChange={(e) => setPack(p.key, { alert: e.target.value })} />
                     </div>
+                  </div>
                   </div>
                   {packImgErr[p.key] && <p className="mt-1.5 text-[10px] font-bold text-[#DC2626]" role="alert">{packImgErr[p.key]}</p>}
                 </div>

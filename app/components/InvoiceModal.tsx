@@ -96,21 +96,21 @@ export default function InvoiceModal({
     <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-[400] flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-150">
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl h-[92dvh] sm:h-[88dvh] flex flex-col overflow-hidden border border-neutral-300 transform scale-100 animate-in zoom-in-95 duration-150">
         {/* Header Bar — Streamlined Single-Action Layout */}
-        <div className="px-4 py-3 flex justify-between items-center bg-gradient-to-br from-[#EAF3FF] via-white to-[#DCEBFF] text-black border-b border-[#64B5F6]/30 shrink-0">
-          <div className="flex items-center gap-2 sm:gap-3">
+        <div className="px-4 py-3 flex flex-wrap gap-y-2.5 justify-between items-center bg-gradient-to-br from-[#EAF3FF] via-white to-[#DCEBFF] text-black border-b border-[#64B5F6]/30 shrink-0">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <span className="w-2.5 h-2.5 rounded-full bg-[#0D47A1]" />
-            <h3 className="font-black text-xs uppercase tracking-wider flex items-center gap-1.5 text-black">
+            <h3 className="font-black text-xs uppercase tracking-wider flex items-center gap-1.5 whitespace-nowrap text-black">
               <span>Invoice Preview</span>
               <span className="text-[#0A3780] tabular-nums">#{orderId}</span>
             </h3>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="contents sm:flex sm:items-center sm:gap-2">
             <button
               type="button"
               onClick={handlePrint}
               disabled={!normalizedOrder}
-              className="flex items-center gap-1.5 text-xs font-bold text-white px-3 py-1.5 bg-[#0D47A1] hover:bg-[#0A3780] rounded-lg transition-colors cursor-pointer shadow-xs disabled:opacity-50"
+              className="flex items-center gap-1.5 text-xs font-bold text-white px-3 py-1.5 max-sm:order-3 max-sm:flex-1 max-sm:justify-center max-sm:py-2.5 bg-[#0D47A1] hover:bg-[#0A3780] rounded-lg transition-colors cursor-pointer shadow-xs disabled:opacity-50"
             >
               <Printer className="w-4 h-4" />
               <span>Print Invoice</span>
@@ -120,7 +120,7 @@ export default function InvoiceModal({
               href={`/invoice/${orderId}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-xs font-bold text-black px-2.5 py-1.5 bg-white border border-black/10 hover:bg-black/5 rounded-lg transition-colors flex items-center gap-1"
+              className="text-xs font-bold text-black px-2.5 py-1.5 max-sm:order-4 max-sm:ml-2 max-sm:flex-1 max-sm:justify-center max-sm:py-2.5 bg-white border border-black/10 hover:bg-black/5 rounded-lg transition-colors flex items-center gap-1"
             >
               <span>Full Page</span>
               <ExternalLink className="w-3.5 h-3.5" />
@@ -129,7 +129,8 @@ export default function InvoiceModal({
             <button
               type="button"
               onClick={onClose}
-              className="w-9 h-9 shrink-0 flex items-center justify-center rounded-xl border border-black/10 bg-white text-black hover:bg-[#0D47A1] hover:border-[#0D47A1] hover:text-white transition-colors cursor-pointer"
+              aria-label="Close"
+              className="max-sm:order-2 w-9 h-9 shrink-0 flex items-center justify-center rounded-xl border border-black/10 bg-white text-black hover:bg-[#0D47A1] hover:border-[#0D47A1] hover:text-white transition-colors cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>

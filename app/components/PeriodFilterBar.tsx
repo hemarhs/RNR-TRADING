@@ -29,15 +29,15 @@ export default function PeriodFilterBar({
 }) {
   return (
     <div className={`flex flex-wrap 2xl:flex-nowrap items-center gap-2 w-full ${align === "end" ? "xl:w-auto xl:justify-end" : ""}`}>
-      <div className="flex flex-wrap 2xl:flex-nowrap items-center bg-white border border-black/10 rounded-2xl p-1.5 gap-0.5 shadow-xs max-w-full">
-        <span className="text-[9px] font-black text-black uppercase tracking-wider px-2">Period:</span>
+      <div className="flex flex-wrap 2xl:flex-nowrap items-center bg-white border border-black/10 rounded-2xl p-1.5 gap-0.5 shadow-xs max-w-full max-sm:grid max-sm:w-full max-sm:grid-cols-3">
+        <span className="text-[9px] font-black text-black uppercase tracking-wider px-2 max-sm:text-center">Period:</span>
         {PERIOD_OPTIONS.map(([key, label]) => (
           <button
             key={key}
             type="button"
             aria-pressed={period === key}
             onClick={() => onChange(key, "", "")}
-            className={`px-2.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
+            className={`px-2.5 py-1.5 max-sm:py-2 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
               period === key ? "bg-[#0D47A1] text-white shadow-sm" : "text-black hover:bg-black/5"
             }`}
           >
@@ -46,7 +46,7 @@ export default function PeriodFilterBar({
         ))}
       </div>
 
-      <div className={`flex flex-wrap 2xl:flex-nowrap items-center bg-white border border-black/10 rounded-2xl px-2.5 py-2 gap-2 shadow-xs ${align === "split" ? "sm:ml-auto" : ""}`}>
+      <div className={`flex flex-wrap 2xl:flex-nowrap items-center bg-white border border-black/10 rounded-2xl px-2.5 py-2 gap-2 shadow-xs max-sm:w-full max-sm:justify-between max-sm:px-3.5 max-sm:py-2.5 ${align === "split" ? "sm:ml-auto" : ""}`}>
         <label className="flex items-center gap-1.5">
           <span className="text-[9px] font-black uppercase tracking-wider text-black">From:</span>
           <DateParts value={from} onChange={(v) => onChange("custom", v, to)} />
@@ -60,7 +60,7 @@ export default function PeriodFilterBar({
       {onExport && <button
         type="button"
         onClick={onExport}
-        className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border-2 border-[#0D47A1] bg-white px-4 py-2.5 text-[11px] font-black uppercase tracking-wider text-[#0D47A1] hover:bg-[#0D47A1]/10 transition-colors cursor-pointer"
+        className="inline-flex max-sm:w-full max-sm:justify-center shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border-2 border-[#0D47A1] bg-white px-4 py-2.5 text-[11px] font-black uppercase tracking-wider text-[#0D47A1] hover:bg-[#0D47A1]/10 transition-colors cursor-pointer"
       >
         <Download className="w-4 h-4" /> Export CSV
       </button>}
