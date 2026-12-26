@@ -138,7 +138,7 @@ export default function InvoiceModal({
         </div>
 
         {/* Modal Content */}
-        <div className="flex-1 w-full bg-[#F7FAFF] overflow-y-auto p-3 sm:p-6 flex flex-col items-center">
+        <div className="flex-1 w-full bg-[#F7FAFF] overflow-y-auto p-2 sm:p-6 flex flex-col items-center">
           {loading && (
             <div className="min-h-[300px] flex flex-col items-center justify-center gap-3">
               <Loader2 className="w-8 h-8 text-shop animate-spin" />

@@ -1,5 +1,6 @@
 "use client";
 
+import { realCustomerName } from "@/lib/customerName";
 import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -546,7 +547,7 @@ export default function AdminAdvanceOrdersPage() {
                         </td>
                         <td className="px-4 py-3">
                           <div className="font-semibold text-gray-900">
-                            {a.customer_name || "Counter Customer"}
+                            {realCustomerName(a.customer_name) || "—"}
                           </div>
                           {(a.phone || a.customer_phone) && (
                             <div className="text-[11px] font-mono text-gray-500">

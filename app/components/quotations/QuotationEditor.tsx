@@ -233,7 +233,7 @@ export default function QuotationEditor({
 
   const save = async () => {
     setError("");
-    if (!form.customer_name.trim()) return setError("Enter the customer name.");
+    if (!form.customer_name.trim() && !form.phone) return setError("Enter the customer name or mobile number.");
     if (form.phone && form.phone.length !== 10) return setError("The mobile number must have 10 digits (or leave it empty).");
     if (gstinIssue) return setError(gstinIssue);
     if (!form.valid_until || form.valid_until < form.quotation_date) return setError("Valid Until must be on or after the quotation date.");

@@ -1,3 +1,4 @@
+import { realCustomerName } from './customerName';
 import { hasLineTax, lineTaxFields, normalizeSaleType, normalizeTaxMode, type SaleType } from './gst';
 import { friendlyQuotationError } from './quotations';
 import { metaToOrderFields, buildSplitDetails, estimateGstPercent, readOrderMeta } from './orderMeta';
@@ -1399,7 +1400,7 @@ export const dbStore = {
               invoice_no: o.invoice_no || '',
               invoiceNo: o.invoice_no || '',
               customer_id: String(o.user_id || o.id),
-              customer_name: o.customer_name || 'Counter Customer',
+              customer_name: realCustomerName(o.customer_name),
               customer_phone: o.phone || '',
               customer_address: o.address || null,
               source: (o.order_mode || 'offline').toUpperCase() as 'ONLINE' | 'OFFLINE',
@@ -1654,7 +1655,7 @@ export const dbStore = {
           return {
             id: row.invoice_no || row.invoice_number || row.order_number || String(row.id),
             customer_id: String(row.user_id || row.customer_id || row.id),
-            customer_name: row.customer_name || row.customerName || 'Counter Customer',
+            customer_name: realCustomerName(row.customer_name || row.customerName),
             customer_phone: row.phone || row.customer_phone || row.customerPhone || '',
             customer_address: row.address || row.customer_address || row.customerAddress || null,
             source: (row.order_mode || row.source || 'offline').toUpperCase() as 'ONLINE' | 'OFFLINE',
@@ -1897,7 +1898,7 @@ export const dbStore = {
 
         const orderRow: Record<string, any> = {
           invoice_no: formattedInvoiceNo,
-          customer_name: payload.customerName.trim() || 'Counter Customer',
+          customer_name: realCustomerName(payload.customerName),
           phone: payload.customerPhone.trim() || '',
           address: payload.customerAddress?.trim() || '',
           order_mode: (payload.source || 'OFFLINE').toLowerCase(),
@@ -2072,7 +2073,7 @@ export const dbStore = {
         }
 
         if (isCredit && data) {
-          if (data.total == null || data.balance_due == null || !data.customer_name) {
+          if (data.total == null || data.balance_due == null) {
             console.error('Integrity check failed for credit order insert:', data);
             throw new Error('Credit order failed integrity validation on returned database row');
           }
@@ -2583,7 +2584,7 @@ export const dbStore = {
             results.push({
               id: advId,
               customer_id: String(a.id),
-              customer_name: a.customer_name || matchedOrd?.customer_name || 'Customer',
+              customer_name: realCustomerName(a.customer_name || matchedOrd?.customer_name),
               customer_phone: a.phone || a.customer_phone || matchedOrd?.phone || '',
               customer_address: a.address || a.customer_address || matchedOrd?.address || null,
               status: (a.status === 'completed' || matchedOrd?.status === 'COMPLETED') ? 'COMPLETED' : mapStatus(a.status),
@@ -2683,7 +2684,7 @@ export const dbStore = {
         results.push({
           id: advId,
           customer_id: String(o.user_id || o.id),
-          customer_name: o.customer_name || 'Customer',
+          customer_name: realCustomerName(o.customer_name),
           customer_phone: o.phone || o.customer_phone || '',
           customer_address: o.address || null,
           status: mapStatus(o.status),
@@ -2816,7 +2817,7 @@ export const dbStore = {
           return {
             id: ord.invoice_no || String(ord.id),
             customer_id: String(ord.user_id || ord.id),
-            customer_name: ord.customer_name || 'Customer',
+            customer_name: realCustomerName(ord.customer_name),
             customer_phone: ord.phone || '',
             customer_address: ord.address || null,
             status: mapStatus(ord.status),
@@ -2946,7 +2947,7 @@ export const dbStore = {
         const isGst = Boolean(payload.isGst || (payload.gstAmount && payload.gstAmount > 0));
         const advOrdRow: Record<string, any> = {
           invoice_no: 'AUTO',
-          customer_name: payload.customerName.trim() || 'Guest',
+          customer_name: realCustomerName(payload.customerName),
           phone: payload.customerPhone.trim() || '',
           address: payload.customerAddress?.trim() || '',
           order_mode: 'offline',
@@ -3024,7 +3025,7 @@ export const dbStore = {
         // product_id does NOT exist in advance_orders schema, so it is omitted.
         const { error: advErr } = await supabase.from('advance_orders').insert({
           deposit_id: advanceOrderId,
-          customer_name: payload.customerName.trim() || 'Guest',
+          customer_name: realCustomerName(payload.customerName),
           phone: payload.customerPhone.trim() || '',
           address: payload.customerAddress?.trim() || '',
           product_name: firstItem?.snapshot_name || 'Item',

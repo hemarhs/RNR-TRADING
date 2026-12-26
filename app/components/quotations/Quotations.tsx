@@ -60,8 +60,8 @@ export function QuotationViewModal({ quotation: q, onClose }: { quotation: Quota
             <X className="h-4 w-4" />
           </button>
         </div>
-        <div className="min-h-0 overflow-y-auto bg-[#F7FAFF] p-3 sm:p-6">
-          <QuotationDocument quotation={q} tapToZoom />
+        <div className="min-h-0 overflow-y-auto bg-[#F7FAFF] p-2 sm:p-6">
+          <QuotationDocument quotation={q} />
         </div>
       </div>
     </div>

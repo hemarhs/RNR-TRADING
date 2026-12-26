@@ -39,25 +39,28 @@ const Status = ({ s }: { s: { label: string; cls: string } }) => (
   <span className={`inline-block whitespace-nowrap rounded-md border px-2 py-0.5 text-[9px] font-black uppercase tracking-wider ${s.cls}`}>{s.label}</span>
 );
 
+/** Both tables: every column starts at its heading, and the first two columns are the same width. */
+const nameCol = "w-44 max-md:w-[42%]";
+
 /** Loose sizes: size, price and status only. What is left in stock is on the product's own row. */
 export function LooseSizesTable<P>({ rows }: { rows: VariantRow<P>[] }) {
   const photos = rows.some((r) => r.imageUrl);
   return (
-    <div className={`${box} max-w-2xl`}>
+    <div className={`${box} max-w-md`}>
       <table className="w-full table-fixed border-collapse text-left">
         <thead className="border-b border-[#64B5F6]/40 bg-[#EAF3FF]">
           <tr>
-            <th className={th}>Loose Size</th>
-            <th className={`${th} text-right`}>Selling Price</th>
-            <th className={`${th} md:pl-12`}>Status</th>
+            <th className={`${th} ${nameCol}`}>Loose Size</th>
+            <th className={th}>Selling Price</th>
+            <th className={th}>Status</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-black/5">
           {rows.map((r) => (
             <tr key={r.key}>
               <td className={td}><Name row={r} photos={photos} /></td>
-              <td className={`${td} text-right tabular-nums`}>{r.price}</td>
-              <td className={`${td} md:pl-12`}><Status s={r.status} /></td>
+              <td className={`${td} tabular-nums`}>{r.price}</td>
+              <td className={td}><Status s={r.status} /></td>
             </tr>
           ))}
         </tbody>
@@ -106,14 +109,14 @@ export function PackVariantsTable<P>({
   );
 
   return (
-    <div className={box}>
+    <div className={`${box} max-w-3xl`}>
       <table className="hidden w-full border-collapse text-left md:table">
         <thead className="border-b border-[#64B5F6]/40 bg-[#EAF3FF]">
           <tr>
-            <th className={th}>Package Variant</th>
-            <th className={`${th} text-right`}>Available Stock</th>
-            <th className={`${th} text-right`}>Selling Price</th>
-            <th className={`${th} pl-10`}>Status</th>
+            <th className={`${th} ${nameCol}`}>Package Variant</th>
+            <th className={th}>Available Stock</th>
+            <th className={th}>Selling Price</th>
+            <th className={th}>Status</th>
             <th className={th}>Barcode</th>
           </tr>
         </thead>
@@ -122,10 +125,10 @@ export function PackVariantsTable<P>({
             <tr key={r.key}>
               <td className={td}><Name row={r} photos={photos} /></td>
               <td className={td}>
-                <span className="flex items-center justify-end gap-2.5 whitespace-nowrap">{adjust(r)}{r.pack!.stock}</span>
+                <span className="flex items-center gap-2.5 whitespace-nowrap"><span className="min-w-20">{r.pack!.stock}</span>{adjust(r)}</span>
               </td>
-              <td className={`${td} whitespace-nowrap text-right tabular-nums`}>{r.price}</td>
-              <td className={`${td} pl-10`}><Status s={r.status} /></td>
+              <td className={`${td} whitespace-nowrap tabular-nums`}>{r.price}</td>
+              <td className={td}><Status s={r.status} /></td>
               <td className={td}>{barcode(r)}</td>
             </tr>
           ))}

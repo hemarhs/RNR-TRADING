@@ -2,6 +2,7 @@
 // never touches stock, bills, credits or analytics. Only "Convert to Invoice" makes a real bill
 // (through the normal billing path) and that is where stock comes off, once.
 // Tables / functions: supabase_migrations/2026-12-18_quotations.sql.
+import { realCustomerName } from './customerName';
 import { formatPrintQty, lineRateSuffix, packWord, PACK_TYPES } from './inventory';
 import { calculateBillTotals } from './orderTotals';
 import { addDaysIsoDate, todayIST } from './istDate';
@@ -105,7 +106,7 @@ export function quotationFromRow(row: any, lines: any[] = []): Quotation {
   return {
     id: String(row.id),
     quotation_no: String(row.quotation_no || ''),
-    customer_name: String(row.customer_name || ''),
+    customer_name: realCustomerName(row.customer_name),
     phone: String(row.phone || ''),
     address: row.address || null,
     customer_gstin: row.customer_gstin || null,
@@ -204,8 +205,8 @@ export function friendlyQuotationError(err: unknown): string {
 
 /** WhatsApp text for a quotation: the number, validity, total and the link to the quotation page. */
 export function buildQuotationMessage(q: Pick<Quotation, 'customer_name' | 'quotation_no' | 'valid_until' | 'grand_total' | 'items'>, shopName: string, link: string): string {
-  const name = (q.customer_name || '').trim();
-  const hello = name && !/^(guest|walk-in customer|walk-in|customer|counter customer)$/i.test(name) ? `Hello ${name}!` : 'Hello!';
+  const name = realCustomerName(q.customer_name);
+  const hello = name ? `Hello ${name}!` : 'Hello!';
   const total = (Number(q.grand_total) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return [
     hello,

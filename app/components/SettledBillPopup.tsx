@@ -1,5 +1,6 @@
 "use client";
 
+import { realCustomerName } from "@/lib/customerName";
 import { soldQtyCaption } from "@/lib/inventory";
 import React from "react";
 import { X, Printer, Plus } from "lucide-react";
@@ -36,8 +37,9 @@ export default function SettledBillPopup({ order, onClose, onView, onPrint }: Pr
   );
 
   const sendWhatsApp = () => {
+    const name = realCustomerName(order.customerName || order.customer_name);
     const phone = order.customerPhone || order.customer_phone || order.phone || "";
-    const msg = `Hello ${order.customerName || order.customer_name || ""},\nThank you! Your credit payment of ${money(bt.grandTotal)} for invoice #${invoiceNo} has been received.\n- ${BRAND_EN}`;
+    const msg = `Hello${name ? ` ${name}` : ""},\nThank you! Your credit payment of ${money(bt.grandTotal)} for invoice #${invoiceNo} has been received.\n- ${BRAND_EN}`;
     const link = waLink(phone, msg);
     if (link) window.open(link, "_blank", "noopener,noreferrer");
   };

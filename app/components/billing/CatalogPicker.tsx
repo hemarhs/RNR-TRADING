@@ -399,8 +399,8 @@ export default function CatalogPicker({
 
   return (
     <div className="fixed inset-0 z-[350] flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4" role="dialog" aria-modal="true" aria-label="Catalog">
-      {/* Compact window, one column. The space between the search bar and the footer is shared equally:
-          products in the top half, selected items in the bottom half, each with its own scroll. Never a side column. */}
+      {/* Compact window, one column. The space between the search bar and the footer is shared
+          3 : 2, products above and selected items below, each with its own scroll. Never a side column. */}
       <div className="flex h-[92dvh] sm:h-[min(80dvh,600px)] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl bg-white shadow-2xl">
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-black/10 px-4 py-2.5">
           <div>
@@ -414,9 +414,9 @@ export default function CatalogPicker({
 
         {searchBar}
 
-        <div className="flex min-h-0 flex-1 basis-0 flex-col">{listEl}</div>
+        <div className="flex min-h-0 flex-[3] basis-0 flex-col">{listEl}</div>
 
-        <div className={`flex min-h-0 flex-1 basis-0 flex-col ${selected.length === 0 ? "max-sm:flex-none" : ""} border-t-2 border-[#0D47A1]/20 bg-[#F7FAFF] px-3 pb-2 pt-2`}>
+        <div className={`flex min-h-0 flex-[2] basis-0 flex-col ${selected.length === 0 ? "max-sm:flex-none" : ""} border-t-2 border-[#0D47A1]/20 bg-[#F7FAFF] px-3 pb-2 pt-2`}>
           <p className="shrink-0 px-1 text-[11px] font-black uppercase tracking-wider text-black">Selected Items: {selected.length}</p>
           {selected.length === 0 && (
             <p className="mt-1.5 flex min-h-0 flex-1 max-sm:py-3 items-center justify-center rounded-lg border border-dashed border-black/15 bg-white text-[11px] font-semibold text-black/65">Ticked items appear here.</p>

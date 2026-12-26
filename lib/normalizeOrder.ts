@@ -3,6 +3,7 @@
 
 import { ORDER_STATUS } from './orderStatus';
 import { isUuid } from './ids';
+import { realCustomerName } from './customerName';
 
 import { getOrderTotals } from './orderTotals';
 import { lineTaxFields, normalizeSaleType } from './gst';
@@ -16,7 +17,7 @@ export function normalizeOrder(r: any) {
   const paid = totals.paid;
   const balance = totals.balance;
 
-  const customerName = (r.customer_name ?? r.customerName ?? r.name ?? r.customers?.name ?? '').trim() || 'Counter Customer';
+  const customerName = realCustomerName(r.customer_name ?? r.customerName ?? r.name ?? r.customers?.name);
   const customerPhone = (r.phone ?? r.customer_phone ?? r.customerPhone ?? r.customers?.phone ?? '').trim();
   const customerAddress = (r.address ?? r.customer_address ?? r.customerAddress ?? r.customers?.address ?? '').trim();
   const rawDate = r.created_at || r.bill_date || r.createdAt || r.date || new Date().toISOString();
