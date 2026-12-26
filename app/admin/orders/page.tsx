@@ -1,5 +1,6 @@
 "use client";
 
+import { realCustomerName } from "@/lib/customerName";
 import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -505,7 +506,7 @@ export default function AdminOrdersPage() {
                   </tr>
                 ) : (
                   filteredOrders.slice(0, visibleCount).map((o) => {
-                    const custName = o.customers?.name || o.customer_name || "Counter Customer";
+                    const custName = realCustomerName(o.customers?.name || o.customer_name) || "—";
                     const custPhone = o.customers?.phone || o.customer_phone || "";
                     const totals = getOrderTotals(o);
                     const subtotal = totals.subtotal;

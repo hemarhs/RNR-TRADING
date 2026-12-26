@@ -1,5 +1,6 @@
 "use client";
 
+import { realCustomerName } from "@/lib/customerName";
 import DateParts from "@/app/components/DateParts";
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
@@ -584,7 +585,7 @@ export default function AdminOutstandingCreditsPage() {
                   </tr>
                 ) : (
                   displayOrders.map((ord) => {
-                    const custName = ord.customer_name || "Counter Customer";
+                    const custName = realCustomerName(ord.customer_name) || "—";
                     const custPhone = ord.customer_phone || ord.phone || "";
                     const totals = calculateOrderTotals(ord);
                     const isCompleted =

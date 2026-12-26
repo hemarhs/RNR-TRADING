@@ -126,6 +126,7 @@ import UpiPaymentPanel from "@/app/components/UpiPaymentPanel";
 import type { UpiVia } from "@/lib/upi";
 import { CreateBarcodeModal } from "@/app/components/barcode/CreateBarcodeModal";
 import CatalogPicker, { type PickedItem, type PickerEntry } from "@/app/components/billing/CatalogPicker";
+import { realCustomerName } from "@/lib/customerName";
 import PeriodFilterBar from "@/app/components/PeriodFilterBar";
 import UserRoleFilter from "@/app/components/UserRoleFilter";
 import { matchesRoleFilter, type RoleFilter } from "@/lib/userRole";
@@ -260,7 +261,6 @@ const pfHint = "text-[9px] text-black/65 font-semibold mt-1";
 const custLabel = "flex h-4 items-center gap-2 text-[10px] font-bold text-[#000000] uppercase tracking-wider mb-2 whitespace-nowrap";
 const custBox =
   "w-full h-11 bg-white border border-black/15 hover:border-black/25 focus:border-[#64B5F6] rounded-lg px-4 text-[#000000] text-sm font-semibold focus:outline-none transition-colors placeholder:text-black/60 placeholder:font-normal shadow-sm";
-const WALK_IN_NAME = "Walk-in Customer";
 
 /** Item-level GST on a bill view: the GST total, then per rate its taxable value, CGST and SGST. */
 const money2 = (n: number) => (Number(n) || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -598,7 +598,6 @@ export default function POSBilling() {
   }
   const [isOnline, setIsOnline] = useState(false);
   const [customerName, setCustomerName] = useState("");
-  const isWalkIn = customerName.trim().toLowerCase() === WALK_IN_NAME.toLowerCase();
   const [customerPhone, setCustomerPhone] = useState("");
   const [customerAddress, setCustomerAddress] = useState("");
   const [customerBirthday, setCustomerBirthday] = useState("");
@@ -613,7 +612,7 @@ export default function POSBilling() {
       .then((profile) => {
         if (cancelled || !profile) return;
         if (profile.birth_date) setCustomerBirthday((cur) => cur || String(profile.birth_date).slice(0, 10));
-        if (profile.name) setCustomerName((cur) => cur || String(profile.name));
+        if (realCustomerName(profile.name)) setCustomerName((cur) => cur || realCustomerName(profile.name));
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -1354,23 +1353,23 @@ export default function POSBilling() {
   const knownCustomers = useMemo(() => {
     const map = new Map<string, { name: string; phone: string; address: string; last: string; bills: number }>();
     const add = (nameRaw: unknown, phoneRaw: unknown, addrRaw: unknown, when: unknown) => {
-      const name = String(nameRaw || "").trim();
+      const name = realCustomerName(nameRaw);
       const phone = String(phoneRaw || "").replace(/\D/g, "").slice(-10);
-      if (!phone && (!name || /^(guest|walk-in customer|counter customer)$/i.test(name))) return;
+      if (!phone && !name) return;
       const key = phone || `name:${name.toLowerCase()}`;
       const last = String(when || "");
       const cur = map.get(key);
       if (!cur) {
-        map.set(key, { name: /^(guest|walk-in customer)$/i.test(name) ? "" : name, phone, address: String(addrRaw || "").trim(), last, bills: 1 });
+        map.set(key, { name, phone, address: String(addrRaw || "").trim(), last, bills: 1 });
         return;
       }
       cur.bills += 1;
       if (last > cur.last) {
         cur.last = last;
-        if (name && !/^(guest|walk-in customer)$/i.test(name)) cur.name = name;
+        if (name) cur.name = name;
         if (addrRaw) cur.address = String(addrRaw).trim();
       }
-      if (!cur.name && name && !/^(guest|walk-in customer)$/i.test(name)) cur.name = name;
+      if (!cur.name && name) cur.name = name;
       if (!cur.address && addrRaw) cur.address = String(addrRaw).trim();
     };
     for (const o of orders) {
@@ -2246,7 +2245,7 @@ export default function POSBilling() {
       }
       const savedAdvance = await createAdvanceOrder({
         clientRef: pendingAdvanceRef.current.id,
-        customerName: customerName || "Guest",
+        customerName: customerName.trim(),
         customerPhone,
         customerAddress: customerAddress || null,
         subtotal,
@@ -2295,7 +2294,7 @@ export default function POSBilling() {
       pendingAdvanceRef.current = null;
 
       // Capture receipt details before clearing the form.
-      const receiptCustomerName = customerName || "Guest";
+      const receiptCustomerName = customerName.trim();
       const receiptCustomerPhone = customerPhone;
       const receiptItems = withLineTax(items).map((i) => ({
         snapshot_name: i.name,
@@ -2460,8 +2459,8 @@ export default function POSBilling() {
         invoiceNo: invoiceId,
         sale_type: (selectedAdvance as any).sale_type || "RETAIL",
         customer_gstin: (selectedAdvance as any).customer_gstin || null,
-        customerName: (selectedAdvance.customer_name || "Guest").trim(),
-        customer_name: (selectedAdvance.customer_name || "Guest").trim(),
+        customerName: realCustomerName(selectedAdvance.customer_name),
+        customer_name: realCustomerName(selectedAdvance.customer_name),
         customerPhone: selectedAdvance.customer_phone || "",
         customer_phone: selectedAdvance.customer_phone || "",
         phone: selectedAdvance.customer_phone || "",
@@ -2746,7 +2745,7 @@ export default function POSBilling() {
         saleType,
         customerGstin: customerGstin.trim().toUpperCase() || null,
         actor: role,
-        customerName: customerName || "Guest",
+        customerName: customerName.trim(),
         customerPhone: customerPhone,
         customerAddress: customerAddress || null,
         remarks: customerRemarks.trim() || null,
@@ -2816,8 +2815,8 @@ export default function POSBilling() {
         id: dbUuid || newOrderId,
         invoice_no: newOrderId,
         invoiceNo: newOrderId,
-        customerName: customerName.trim() || "Guest",
-        customer_name: customerName.trim() || "Guest",
+        customerName: customerName.trim(),
+        customer_name: customerName.trim(),
         customerPhone: customerPhone,
         customer_phone: customerPhone,
         phone: customerPhone,
@@ -4426,7 +4425,7 @@ export default function POSBilling() {
 
   /** The Revenue / Today's Sales / Products / Coupons buttons of Analytics. */
   const analyticsTabs = (
-    <div className="flex w-full items-center gap-0.5 rounded-2xl border border-black/10 bg-white p-1.5 shadow-xs overflow-x-auto scrollbar-none max-w-full shrink-0">
+    <div className="flex items-center gap-0.5 rounded-2xl border border-black/10 bg-white p-1.5 shadow-xs overflow-x-auto scrollbar-none max-w-full max-sm:w-full">
       {(["revenue", "today", "products", "coupons"] as const).map(
         (tab) => {
           const isActive = analyticsSubTab === tab;
@@ -4442,7 +4441,7 @@ export default function POSBilling() {
             <button
               key={tab}
               onClick={() => setAnalyticsSubTab(tab)}
-              className={`flex-1 px-4 py-1.5 max-sm:py-2 max-sm:px-1 max-sm:tracking-normal rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer shrink-0 ${
+              className={`px-3 py-1.5 max-sm:flex-1 max-sm:py-2 max-sm:px-1 max-sm:tracking-normal rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer shrink-0 ${
                 isActive
                   ? "bg-[#0D47A1] text-white shadow-sm"
                   : "text-black hover:bg-black/5"
@@ -5360,7 +5359,7 @@ export default function POSBilling() {
               {/* Deposit Receipt Card */}
               <div className="bg-white rounded-xl p-4 sm:p-5 border border-black/10 shadow-xs space-y-3">
                 <div className="text-[10px] font-extrabold text-gray-500 uppercase tracking-widest border-b border-gray-100 pb-2">
-                  Advance Receipt — {advanceReceipt.customerName}
+                  Advance Receipt{advanceReceipt.customerName ? ` — ${advanceReceipt.customerName}` : ""}
                 </div>
                 <div className="flex justify-between items-center text-xs">
                   <span className="font-semibold text-gray-600">Order Total</span>
@@ -5547,41 +5546,19 @@ export default function POSBilling() {
                         <label className={custLabel}>
                           <span><L lang={billingLang} k="customerName">Customer Name</L></span>
                         </label>
-                        <div className="relative">
-                          <input
-                            type="text"
-                            autoComplete="off"
-                            onFocus={() => setCustSuggestFor("name")}
-                            onBlur={() => setCustSuggestFor(null)}
-                            placeholder="Name"
-                            className={`${custBox} pr-[4.75rem]`}
-                            value={customerName}
-                            onChange={(e) => {
-                              setCustomerName(e.target.value);
-                              setCustSuggestFor("name");
-                            }}
-                          />
-                          <button
-                            type="button"
-                            onMouseDown={(e) => e.preventDefault()}
-                            onClick={() => {
-                              // Walk-in: no name or number needed. Tapping again clears it to type a real customer.
-                              if (isWalkIn) {
-                                setCustomerName("");
-                              } else {
-                                setCustomerName(WALK_IN_NAME);
-                                setCustSuggestFor(null);
-                              }
-                            }}
-                            aria-pressed={isWalkIn}
-                            title={isWalkIn ? "Clear walk-in and enter a customer" : "Bill as a walk-in customer"}
-                            className={`absolute right-1.5 top-1/2 -translate-y-1/2 h-8 rounded-md px-2 text-[9px] font-black uppercase tracking-wider transition-colors cursor-pointer ${
-                              isWalkIn ? "bg-[#0D47A1] text-white" : "bg-[#EAF3FF] text-[#0A3780] hover:bg-[#DCEBFF]"
-                            }`}
-                          >
-                            {billingLang === "ta" ? <L lang={billingLang} k="walkInCustomer">Walk-in</L> : "Walk-in"}
-                          </button>
-                        </div>
+                        <input
+                          type="text"
+                          autoComplete="off"
+                          onFocus={() => setCustSuggestFor("name")}
+                          onBlur={() => setCustSuggestFor(null)}
+                          placeholder="Name"
+                          className={custBox}
+                          value={customerName}
+                          onChange={(e) => {
+                            setCustomerName(e.target.value);
+                            setCustSuggestFor("name");
+                          }}
+                        />
                         {renderCustomerSuggestions("name")}
                       </div>
                       <div className="relative min-w-0">
@@ -5593,7 +5570,7 @@ export default function POSBilling() {
                           autoComplete="off"
                           onFocus={() => setCustSuggestFor("phone")}
                           onBlur={() => setCustSuggestFor(null)}
-                          placeholder={isWalkIn ? "Optional for walk-in" : "10-digit number"}
+                          placeholder="10-digit number"
                           maxLength={10}
                           className={custBox}
                           value={customerPhone}
@@ -6539,7 +6516,7 @@ export default function POSBilling() {
                       {/* Customer card */}
                       <div className="bg-white border border-slate-200 rounded-xl p-3.5">
                         <p className="text-[10px] font-bold uppercase tracking-wider text-[#546E7A]">CUSTOMER</p>
-                        <p className="text-sm font-extrabold text-black mt-0.5">{selectedAdvance.customer_name || "Guest"}</p>
+                        <p className="text-sm font-extrabold text-black mt-0.5">{selectedAdvance.customer_name || "—"}</p>
                         <p className="text-xs font-semibold text-slate-600 mt-0.5">{selectedAdvance.customer_phone || "—"}</p>
                       </div>
 
@@ -6938,7 +6915,7 @@ export default function POSBilling() {
                         <p className="font-black text-black">{created.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}</p>
                         <p className="text-[10px] font-semibold text-black/65">{created.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true })}</p>
                       </div>
-                      <div className="font-bold text-black truncate">{a.customer_name || "Guest"}</div>
+                      <div className="font-bold text-black truncate">{a.customer_name || "—"}</div>
                       <div className="font-mono font-bold text-black">{a.customer_phone || "—"}</div>
                       <div>
                         <p className="text-sm font-black text-black">₹{rowTotals.total.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</p>
@@ -7266,7 +7243,7 @@ export default function POSBilling() {
                             <div className="flex items-start justify-between gap-3">
                               <div className="min-w-0">
                                 <p className="text-xs font-semibold text-black">{order.invoiceNo || order.invoice_no || order.id}</p>
-                                <p className="mt-0.5 text-sm font-bold text-black">{order.customerName}</p>
+                                <p className="mt-0.5 text-sm font-bold text-black">{order.customerName || "—"}</p>
                                 <p className="font-mono text-xs font-bold text-black">{order.customerPhone || "-"}</p>
                               </div>
                               <div className="shrink-0 text-right">
@@ -7360,7 +7337,7 @@ export default function POSBilling() {
                                 </span>
                               </td>
                               <td className="p-4 max-[1359px]:px-2 text-xs font-bold text-[#000000]">
-                                {order.customerName}
+                                {order.customerName || "—"}
                               </td>
                               <td className="p-4 max-[1359px]:px-2 text-xs font-mono font-bold text-[#000000]">
                                 {order.customerPhone || "-"}
@@ -7418,39 +7395,55 @@ export default function POSBilling() {
 
         {(role === "admin" || isSales) && activeTab === "analytics" && (
           <div className="flex-1 flex flex-col max-w-[1400px] min-w-0 mx-auto w-full pb-8 sm:pr-2">
-            {/* Header Panel */}
-            <div className="mb-4">
-              <h2 className="text-[28px] font-black text-black tracking-tight leading-tight">
-                {analyticsFilterName ? `${analyticsFilterName} Revenue` : "Revenue Analytics"}
-              </h2>
-              <p className="text-xs text-black/70 font-semibold mt-1">
-                {analyticsFilterName ? `${analyticsFilterName} bills only, in every card and chart below` : "All completed invoices — full store & channel insights"}
-              </p>
-            </div>
-            {/* Filters: a grid of two equal columns, the same columns as the Net Earnings and Total Expenses cards, so
-                every box starts and ends in line. Period | bill type, page tabs | dates, and under Retail or
-                Wholesale a full-width GST / Non-GST row. Today's Sales has no period: tabs | bill type. */}
-            <div className="mb-6 grid grid-cols-1 gap-2 xl:grid-cols-2 xl:gap-x-4">
+            {/* Header: the same as Advance Orders, Quotations and Order History, Period and From / To beside the title. */}
+            <div className="mb-3 flex flex-col items-start justify-between gap-3 xl:flex-row xl:items-center">
+              <div className="min-w-0">
+                <h2 className="text-[28px] font-black text-black tracking-tight leading-tight whitespace-nowrap xl:max-[1339px]:text-[22px]">Revenue Analytics</h2>
+                <p className="text-xs text-black/70 font-semibold mt-1">
+                  {analyticsFilterName ? `${analyticsFilterName} bills only` : "All completed invoices"}
+                </p>
+              </div>
               {analyticsSubTab !== "today" && (
-                <div className="flex min-w-0 max-xl:order-1">
-                  <PeriodFilterBar
-                    part="periods"
-                    period={analyticsPeriod}
-                    from={analyticsStartDate}
-                    to={analyticsEndDate}
-                    onChange={setAnalyticsRange}
-                  />
-                </div>
+                <PeriodFilterBar period={analyticsPeriod} from={analyticsStartDate} to={analyticsEndDate} onChange={setAnalyticsRange} compact />
               )}
-              <div className={`flex min-w-0 max-xl:order-2 ${analyticsSubTab === "today" ? "xl:order-2" : ""}`}>
-                <div className="flex w-full max-w-full items-center gap-0.5 overflow-x-auto scrollbar-none rounded-2xl border border-black/10 bg-white p-1.5 shadow-xs" role="group" aria-label="Bill type">
+            </div>
+            {/* Page tabs at the left. Which bills the whole page counts at the right, under the dates;
+                Retail and Wholesale add a GST / Non-GST box beside it. */}
+            <div className="mb-6 flex flex-wrap items-center justify-between gap-2">
+              {analyticsTabs}
+              <div className="flex flex-wrap items-center gap-2 max-sm:order-first max-sm:w-full max-sm:flex-col-reverse max-sm:items-stretch sm:ml-auto sm:justify-end">
+                {hasNestedTax(analyticsFilter.scope) && (
+                  <div
+                    className="flex items-center gap-0.5 rounded-2xl border border-[#64B5F6]/60 bg-[#F7FAFF] p-1.5 shadow-xs"
+                    role="group"
+                    aria-label={`${analyticsFilter.scope === "retail" ? "Retail" : "Wholesale"} GST filter`}
+                  >
+                    <span className="px-2 text-[9px] font-black uppercase tracking-wider text-[#0A3780]">
+                      {analyticsFilter.scope === "retail" ? "Retail" : "Wholesale"}:
+                    </span>
+                    {TAX_SCOPES.map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        aria-pressed={analyticsFilter.tax === key}
+                        onClick={() => setAnalyticsFilter((f) => ({ ...f, tax: key }))}
+                        className={`px-3 py-1.5 max-sm:flex-1 max-sm:py-2 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
+                          analyticsFilter.tax === key ? "bg-[#0D47A1] text-white shadow-sm" : "text-black hover:bg-black/5"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="flex items-center gap-0.5 rounded-2xl border border-black/10 bg-white p-1.5 shadow-xs" role="group" aria-label="Bill type">
                   {BILL_SCOPES.map(([key, label]) => (
                     <button
                       key={key}
                       type="button"
                       aria-pressed={analyticsFilter.scope === key}
                       onClick={() => setAnalyticsFilter({ scope: key, tax: "all" })}
-                      className={`shrink-0 flex-1 px-2 py-1.5 max-sm:py-2 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
+                      className={`px-3 py-1.5 max-sm:flex-1 max-sm:py-2 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
                         analyticsFilter.scope === key ? "bg-[#0D47A1] text-white shadow-sm" : "text-black hover:bg-black/5"
                       }`}
                     >
@@ -7459,42 +7452,6 @@ export default function POSBilling() {
                   ))}
                 </div>
               </div>
-              <div className={`flex min-w-0 max-xl:order-5 ${analyticsSubTab === "today" ? "xl:order-1" : ""}`}>{analyticsTabs}</div>
-              {analyticsSubTab !== "today" && (
-                <div className="flex min-w-0 max-xl:order-4">
-                  <PeriodFilterBar
-                    part="dates"
-                    period={analyticsPeriod}
-                    from={analyticsStartDate}
-                    to={analyticsEndDate}
-                    onChange={setAnalyticsRange}
-                  />
-                </div>
-              )}
-              {hasNestedTax(analyticsFilter.scope) && (
-                <div
-                  className="flex w-full max-w-full items-center gap-0.5 rounded-2xl border border-[#64B5F6]/60 bg-[#F7FAFF] p-1.5 shadow-xs max-xl:order-3 xl:order-last xl:col-span-2"
-                  role="group"
-                  aria-label={`${analyticsFilter.scope === "retail" ? "Retail" : "Wholesale"} GST filter`}
-                >
-                  <span className="px-2 text-[9px] font-black uppercase tracking-wider text-[#0A3780]">
-                    {analyticsFilter.scope === "retail" ? "Retail" : "Wholesale"}:
-                  </span>
-                  {TAX_SCOPES.map(([key, label]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      aria-pressed={analyticsFilter.tax === key}
-                      onClick={() => setAnalyticsFilter((f) => ({ ...f, tax: key }))}
-                      className={`shrink-0 flex-1 px-3 py-1.5 max-sm:py-2 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
-                        analyticsFilter.tax === key ? "bg-[#0D47A1] text-white shadow-sm" : "text-black hover:bg-black/5"
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              )}
             </div>
 
             {/* Tab Contents */}
@@ -9536,7 +9493,7 @@ export default function POSBilling() {
                       Customer Name
                     </div>
                     <div className="text-sm font-semibold text-[#000000]">
-                      {selectedOrder.customerName}
+                      {selectedOrder.customerName || "—"}
                     </div>
                   </div>
                   <div>

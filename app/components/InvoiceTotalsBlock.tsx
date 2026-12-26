@@ -26,7 +26,7 @@ export default function InvoiceTotalsBlock({
       : "Manual Discount";
 
   return (
-    <div className={`w-full sm:w-72 print:w-64 shrink-0 space-y-2 text-xs ${className}`}>
+    <div className={`w-full sm:w-72 print:w-64 shrink-0 space-y-2 text-xs max-sm:not-print:w-[54%] max-sm:not-print:space-y-1.5 max-sm:not-print:[&_span]:text-[10px] max-sm:not-print:[&_.font-mono]:font-sans max-sm:not-print:[&>div]:gap-2 ${className}`}>
       {/* Subtotal */}
       <div className="flex justify-between items-center text-zinc-600">
         <span>Subtotal</span>
@@ -140,10 +140,10 @@ export default function InvoiceTotalsBlock({
 
       {/* Divider & TOTAL */}
       <div className="border-t-2 border-shop py-2 mt-2 flex justify-between items-baseline">
-        <span className="text-sm font-black uppercase tracking-wider text-shop">
+        <span className="text-sm font-black uppercase tracking-wider text-shop max-sm:not-print:!text-[11px]">
           {totals.gstAmount > 0 ? (totals.lineTax && totals.lineTaxMode === "mixed" ? "TOTAL" : totals.taxMode === "exclusive" ? "TOTAL (GST added)" : "TOTAL (incl. GST)") : "TOTAL"}
         </span>
-        <span className="font-mono font-black text-base text-shop tabular-nums whitespace-nowrap">
+        <span className="font-mono font-black text-base text-shop max-sm:not-print:!text-[13px] tabular-nums whitespace-nowrap">
           ₹{formatINR(totals.grandTotal)}
         </span>
       </div>

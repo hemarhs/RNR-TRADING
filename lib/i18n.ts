@@ -47,7 +47,6 @@ const TA = {
   customerName: 'வாடிக்கையாளர் பெயர்',
   mobileNumber: 'கைபேசி எண்',
   billDate: 'ரசீது தேதி',
-  walkInCustomer: 'நேரடி வாடிக்கையாளர்',
   additionalDetails: 'கூடுதல் விவரங்கள்',
   remarks: 'குறிப்புகள்',
   gstin: 'GST எண்',

@@ -1,5 +1,6 @@
 "use server";
 
+import { realCustomerName } from "@/lib/customerName";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 
 const MIGRATION_HINT = "Birthdays need a database update: run supabase_birthdays_migration.sql in Supabase.";
@@ -39,8 +40,8 @@ export async function saveCustomerBirthday(input: { phone: string; name?: string
   if (key.length !== 10) return { success: false, error: "Enter a valid 10-digit mobile number" };
   try {
     const row: Record<string, any> = { phone: key, updated_at: new Date().toISOString() };
-    if (input.name && input.name.trim() && !/^(guest|walk-in customer|counter customer)$/i.test(input.name.trim())) {
-      row.name = input.name.trim();
+    if (realCustomerName(input.name)) {
+      row.name = realCustomerName(input.name);
     }
     if (input.birthDate) row.birth_date = input.birthDate;
     const { error } = await supabase.from("customer_profiles").upsert(row, { onConflict: "phone" });
@@ -79,10 +80,10 @@ export async function fetchBirthdayCustomers(): Promise<{ customers: BirthdayCus
       if (existing) {
         existing.orders += 1;
       } else {
-        const name = String(o.customer_name || "").trim();
+        const name = realCustomerName(o.customer_name);
         map.set(key, {
           phone: key,
-          name: /^(guest|counter customer)$/i.test(name) ? "" : name,
+          name,
           birth_date: null,
           last_purchase: o.created_at || null,
           orders: 1,

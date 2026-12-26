@@ -9,6 +9,7 @@ import { getOrderTotals, numberToWords } from "@/lib/orderTotals";
 import { buildPaymentRows, paymentModeLabel, upiViaOf } from "@/lib/paymentRows";
 import InvoiceTotalsBlock from "./InvoiceTotalsBlock";
 import { invoiceTitleFor } from "@/lib/orderStatus";
+import { realCustomerName } from "@/lib/customerName";
 
 /** Invoice logo: the print logo (public/logo-print.jpg), else the shop logo, else the shop name.
  *  Thermal receipts never print a logo. */
@@ -114,7 +115,7 @@ export interface PrintableReceiptProps {
   hidePayment?: boolean;
   /** Line under "Terms & Notes" (e.g. quotation notes). */
   notes?: string | null;
-  /** On screen, always the A4 layout at full page width, only as tall as its content (never the stacked phone layout). See A4SheetPreview. */
+  /** On screen with the page margins of the printed A4 sheet (quotations). */
   sheet?: boolean;
 }
 
@@ -177,6 +178,7 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
   // A quotation is an offer, not a bill: no "Bill No", no time of sale, offer terms instead of receipt terms.
   const isQuote = String(order.status || "").toUpperCase() === "QUOTATION";
   const saleType = String(order.sale_type || "").toUpperCase() === "WHOLESALE" ? "Wholesale" : String(order.sale_type || "").toUpperCase() === "RETAIL" ? "Retail" : "";
+  const customerName = realCustomerName(order.customer_name);
   const customerGstin = String(order.customer_gstin || "").trim();
 
   const formattedDate = order.created_at
@@ -325,10 +327,13 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
           <div key={m.label}>{row(`${m.label}: ${m.value}`, "")}</div>
         ))}
         {saleType && row(`Type: ${saleType}`, "")}
-        <p className="break-words">
-          Name: {order.customer_name?.trim() || "Walk-in"}
-          {order.customer_phone ? ` · ${order.customer_phone}` : ""}
-        </p>
+        {customerName && (
+          <p className="break-words">
+            Name: {customerName}
+            {order.customer_phone ? ` · ${order.customer_phone}` : ""}
+          </p>
+        )}
+        {!customerName && order.customer_phone && <p className="break-words">Mobile: {order.customer_phone}</p>}
         {customerGstin && <p className="break-words">Cust. GSTIN: {customerGstin}</p>}
 
         {line}
@@ -420,7 +425,9 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
   }
 
   return (
-    <div className={`invoice-sheet mx-auto bg-white font-sans text-black border border-zinc-200 print:border-none print:p-0 print:m-0 print:max-w-none ${sheet ? "w-[210mm] px-[15mm] py-[14mm]" : "w-full max-w-[210mm] p-3.5 sm:p-6 md:p-8 rounded-lg"}`}>
+    <div className={`invoice-sheet mx-auto bg-white font-sans text-black border border-zinc-200 print:border-none print:p-0 print:m-0 print:max-w-none w-full max-w-[210mm] ${sheet ? "p-3 sm:px-[15mm] sm:py-[14mm]" : "p-3 sm:p-6 md:p-8 rounded-lg"}`}>
+      {/* One layout everywhere: phones keep the same columns as the desktop page, with smaller type and margins
+          (the max-sm:not-print: classes), so nothing is stacked differently, scaled down or cut off. Print never uses them. */}
       <style>{`
         @media print {
           @page {
@@ -454,10 +461,10 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
       `}</style>
 
       {/* Header */}
-      <div className={`flex ${sheet ? "flex-row" : "flex-col sm:flex-row"} justify-between items-start gap-4 border-b border-zinc-200 pb-5`}>
-        <div>
+      <div className={`flex flex-row ${sheet ? "" : "print:max-sm:flex-col"} justify-between items-start gap-4 max-sm:not-print:gap-3 border-b border-zinc-200 pb-5 max-sm:not-print:pb-3`}>
+        <div className="min-w-0 max-sm:not-print:flex-1 max-sm:not-print:[&_p]:text-[10px]">
           <PrintLogo
-            className="block h-20 w-auto max-w-[240px] object-contain object-left"
+            className="block h-20 w-auto max-w-[240px] object-contain object-left max-sm:not-print:h-12 max-sm:not-print:max-w-full"
             fallback={
               <h1 className="text-xl font-black tracking-tight text-zinc-900 uppercase">
                 {BRAND_EN}
@@ -470,16 +477,16 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
           <p className="text-xs text-zinc-600 mt-1 font-medium">
             Phone: +91 {BRAND_PHONE_DISPLAY}
           </p>
-          {BRAND_EMAIL && <p className="text-xs text-zinc-600 font-medium">Email: {BRAND_EMAIL}</p>}
+          {BRAND_EMAIL && <p className="text-xs text-zinc-600 font-medium wrap-anywhere">Email: {BRAND_EMAIL}</p>}
           {isGst && (
             <p className="text-xs text-zinc-800 font-semibold mt-1">
               Place of Supply: Tamil Nadu (33)
             </p>
           )}
         </div>
-        <div className={`${sheet ? "text-right" : "sm:text-right"} shrink-0`}>
+        <div className={`text-right ${sheet ? "" : "print:max-sm:text-left"} shrink-0 max-sm:not-print:max-w-[48%] max-sm:not-print:[&_p]:text-[10px]`}>
           <span
-            className={`inline-block px-3 py-1 text-xs font-black rounded uppercase tracking-wider ${
+            className={`inline-block px-3 py-1 text-xs font-black rounded uppercase tracking-wider max-sm:not-print:px-2 max-sm:not-print:text-[10px] ${
               isUnsettledCredit
                 ? "bg-amber-100 text-amber-900 border border-amber-300"
                 : "bg-[#EAF3FF] border border-[#C9DCF0] text-shop"
@@ -504,21 +511,17 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
       </div>
 
       {/* Top Customer Row / Place of Supply */}
-      <div className={`py-4 border-b border-zinc-200 flex ${sheet ? "flex-row" : "flex-col sm:flex-row"} justify-between items-start gap-4 text-xs`}>
-        <div>
-          <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-            BILLED TO
-          </div>
-          <div className="text-sm font-semibold text-zinc-900">
-            {order.customer_name?.trim() ? order.customer_name : "Counter Customer"}
-          </div>
-          {order.customer_phone ? (
+      <div className={`py-4 max-sm:not-print:py-3 border-b border-zinc-200 flex flex-row ${sheet ? "" : "print:max-sm:flex-col"} justify-between items-start gap-4 text-xs`}>
+        <div className="min-w-0">
+          {(customerName || order.customer_phone || order.customer_address || customerGstin) && (
+            <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+              BILLED TO
+            </div>
+          )}
+          {customerName && <div className="text-sm font-semibold text-zinc-900 wrap-anywhere max-sm:not-print:text-xs">{customerName}</div>}
+          {order.customer_phone && (
             <div className="text-xs text-zinc-600 font-mono mt-0.5">
               +91 {order.customer_phone}
-            </div>
-          ) : (
-            <div className="text-xs text-zinc-500 italic mt-0.5">
-              Walk-in Counter Sale
             </div>
           )}
           {order.customer_address && (
@@ -531,7 +534,7 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
           )}
         </div>
 
-        <div className={`${sheet ? "text-right" : "sm:text-right"} text-xs`}>
+        <div className={`shrink-0 text-right ${sheet ? "" : "print:max-sm:text-left"} text-xs`}>
           <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
             PLACE OF SUPPLY
           </div>
@@ -539,43 +542,9 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
         </div>
       </div>
 
-      {/* Items Section: Mobile Stacked Layout (<= 640px) & Desktop Table */}
-      <div className="py-4">
-        {/* Mobile View: Item Name stacked above Qty / Rate / Total with zero horizontal overflow */}
-        <div className={`${sheet ? "hidden" : "sm:hidden print:hidden"} divide-y divide-zinc-200 border-t border-b border-zinc-200`}>
-          {receiptItems.map((item, index) => {
-            const unitPrice = Number(item.snapshot_price ?? (item as any).price ?? (item as any).rate ?? 0);
-            const qty = Number(item.quantity ?? (item as any).qty ?? 1);
-            const itemTotal = Math.round(unitPrice * qty * 100) / 100;
-            const qtyLabel = isQuote ? quoteQty(soldAs(item, qty)) : formatLineQty(qty, item.unit, item.sell_type, item.tier_qty_base);
-            const rateSuffix = isQuote ? "" : lineRateSuffix(item.unit, item.sell_type, item.tier_qty_base);
-              const rateFor = isQuote ? quoteRateFor(soldAs(item, qty)) : "";
-            const name = item.snapshot_name || (item as any).name || (item as any).product_name || "Item";
-            return (
-              <div key={index} className="py-2.5 space-y-1.5">
-                <div className="flex items-start justify-between gap-2">
-                  <span className="flex min-w-0 items-center gap-2 font-semibold text-xs text-zinc-900 leading-snug break-words">
-                    <ItemPhoto url={item.image_url} />
-                    <span className="min-w-0">
-                      {index + 1}. {name}
-                      {lineTaxNote(item) ? <span className="block text-[10px] font-medium text-zinc-500">{lineTaxNote(item)}</span> : null}
-                    </span>
-                  </span>
-                  <span className="font-mono font-bold text-xs text-zinc-900 tabular-nums whitespace-nowrap">
-                    ₹{formatINR(itemTotal)}
-                  </span>
-                </div>
-                <div className="flex justify-between items-center text-[11px] text-zinc-600 font-mono">
-                  <span>Qty: <strong className="text-zinc-800 font-medium">{qtyLabel}</strong></span>
-                  <span className="tabular-nums">Rate: ₹{formatINR(unitPrice)}{rateSuffix}{rateFor && ` per ${rateFor}`}</span>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Desktop / Print Table with fixed layout, right-aligned numbers */}
-        <table className={`${sheet ? "table" : "hidden sm:table print:table"} w-full text-left text-xs border-collapse table-fixed`}>
+      {/* Items. On phones the number columns take the width they need and the item name wraps in the rest. */}
+      <div className="py-4 max-sm:not-print:py-3 max-sm:not-print:overflow-x-auto">
+        <table className="w-full text-left text-xs border-collapse table-fixed max-sm:not-print:table-auto max-sm:not-print:text-[10px] max-sm:not-print:[&_td]:px-1 max-sm:not-print:[&_th]:px-1 max-sm:not-print:[&_td]:py-2 max-sm:not-print:[&_th]:text-[9px] max-sm:not-print:[&_th]:tracking-normal">
           <thead>
             <tr className="border-b border-zinc-200 text-[10px] font-bold text-zinc-500 uppercase tracking-wider bg-gray-50/50">
               <th className="py-2.5 px-2 text-center w-[6%]">#</th>
@@ -599,7 +568,7 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
                   <td className="py-2.5 px-2 text-center text-zinc-500 font-mono w-[6%]">
                     {index + 1}
                   </td>
-                  <td className="py-2.5 px-2 text-left w-[44%] break-words">
+                  <td className="py-2.5 px-2 text-left w-[44%] break-words max-sm:not-print:min-w-[5.5rem] max-sm:not-print:wrap-anywhere">
                     <div className="flex items-center gap-2 font-medium text-zinc-900">
                       <ItemPhoto url={item.image_url} />
                       <span className="min-w-0">
@@ -611,14 +580,14 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
                       </span>
                     </div>
                   </td>
-                  <td className="py-2.5 px-2 text-center text-zinc-800 font-medium w-[12%]">
+                  <td className="py-2.5 px-2 text-center text-zinc-800 font-medium w-[12%] max-sm:not-print:whitespace-nowrap">
                     {qtyLabel}
                   </td>
-                  <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap text-zinc-600 w-[18%]">
-                    ₹{formatINR(unitPrice)}{rateSuffix}
+                  <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap text-zinc-600 w-[18%] max-sm:not-print:font-sans">
+                    ₹{formatINR(unitPrice)}{rateSuffix && <span className="max-sm:not-print:block">{rateSuffix}</span>}
                     {rateFor && <span className="block font-sans text-[10px] text-zinc-500">per {rateFor}</span>}
                   </td>
-                  <td className="py-2.5 px-2 text-right font-mono font-semibold tabular-nums whitespace-nowrap text-zinc-900 w-[20%]">
+                  <td className="py-2.5 px-2 text-right font-mono max-sm:not-print:font-sans font-semibold tabular-nums whitespace-nowrap text-zinc-900 w-[20%]">
                     ₹{formatINR(itemTotal)}
                   </td>
                 </tr>
@@ -629,9 +598,9 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
       </div>
 
       {/* Totals & Breakdown: Accounting Layout */}
-      <div className={`border-t border-zinc-200 pt-4 flex ${sheet ? "flex-row gap-8" : "flex-col sm:flex-row gap-6 sm:gap-8"} justify-between items-start text-xs`}>
+      <div className={`border-t border-zinc-200 pt-4 max-sm:not-print:pt-3 flex flex-row ${sheet ? "gap-8" : "gap-6 sm:gap-8 print:max-sm:flex-col"} max-sm:not-print:gap-3 justify-between items-start text-xs max-sm:not-print:[&_*]:tracking-normal`}>
         {/* Left Side: Words Breakdown & Terms */}
-        <div className="space-y-3.5 max-w-sm flex-1 w-full min-w-0">
+        <div className={`space-y-3.5 max-w-sm flex-1 ${sheet ? "" : "print:max-sm:flex-none"} w-full min-w-0 max-sm:not-print:[&_div]:text-[10px] max-sm:not-print:[&_p]:text-[10px]`}>
           <div>
             <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
               AMOUNT IN WORDS
@@ -668,7 +637,7 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
         </div>
 
         {/* Right Side: Financial Lines & Grand Total Block */}
-        <InvoiceTotalsBlock totals={totals} couponCode={(order as any).coupon_code || null} className={sheet ? "!w-64" : ""} />
+        <InvoiceTotalsBlock totals={totals} couponCode={(order as any).coupon_code || null} className={sheet ? "sm:!w-64" : ""} />
       </div>
 
       {/* Footer */}

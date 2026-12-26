@@ -1,12 +1,13 @@
 import { BRAND_EN, INSTAGRAM_PROFILE_LINK } from './brand'
+import { realCustomerName } from './customerName'
 
 const CAMERA = String.fromCodePoint(0x1f4f8) // 📸
 const RECEIPT = String.fromCodePoint(0x1f9fe) // 🧾
 
-/** "Hello Priya!" - or just "Hello!" for walk-in bills without a real name. */
+/** "Hello Priya!" - or just "Hello!" for bills without a customer name. */
 const greeting = (name?: string | null) => {
-  const n = (name || '').trim()
-  return n && !/^(guest|counter customer|customer|walk-in customer|walk-in)$/i.test(n) ? `Hello ${n}!` : 'Hello!'
+  const n = realCustomerName(name)
+  return n ? `Hello ${n}!` : 'Hello!'
 }
 
 /**
