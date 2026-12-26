@@ -1,6 +1,6 @@
 "use client";
 
-import { realCustomerName } from "@/lib/customerName";
+import { realCustomerName, saleCustomerName } from "@/lib/customerName";
 import DateParts from "@/app/components/DateParts";
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
@@ -250,7 +250,7 @@ export default function AdminOutstandingCreditsPage() {
 
   // Handle WhatsApp Reminder
   const handleWhatsAppShare = (ord: any) => {
-    const custName = ord.customerName || ord.customer_name || "Valued Customer";
+    const custName = realCustomerName(ord.customerName || ord.customer_name) || "Valued Customer";
     const invNo = ord.invoiceNo || ord.invoice_no || ord.id;
     const totals = calculateOrderTotals(ord);
     const balanceFormatted = formatINR(totals.balance);
@@ -585,7 +585,7 @@ export default function AdminOutstandingCreditsPage() {
                   </tr>
                 ) : (
                   displayOrders.map((ord) => {
-                    const custName = realCustomerName(ord.customer_name) || "—";
+                    const custName = saleCustomerName(ord.customer_name);
                     const custPhone = ord.customer_phone || ord.phone || "";
                     const totals = calculateOrderTotals(ord);
                     const isCompleted =

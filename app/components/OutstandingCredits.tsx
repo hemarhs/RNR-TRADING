@@ -1,6 +1,6 @@
 "use client";
 
-import { realCustomerName } from "@/lib/customerName";
+import { realCustomerName, saleCustomerName } from "@/lib/customerName";
 import UserRoleFilter from "@/app/components/UserRoleFilter";
 import { matchesRoleFilter, type RoleFilter } from "@/lib/userRole";
 import DateParts from "@/app/components/DateParts";
@@ -238,7 +238,7 @@ export default function OutstandingCredits({
       return [
         o.invoice_number || o.invoice_no || o.invoiceNo || o.order_id || `#INV-${String(o.id).slice(0, 8).toUpperCase()}`,
         ymd(o.bill_date || o.created_at),
-        realCustomerName(o.customer_name),
+        saleCustomerName(o.customer_name),
         o.customer_phone || "",
         t.total.toFixed(2),
         t.paid.toFixed(2),
@@ -379,7 +379,7 @@ export default function OutstandingCredits({
 
     const dueStr = norm.credit_due_date || norm.due_date;
     const dueText = dueStr ? ` The payment is due on ${formatDate(String(dueStr))}.` : "";
-    const message = `Hello${norm.customerName ? ` ${norm.customerName}` : ""},\nThis is a friendly reminder from ${BRAND_EN} regarding your pending credit invoice #${orderId} for ₹${balanceFormatted}.${dueText}\nThank you!`;
+    const message = `Hello${realCustomerName(norm.customerName) ? ` ${realCustomerName(norm.customerName)}` : ""},\nThis is a friendly reminder from ${BRAND_EN} regarding your pending credit invoice #${orderId} for ₹${balanceFormatted}.${dueText}\nThank you!`;
     const link = waLink(phone, message);
     if (!link) {
       toast.error("No valid phone number for this customer");
@@ -618,7 +618,7 @@ export default function OutstandingCredits({
                     <div key={order.id} className="p-4 space-y-3">
                       <div className="flex items-start justify-between gap-3">
                         <div>
-                          <p className="font-black text-gray-900 text-sm">{realCustomerName(order.customer_name) || "—"}</p>
+                          <p className="font-black text-gray-900 text-sm">{saleCustomerName(order.customer_name)}</p>
                           <p className="text-xs font-bold text-black mt-0.5">
                             {order.invoice_number || order.invoice_no || order.invoiceNo || order.order_id || `#INV-${String(order.id).slice(0, 8).toUpperCase()}`} • {order.customer_phone || "No phone"}
                           </p>
@@ -746,7 +746,7 @@ export default function OutstandingCredits({
                             {order.invoice_number || order.invoice_no || order.invoiceNo || order.order_id || `#INV-${String(order.id).slice(0, 8).toUpperCase()}`}
                           </td>
                           <td className="px-4 py-4">
-                            <div className="font-bold text-black text-xs">{realCustomerName(order.customer_name) || "—"}</div>
+                            <div className="font-bold text-black text-xs">{saleCustomerName(order.customer_name)}</div>
                             <div className="font-mono text-[10px] text-black/70 font-bold">{order.customer_phone || "—"}</div>
                           </td>
                           <td className="px-4 py-4 font-black text-black">
@@ -880,7 +880,7 @@ export default function OutstandingCredits({
                   <div key={order.id} className="p-4 space-y-2.5">
                     <div className="flex items-start justify-between gap-3">
                       <div>
-                        <p className="font-black text-gray-900 text-sm">{realCustomerName(order.customer_name) || "—"}</p>
+                        <p className="font-black text-gray-900 text-sm">{saleCustomerName(order.customer_name)}</p>
                         <p className="text-xs font-bold text-black mt-0.5">
                           {order.invoice_number || order.invoice_no || order.invoiceNo || order.order_id || `#INV-${String(order.id).slice(0, 8).toUpperCase()}`} • {order.customer_phone || "No phone"}
                         </p>
@@ -961,7 +961,7 @@ export default function OutstandingCredits({
                           {order.invoice_number || order.invoice_no || order.invoiceNo || order.order_id || `#INV-${String(order.id).slice(0, 8).toUpperCase()}`}
                         </td>
                         <td className="px-4 py-4">
-                          <div className="font-bold text-black text-xs">{realCustomerName(order.customer_name) || "—"}</div>
+                          <div className="font-bold text-black text-xs">{saleCustomerName(order.customer_name)}</div>
                           <div className="font-mono text-[10px] text-black/70 font-bold">{order.customer_phone || "—"}</div>
                         </td>
                         <td className="px-4 py-4 font-black text-black">

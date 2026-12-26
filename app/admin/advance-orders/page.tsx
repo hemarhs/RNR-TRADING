@@ -1,6 +1,6 @@
 "use client";
 
-import { realCustomerName } from "@/lib/customerName";
+import { saleCustomerName } from "@/lib/customerName";
 import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -547,7 +547,7 @@ export default function AdminAdvanceOrdersPage() {
                         </td>
                         <td className="px-4 py-3">
                           <div className="font-semibold text-gray-900">
-                            {realCustomerName(a.customer_name) || "—"}
+                            {saleCustomerName(a.customer_name)}
                           </div>
                           {(a.phone || a.customer_phone) && (
                             <div className="text-[11px] font-mono text-gray-500">
@@ -627,7 +627,7 @@ export default function AdminAdvanceOrdersPage() {
             <div className="text-center">
               <p className="text-base font-black text-gray-900">Order Completed!</p>
               <p className="text-xs text-gray-500 mt-1">
-                {completionPopup.order?.customer_name || "Customer"} — ₹{Number(completionPopup.paid).toLocaleString("en-IN", { minimumFractionDigits: 2 })} collected
+                {saleCustomerName(completionPopup.order?.customer_name)} — ₹{Number(completionPopup.paid).toLocaleString("en-IN", { minimumFractionDigits: 2 })} collected
               </p>
               <p className="text-[10px] text-gray-500 mt-0.5 font-mono">
                 {completionPopup.order?.invoice_no || completionPopup.order?.invoiceNo || completionPopup.order?.id}

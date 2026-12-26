@@ -1,6 +1,6 @@
 "use client";
 
-import { realCustomerName } from "@/lib/customerName";
+import { saleCustomerName } from "@/lib/customerName";
 import { useEffect } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import { toast } from "@/lib/toast";
@@ -62,7 +62,7 @@ export default function CreditDueNotifier() {
 
           const amt = Number(o.balance_due ?? o.total ?? 0);
           const overdue = due < today;
-          const msg = `${overdue ? "Overdue" : "Due today"}: ${realCustomerName(o.customer_name) ? `${realCustomerName(o.customer_name)} · ` : ""}#${o.invoice_no || o.id} · ₹${amt.toLocaleString("en-IN")}`;
+          const msg = `${overdue ? "Overdue" : "Due today"}: ${saleCustomerName(o.customer_name)} · #${o.invoice_no || o.id} · ₹${amt.toLocaleString("en-IN")}`;
           toast.info(msg);
           try {
             if (typeof Notification !== "undefined" && Notification.permission === "granted") {
