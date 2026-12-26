@@ -126,7 +126,7 @@ import UpiPaymentPanel from "@/app/components/UpiPaymentPanel";
 import type { UpiVia } from "@/lib/upi";
 import { CreateBarcodeModal } from "@/app/components/barcode/CreateBarcodeModal";
 import CatalogPicker, { type PickedItem, type PickerEntry } from "@/app/components/billing/CatalogPicker";
-import { realCustomerName } from "@/lib/customerName";
+import { realCustomerName, saleCustomerName } from "@/lib/customerName";
 import PeriodFilterBar from "@/app/components/PeriodFilterBar";
 import UserRoleFilter from "@/app/components/UserRoleFilter";
 import { matchesRoleFilter, type RoleFilter } from "@/lib/userRole";
@@ -5359,7 +5359,7 @@ export default function POSBilling() {
               {/* Deposit Receipt Card */}
               <div className="bg-white rounded-xl p-4 sm:p-5 border border-black/10 shadow-xs space-y-3">
                 <div className="text-[10px] font-extrabold text-gray-500 uppercase tracking-widest border-b border-gray-100 pb-2">
-                  Advance Receipt{advanceReceipt.customerName ? ` — ${advanceReceipt.customerName}` : ""}
+                  Advance Receipt — {saleCustomerName(advanceReceipt.customerName)}
                 </div>
                 <div className="flex justify-between items-center text-xs">
                   <span className="font-semibold text-gray-600">Order Total</span>
@@ -6516,7 +6516,7 @@ export default function POSBilling() {
                       {/* Customer card */}
                       <div className="bg-white border border-slate-200 rounded-xl p-3.5">
                         <p className="text-[10px] font-bold uppercase tracking-wider text-[#546E7A]">CUSTOMER</p>
-                        <p className="text-sm font-extrabold text-black mt-0.5">{selectedAdvance.customer_name || "—"}</p>
+                        <p className="text-sm font-extrabold text-black mt-0.5">{saleCustomerName(selectedAdvance.customer_name)}</p>
                         <p className="text-xs font-semibold text-slate-600 mt-0.5">{selectedAdvance.customer_phone || "—"}</p>
                       </div>
 
@@ -6687,7 +6687,7 @@ export default function POSBilling() {
 
                   <div className="bg-[#F9FAFB] border border-black/10 rounded-lg p-3">
                     <p className="text-[10px] font-bold uppercase tracking-wider text-[#546E7A]">Customer</p>
-                    <p className="text-sm font-black text-black">{selectedAdvance.customer_name}</p>
+                    <p className="text-sm font-black text-black">{saleCustomerName(selectedAdvance.customer_name)}</p>
                     <p className="text-[11px] font-bold text-[#546E7A]">{selectedAdvance.customer_phone}</p>
                     {selectedAdvance.customer_address && (
                       <p className="text-[11px] text-[#546E7A] mt-0.5">{selectedAdvance.customer_address}</p>
@@ -6915,7 +6915,7 @@ export default function POSBilling() {
                         <p className="font-black text-black">{created.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}</p>
                         <p className="text-[10px] font-semibold text-black/65">{created.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true })}</p>
                       </div>
-                      <div className="font-bold text-black truncate">{a.customer_name || "—"}</div>
+                      <div className="font-bold text-black truncate">{saleCustomerName(a.customer_name)}</div>
                       <div className="font-mono font-bold text-black">{a.customer_phone || "—"}</div>
                       <div>
                         <p className="text-sm font-black text-black">₹{rowTotals.total.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</p>
@@ -7243,7 +7243,7 @@ export default function POSBilling() {
                             <div className="flex items-start justify-between gap-3">
                               <div className="min-w-0">
                                 <p className="text-xs font-semibold text-black">{order.invoiceNo || order.invoice_no || order.id}</p>
-                                <p className="mt-0.5 text-sm font-bold text-black">{order.customerName || "—"}</p>
+                                <p className="mt-0.5 text-sm font-bold text-black">{saleCustomerName(order.customerName)}</p>
                                 <p className="font-mono text-xs font-bold text-black">{order.customerPhone || "-"}</p>
                               </div>
                               <div className="shrink-0 text-right">
@@ -7337,7 +7337,7 @@ export default function POSBilling() {
                                 </span>
                               </td>
                               <td className="p-4 max-[1359px]:px-2 text-xs font-bold text-[#000000]">
-                                {order.customerName || "—"}
+                                {saleCustomerName(order.customerName)}
                               </td>
                               <td className="p-4 max-[1359px]:px-2 text-xs font-mono font-bold text-[#000000]">
                                 {order.customerPhone || "-"}
@@ -9493,7 +9493,7 @@ export default function POSBilling() {
                       Customer Name
                     </div>
                     <div className="text-sm font-semibold text-[#000000]">
-                      {selectedOrder.customerName || "—"}
+                      {saleCustomerName(selectedOrder.customerName)}
                     </div>
                   </div>
                   <div>

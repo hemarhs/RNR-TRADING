@@ -1,4 +1,4 @@
-import { realCustomerName } from './customerName';
+import { realCustomerName, saleCustomerName } from './customerName';
 import { hasLineTax, lineTaxFields, normalizeSaleType, normalizeTaxMode, type SaleType } from './gst';
 import { friendlyQuotationError } from './quotations';
 import { metaToOrderFields, buildSplitDetails, estimateGstPercent, readOrderMeta } from './orderMeta';
@@ -1400,7 +1400,7 @@ export const dbStore = {
               invoice_no: o.invoice_no || '',
               invoiceNo: o.invoice_no || '',
               customer_id: String(o.user_id || o.id),
-              customer_name: realCustomerName(o.customer_name),
+              customer_name: saleCustomerName(o.customer_name),
               customer_phone: o.phone || '',
               customer_address: o.address || null,
               source: (o.order_mode || 'offline').toUpperCase() as 'ONLINE' | 'OFFLINE',
@@ -1655,7 +1655,7 @@ export const dbStore = {
           return {
             id: row.invoice_no || row.invoice_number || row.order_number || String(row.id),
             customer_id: String(row.user_id || row.customer_id || row.id),
-            customer_name: realCustomerName(row.customer_name || row.customerName),
+            customer_name: saleCustomerName(row.customer_name || row.customerName),
             customer_phone: row.phone || row.customer_phone || row.customerPhone || '',
             customer_address: row.address || row.customer_address || row.customerAddress || null,
             source: (row.order_mode || row.source || 'offline').toUpperCase() as 'ONLINE' | 'OFFLINE',
@@ -2584,7 +2584,7 @@ export const dbStore = {
             results.push({
               id: advId,
               customer_id: String(a.id),
-              customer_name: realCustomerName(a.customer_name || matchedOrd?.customer_name),
+              customer_name: saleCustomerName(a.customer_name || matchedOrd?.customer_name),
               customer_phone: a.phone || a.customer_phone || matchedOrd?.phone || '',
               customer_address: a.address || a.customer_address || matchedOrd?.address || null,
               status: (a.status === 'completed' || matchedOrd?.status === 'COMPLETED') ? 'COMPLETED' : mapStatus(a.status),
@@ -2684,7 +2684,7 @@ export const dbStore = {
         results.push({
           id: advId,
           customer_id: String(o.user_id || o.id),
-          customer_name: realCustomerName(o.customer_name),
+          customer_name: saleCustomerName(o.customer_name),
           customer_phone: o.phone || o.customer_phone || '',
           customer_address: o.address || null,
           status: mapStatus(o.status),
@@ -2817,7 +2817,7 @@ export const dbStore = {
           return {
             id: ord.invoice_no || String(ord.id),
             customer_id: String(ord.user_id || ord.id),
-            customer_name: realCustomerName(ord.customer_name),
+            customer_name: saleCustomerName(ord.customer_name),
             customer_phone: ord.phone || '',
             customer_address: ord.address || null,
             status: mapStatus(ord.status),

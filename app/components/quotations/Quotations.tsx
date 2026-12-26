@@ -1,15 +1,17 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { ArrowRightLeft, Eye, FileText, MessageCircle, Pencil, Printer, Search, X } from "lucide-react";
+import { ArrowRightLeft, Eye, FileText, MessageCircle, Pencil, Printer, Search } from "lucide-react";
 import { downloadCsv } from "@/lib/csv";
 import { todayIST } from "@/lib/istDate";
 import PeriodFilterBar from "@/app/components/PeriodFilterBar";
 import { isDateInPeriod, type PeriodKey } from "@/lib/period";
 import UserRoleFilter from "@/app/components/UserRoleFilter";
 import { matchesRoleFilter, type RoleFilter } from "@/lib/userRole";
+import DocumentViewShell from "@/app/components/DocumentViewShell";
+import PrintSettingsModal from "@/app/components/PrintSettingsModal";
 import QuotationDocument from "./QuotationDocument";
-import { fmtQuoteDate, QUOTATION_CSV_HEADER, quotationCsvRows, quotationDisplayStatus, type Quotation } from "@/lib/quotations";
+import { fmtQuoteDate, QUOTATION_CSV_HEADER, quotationAsPrintOrder, quotationCsvRows, quotationDisplayStatus, quotationPrintDoc, type Quotation } from "@/lib/quotations";
 
 const money = (n: number) => `₹${(Number(n) || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -42,29 +44,25 @@ export type QuotationActions = {
   onViewInvoice: (invoiceNo: string) => void;
 };
 
-/** One quotation as its A4 document (the document icon, and after saving an edit). The only button is the X. */
+/** One quotation as its document (the sheet icon, and after saving an edit): the same window as an Order History invoice. */
 export function QuotationViewModal({ quotation: q, onClose }: { quotation: Quotation; onClose: () => void }) {
-  const status = quotationDisplayStatus(q);
+  const [printing, setPrinting] = useState(false);
   return (
-    <div className="fixed inset-0 z-[320] flex items-center justify-center bg-black/60 p-2 sm:p-4" role="dialog" aria-modal="true" aria-label={`Quotation ${q.quotation_no}`}>
-      <div className="flex max-h-[94dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl sm:max-h-[90dvh]">
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#64B5F6]/30 bg-gradient-to-br from-[#EAF3FF] via-white to-[#DCEBFF] px-4 py-3">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <span className="h-2.5 w-2.5 rounded-full bg-[#0D47A1]" />
-            <h3 className="text-xs font-black uppercase tracking-wider text-black">
-              Quotation <span className="whitespace-nowrap tabular-nums text-[#0A3780]">{q.quotation_no}</span>
-            </h3>
-            <span className={`rounded-md border px-2 py-0.5 text-[9px] font-black uppercase tracking-wider ${STATUS_CLS[status]}`}>{status}</span>
-          </div>
-          <button type="button" onClick={onClose} aria-label="Close" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-black/10 bg-white text-black hover:bg-[#0D47A1] hover:text-white cursor-pointer">
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-        <div className="min-h-0 overflow-y-auto bg-[#F7FAFF] p-2 sm:p-6">
+    <>
+      <DocumentViewShell
+        title="Quotation Preview"
+        number={q.quotation_no}
+        printLabel="Print Quotation"
+        onPrint={() => setPrinting(true)}
+        fullPageHref={`/quotation/${q.id}`}
+        onClose={onClose}
+      >
+        <div className="flex w-full justify-center py-2">
           <QuotationDocument quotation={q} />
         </div>
-      </div>
-    </div>
+      </DocumentViewShell>
+      <PrintSettingsModal isOpen={printing} onClose={() => setPrinting(false)} order={quotationAsPrintOrder(q)} doc={quotationPrintDoc(q)} />
+    </>
   );
 }
 

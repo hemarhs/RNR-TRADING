@@ -9,7 +9,7 @@ import { getOrderTotals, numberToWords } from "@/lib/orderTotals";
 import { buildPaymentRows, paymentModeLabel, upiViaOf } from "@/lib/paymentRows";
 import InvoiceTotalsBlock from "./InvoiceTotalsBlock";
 import { invoiceTitleFor } from "@/lib/orderStatus";
-import { realCustomerName } from "@/lib/customerName";
+import { realCustomerName, saleCustomerName } from "@/lib/customerName";
 
 /** Invoice logo: the print logo (public/logo-print.jpg), else the shop logo, else the shop name.
  *  Thermal receipts never print a logo. */
@@ -178,7 +178,7 @@ export default function PrintableReceipt({ order, paper, size, docTitle, docMeta
   // A quotation is an offer, not a bill: no "Bill No", no time of sale, offer terms instead of receipt terms.
   const isQuote = String(order.status || "").toUpperCase() === "QUOTATION";
   const saleType = String(order.sale_type || "").toUpperCase() === "WHOLESALE" ? "Wholesale" : String(order.sale_type || "").toUpperCase() === "RETAIL" ? "Retail" : "";
-  const customerName = realCustomerName(order.customer_name);
+  const customerName = isQuote ? realCustomerName(order.customer_name) : saleCustomerName(order.customer_name);
   const customerGstin = String(order.customer_gstin || "").trim();
 
   const formattedDate = order.created_at

@@ -31,8 +31,8 @@ export default async function QuotationPage({ params }: { params: Promise<{ id: 
   }
   return (
     <main className="flex min-h-dvh flex-col items-center bg-zinc-100/70 px-3 py-6 font-sans text-zinc-900 sm:px-6 print:bg-white print:p-0">
-      <div className="mb-4 w-full max-w-[210mm] print:hidden">
-        <QuotationPageActions quotationNo={q.quotation_no} />
+      <div className="mb-4 w-full max-w-[760px] print:hidden">
+        <QuotationPageActions />
       </div>
       <QuotationDocument quotation={q} />
     </main>
