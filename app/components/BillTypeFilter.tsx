@@ -37,12 +37,12 @@ export default function BillTypeFilter({ value, onChange }: { value: BillFilter;
   };
 
   return (
-    <div ref={box} className={`flex items-center gap-0.5 rounded-2xl border border-black/10 bg-white p-1.5 shadow-xs max-sm:relative ${openScope ? "max-sm:mb-[53px]" : ""}`} role="group" aria-label="Bill type">
+    <div ref={box} className={`flex items-center gap-0.5 rounded-2xl border border-black/10 bg-white p-1.5 relative shadow-xs ${openScope ? "max-sm:mb-[53px]" : ""}`} role="group" aria-label="Bill type">
       {BILL_SCOPES.map(([scope, label]) => {
         const nested = hasNestedTax(scope);
         const open = openScope === scope;
         return (
-          <div key={scope} className="sm:relative max-sm:flex-1">
+          <div key={scope} className="max-sm:flex-1">
             <button
               type="button"
               aria-pressed={value.scope === scope}
@@ -59,11 +59,9 @@ export default function BillTypeFilter({ value, onChange }: { value: BillFilter;
               <div
                 role="group"
                 aria-label={`${label} GST filter`}
-                className={`absolute top-full z-50 mt-2.5 max-sm:-inset-x-px max-sm:mt-2 flex items-center gap-0.5 rounded-2xl border border-[#64B5F6]/60 bg-[#F7FAFF] p-1.5 shadow-md ${
-                  scope === "wholesale" ? "sm:-right-[7px]" : "sm:left-1/2 sm:-translate-x-1/2"
-                }`}
+                className="absolute -right-px top-full z-50 mt-1.5 flex items-center rounded-xl border border-[#64B5F6]/60 bg-[#F7FAFF] p-1 shadow-md max-sm:-left-px max-sm:mt-2 max-sm:rounded-2xl max-sm:p-1.5"
               >
-                <span className="px-2 text-[9px] font-black uppercase tracking-wider text-[#0A3780]">{label}:</span>
+                <span className="pl-1.5 pr-1 max-sm:px-2 text-[8px] max-sm:text-[9px] font-black uppercase tracking-wider text-[#0A3780]">{label}:</span>
                 {TAX_SCOPES.map(([tax, taxLabel]) => (
                   <button
                     key={tax}
@@ -73,7 +71,7 @@ export default function BillTypeFilter({ value, onChange }: { value: BillFilter;
                       onChange({ scope, tax });
                       setOpenScope(null);
                     }}
-                    className={`px-3 py-1.5 max-sm:flex-1 max-sm:py-2 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
+                    className={`px-2 py-1 max-sm:flex-1 max-sm:py-2 rounded-lg max-sm:rounded-xl text-[9px] max-sm:text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
                       value.tax === tax ? "bg-[#0D47A1] text-white shadow-sm" : "text-black hover:bg-black/5"
                     }`}
                   >
