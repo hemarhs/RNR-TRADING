@@ -6,7 +6,8 @@ import { BILL_SCOPES, TAX_SCOPES, hasNestedTax, type BillFilter, type BillScope 
 
 /**
  * All Bills / Retail / Wholesale of the Analytics page. Retail and Wholesale open their
- * All / GST / Non-GST choices as a dropdown directly below the button.
+ * All / GST / Non-GST choices in a small one-row box directly below the button.
+ * On phones that box gets a row of its own, so it never covers the page tabs.
  */
 export default function BillTypeFilter({ value, onChange }: { value: BillFilter; onChange: (next: BillFilter) => void }) {
   const [openScope, setOpenScope] = useState<BillScope | null>(null);
@@ -14,16 +15,17 @@ export default function BillTypeFilter({ value, onChange }: { value: BillFilter;
 
   useEffect(() => {
     if (!openScope) return;
-    const closeOutside = (e: PointerEvent) => {
+    // On click, not on press: closing moves the page up on phones, which must not change what was tapped.
+    const closeOutside = (e: MouseEvent) => {
       if (box.current && !box.current.contains(e.target as Node)) setOpenScope(null);
     };
     const closeOnEscape = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpenScope(null);
     };
-    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("click", closeOutside);
     document.addEventListener("keydown", closeOnEscape);
     return () => {
-      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("click", closeOutside);
       document.removeEventListener("keydown", closeOnEscape);
     };
   }, [openScope]);
@@ -35,12 +37,12 @@ export default function BillTypeFilter({ value, onChange }: { value: BillFilter;
   };
 
   return (
-    <div ref={box} className="flex items-center gap-0.5 rounded-2xl border border-black/10 bg-white p-1.5 shadow-xs" role="group" aria-label="Bill type">
+    <div ref={box} className={`flex items-center gap-0.5 rounded-2xl border border-black/10 bg-white p-1.5 shadow-xs max-sm:relative ${openScope ? "max-sm:mb-[53px]" : ""}`} role="group" aria-label="Bill type">
       {BILL_SCOPES.map(([scope, label]) => {
         const nested = hasNestedTax(scope);
         const open = openScope === scope;
         return (
-          <div key={scope} className="relative max-sm:flex-1">
+          <div key={scope} className="sm:relative max-sm:flex-1">
             <button
               type="button"
               aria-pressed={value.scope === scope}
@@ -57,8 +59,11 @@ export default function BillTypeFilter({ value, onChange }: { value: BillFilter;
               <div
                 role="group"
                 aria-label={`${label} GST filter`}
-                className={`absolute ${scope === "wholesale" ? "right-0" : "left-0"} top-full z-50 mt-2.5 flex w-[168px] flex-col gap-0.5 rounded-2xl border border-black/10 bg-white p-1.5 shadow-xl`}
+                className={`absolute top-full z-50 mt-2.5 max-sm:-inset-x-px max-sm:mt-2 flex items-center gap-0.5 rounded-2xl border border-[#64B5F6]/60 bg-[#F7FAFF] p-1.5 shadow-md ${
+                  scope === "wholesale" ? "sm:-right-[7px]" : "sm:left-1/2 sm:-translate-x-1/2"
+                }`}
               >
+                <span className="px-2 text-[9px] font-black uppercase tracking-wider text-[#0A3780]">{label}:</span>
                 {TAX_SCOPES.map(([tax, taxLabel]) => (
                   <button
                     key={tax}
@@ -68,11 +73,11 @@ export default function BillTypeFilter({ value, onChange }: { value: BillFilter;
                       onChange({ scope, tax });
                       setOpenScope(null);
                     }}
-                    className={`w-full px-3 py-2 max-sm:py-2.5 rounded-xl text-left text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
+                    className={`px-3 py-1.5 max-sm:flex-1 max-sm:py-2 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
                       value.tax === tax ? "bg-[#0D47A1] text-white shadow-sm" : "text-black hover:bg-black/5"
                     }`}
                   >
-                    {taxLabel} {label}
+                    {taxLabel}
                   </button>
                 ))}
               </div>
