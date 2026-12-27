@@ -6,12 +6,9 @@ import { StatCard, StatSection } from "@/app/components/StatCard";
 import { LooseSizesTable, PackVariantsTable, type VariantRow } from "@/app/components/inventory/VariantTables";
 import { dedupeAdvance, allocatePayment } from "@/lib/paymentSplit";
 import {
-  BILL_SCOPES,
-  TAX_SCOPES,
   DAY_NAMES,
   billFilterLabel,
   buildAnalytics,
-  hasNestedTax,
   isGstBill,
   type BillFilter,
 } from "@/lib/analytics";
@@ -128,6 +125,7 @@ import { CreateBarcodeModal } from "@/app/components/barcode/CreateBarcodeModal"
 import CatalogPicker, { type PickedItem, type PickerEntry } from "@/app/components/billing/CatalogPicker";
 import { realCustomerName, saleCustomerName } from "@/lib/customerName";
 import PeriodFilterBar from "@/app/components/PeriodFilterBar";
+import BillTypeFilter from "@/app/components/BillTypeFilter";
 import UserRoleFilter from "@/app/components/UserRoleFilter";
 import { matchesRoleFilter, type RoleFilter } from "@/lib/userRole";
 import { isDateInPeriod, type PeriodKey } from "@/lib/period";
@@ -7407,50 +7405,11 @@ export default function POSBilling() {
                 <PeriodFilterBar period={analyticsPeriod} from={analyticsStartDate} to={analyticsEndDate} onChange={setAnalyticsRange} compact />
               )}
             </div>
-            {/* Page tabs at the left. Which bills the whole page counts at the right, under the dates;
-                Retail and Wholesale add a GST / Non-GST box beside it. */}
+            {/* Page tabs at the left. Which bills the whole page counts at the right, under the dates. */}
             <div className="mb-6 flex flex-wrap items-center justify-between gap-2">
               {analyticsTabs}
-              <div className="flex flex-wrap items-center gap-2 max-sm:order-first max-sm:w-full max-sm:flex-col-reverse max-sm:items-stretch sm:ml-auto sm:justify-end">
-                {hasNestedTax(analyticsFilter.scope) && (
-                  <div
-                    className="flex items-center gap-0.5 rounded-2xl border border-[#64B5F6]/60 bg-[#F7FAFF] p-1.5 shadow-xs"
-                    role="group"
-                    aria-label={`${analyticsFilter.scope === "retail" ? "Retail" : "Wholesale"} GST filter`}
-                  >
-                    <span className="px-2 text-[9px] font-black uppercase tracking-wider text-[#0A3780]">
-                      {analyticsFilter.scope === "retail" ? "Retail" : "Wholesale"}:
-                    </span>
-                    {TAX_SCOPES.map(([key, label]) => (
-                      <button
-                        key={key}
-                        type="button"
-                        aria-pressed={analyticsFilter.tax === key}
-                        onClick={() => setAnalyticsFilter((f) => ({ ...f, tax: key }))}
-                        className={`px-3 py-1.5 max-sm:flex-1 max-sm:py-2 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
-                          analyticsFilter.tax === key ? "bg-[#0D47A1] text-white shadow-sm" : "text-black hover:bg-black/5"
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <div className="flex items-center gap-0.5 rounded-2xl border border-black/10 bg-white p-1.5 shadow-xs" role="group" aria-label="Bill type">
-                  {BILL_SCOPES.map(([key, label]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      aria-pressed={analyticsFilter.scope === key}
-                      onClick={() => setAnalyticsFilter({ scope: key, tax: "all" })}
-                      className={`px-3 py-1.5 max-sm:flex-1 max-sm:py-2 rounded-xl text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
-                        analyticsFilter.scope === key ? "bg-[#0D47A1] text-white shadow-sm" : "text-black hover:bg-black/5"
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
+              <div className="max-sm:order-first max-sm:w-full sm:ml-auto">
+                <BillTypeFilter value={analyticsFilter} onChange={setAnalyticsFilter} />
               </div>
             </div>
 
