@@ -3,6 +3,7 @@
 import StockAlertSettingsModal from "@/app/components/StockAlertSettingsModal";
 import DateParts from "@/app/components/DateParts";
 import { StatCard, StatSection } from "@/app/components/StatCard";
+import { NOT_CONFIGURED, hasFixedSizes, looseSizesIn, optionPriceIn, scanSaleTypes, tiersIn } from "@/lib/salePrices";
 import { LooseSizesTable, PackVariantsTable, type VariantRow } from "@/app/components/inventory/VariantTables";
 import { dedupeAdvance, allocatePayment } from "@/lib/paymentSplit";
 import {
@@ -1126,6 +1127,8 @@ export default function POSBilling() {
     });
   const [showLowStockOnly, setShowLowStockOnly] = useState<boolean>(false);
   const [inventoryCategoryFilter, setInventoryCategoryFilter] = useState<string>("ALL");
+  // Which price list Inventory shows. Display only: stock and saved prices never change with it.
+  const [inventorySaleType, setInventorySaleType] = useState<SaleType>("RETAIL");
   const [inventoryStockFilter, setInventoryStockFilter] = useState<"ALL" | "IN" | "LOW" | "OUT">("ALL");
   const [inventoryVisibilityFilter, setInventoryVisibilityFilter] = useState<"ALL" | "SHOWN" | "HIDDEN">("ALL");
   const [isSeedingCatalog, setIsSeedingCatalog] = useState(false);
@@ -1518,6 +1521,7 @@ export default function POSBilling() {
         if (next === "WHOLESALE" && c.wholesaleMissing) missing.push(it.name);
         return { ...it, price: Number(t.price) || 0, price_tier_id: t.id, tier_qty_base: t.qtyBase, fixed_tiers: tiers, price_type: c.priceType || "RETAIL" };
       }
+      if (!(Number(c.price) > 0)) return it; // no price in this list: keep the one it has
       if (next === "WHOLESALE" && c.wholesaleMissing) missing.push(it.name);
       return { ...it, price: Number(c.price) || 0, price_type: c.priceType || "RETAIL" };
     });
@@ -1605,7 +1609,7 @@ export default function POSBilling() {
       const loose = c.sellType === "LOOSE";
       // Same size / packet already on the bill: add to its quantity (old per-kg loose lines are weighed, so left alone).
       const existing = c.stockItemId
-        ? lines.findIndex((l) => l.stock_item_id === c.stockItemId && (l.price_tier_id || null) === (tier?.id || null))
+        ? lines.findIndex((l) => l.stock_item_id === c.stockItemId && (l.price_tier_id || null) === (tier?.id || null) && (l.price_type || "RETAIL") === (c.priceType || "RETAIL"))
         : lines.findIndex((l) => !l.stock_item_id && l.name === c.name);
       if (existing >= 0) {
         if (!(loose && !tier)) {
@@ -1681,11 +1685,15 @@ export default function POSBilling() {
     );
   };
 
-  // Scanned item: +1 pack if already on the bill, else fill the first empty row or add a new one.
-  const handleScannedItem = (scanned: ScannedItemPayload) => {
+  // Scanned item: +1 pack if already on the bill at the same selling type, else fill the first empty row or add a new one.
+  const handleScannedItem = (scanned: ScannedItemPayload, priceType: SaleType) => {
+    const price = Number(priceType === "WHOLESALE" ? scanned.wholesale_price : scanned.retail_price) || 0;
+    // The cashier picked this price in the Retail / Wholesale question: never add the pack to a line at another price.
+    const asked = scanSaleTypes(scanned).length > 1;
     setItems((prev) => {
       const existing = prev.findIndex((i) =>
-        scanned.stock_item_id ? i.stock_item_id === scanned.stock_item_id : i.product_id === scanned.product_id && i.name === scanned.product_name,
+        (i.price_type || "RETAIL") === priceType && (!asked || Number(i.price) === price) &&
+        (scanned.stock_item_id ? i.stock_item_id === scanned.stock_item_id : i.product_id === scanned.product_id && i.name === scanned.product_name),
       );
       if (existing >= 0) {
         return prev.map((i, idx) => (idx === existing ? { ...i, qty: (Number(i.qty) || 0) + 1 } : i));
@@ -1693,15 +1701,13 @@ export default function POSBilling() {
       const entry = billingCatalog.find((c) =>
         scanned.stock_item_id ? c.stockItemId === scanned.stock_item_id : (c.productId || c.baseId || c.id) === scanned.product_id,
       ) || catalog.find((c) => c.id === scanned.product_id);
-      // A packet's price follows the bill's Retail / Wholesale choice.
-      const price = entry && entry.sellType === "PACKAGED" && entry.stockItemId === scanned.stock_item_id ? Number(entry.price) || scanned.price : scanned.price;
       const line: OrderItem = {
         id: Math.random().toString(),
         name: scanned.product_name,
         desc: scanned.description || "",
         price,
         ...lineTaxFor(entry),
-        price_type: entry?.priceType || "RETAIL",
+        price_type: priceType,
         qty: 1,
         product_id: scanned.product_id,
         stock_item_id: scanned.stock_item_id || null,
@@ -2056,11 +2062,15 @@ export default function POSBilling() {
       `₹${n.toLocaleString("en-IN", { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 })}`;
     const optionPrice = (v: ProductVariant) => {
       const unit = (v.unit || (v.sellType === "LOOSE" ? "kg" : "piece")) as Unit;
-      if (v.sellType === "LOOSE" && v.pricingMode === "FIXED" && v.priceTiers?.length) return fixedPriceSummary(v.priceTiers, unit);
+      if (hasFixedSizes(v)) {
+        const tiers = tiersIn(v, inventorySaleType);
+        return tiers.length ? fixedPriceSummary(tiers, unit) : NOT_CONFIGURED;
+      }
+      const price = optionPriceIn({ ...v, price: v.price ?? p.price ?? 0 }, inventorySaleType);
+      if (price === null) return NOT_CONFIGURED;
       // A pack's name already says what it is ("100 g Packet"): show the price only, no "/ packet".
-      if (v.sellType === "PACKAGED") return cleanPrice(Number(v.price ?? p.price ?? 0));
-      if (v.sellType) return formatItemPrice({ sellType: v.sellType, unit, packType: v.packType ?? null, price: Number(v.price ?? p.price ?? 0) });
-      return cleanPrice(Number(v.price ?? p.price ?? 0));
+      if (v.sellType === "LOOSE") return formatItemPrice({ sellType: v.sellType, unit, packType: v.packType ?? null, price });
+      return cleanPrice(price);
     };
     const optionName = (v: ProductVariant) => (v.sellType === "LOOSE" ? "Loose" : v.name);
 
@@ -2074,25 +2084,23 @@ export default function POSBilling() {
           : { label: "In Stock", cls: "bg-[#DCFCE7] text-[#166534] border-[#16A34A]/40" };
     for (const v of options) {
       const unit = (v.unit || (v.sellType === "LOOSE" ? "kg" : "piece")) as Unit;
-      if (v.sellType === "LOOSE" && v.pricingMode === "FIXED" && v.priceTiers?.length) {
-        [...v.priceTiers]
-          .sort((a, b) => a.qtyBase - b.qtyBase)
-          .forEach((t) => {
-            // Every loose size draws from ONE pool (the loose option's stock). The status says whether
-            // that pool can still make this size.
-            const pool = Math.max(0, Number(v.stockBase ?? 0));
-            const count = t.qtyBase > 0 ? Math.floor(pool / t.qtyBase + 1e-9) : 0;
-            const low = optionIsLow(p, v);
-            variantRows.push({
-              key: `${v.id}:${t.id}`,
-              name: formatBaseQty(t.qtyBase, measureOf(unit)),
-              price: cleanPrice(Number(t.price) || 0),
-              priceNum: Number(t.price) || 0,
-              imageUrl: t.imageUrl || null,
-              // Some stock is left, but less than this size.
-              status: count <= 0 && pool > 0 ? { ...statusFor(true, low), label: "Not Enough Stock" } : statusFor(count <= 0, low),
-            });
+      if (hasFixedSizes(v)) {
+        looseSizesIn(v, inventorySaleType).forEach((t) => {
+          // Every loose size draws from ONE pool (the loose option's stock). The status says whether
+          // that pool can still make this size.
+          const pool = Math.max(0, Number(v.stockBase ?? 0));
+          const count = t.qtyBase > 0 ? Math.floor(pool / t.qtyBase + 1e-9) : 0;
+          const low = optionIsLow(p, v);
+          variantRows.push({
+            key: `${v.id}:${t.qtyBase}`,
+            name: formatBaseQty(t.qtyBase, measureOf(unit)),
+            price: t.price === null ? NOT_CONFIGURED : cleanPrice(t.price),
+            priceNum: t.price ?? 0,
+            imageUrl: t.imageUrl,
+            // Some stock is left, but less than this size.
+            status: count <= 0 && pool > 0 ? { ...statusFor(true, low), label: "Not Enough Stock" } : statusFor(count <= 0, low),
           });
+        });
       } else if (v.sellType === "LOOSE") {
         const out = (v.stockBase ?? 0) <= 0;
         const low = optionIsLow(p, v);
@@ -2100,7 +2108,7 @@ export default function POSBilling() {
           key: v.id,
           name: "Loose",
           price: optionPrice(v),
-          priceNum: Number(v.price) || 0,
+          priceNum: optionPriceIn(v, inventorySaleType) ?? 0,
           imageUrl: v.imageUrl || null,
           status: statusFor(out, low),
         });
@@ -2111,7 +2119,7 @@ export default function POSBilling() {
           key: v.id,
           name: optionName(v),
           price: optionPrice(v),
-          priceNum: variantPrice(p, v),
+          priceNum: optionPriceIn({ ...v, price: v.price ?? p.price ?? 0 }, inventorySaleType) ?? 0,
           status: statusFor(out, vLow),
           pack: { option: v, stock: optionStockLabel(v), barcode: v.barcode || null },
           imageUrl: v.imageUrl || null,
@@ -2132,7 +2140,7 @@ export default function POSBilling() {
       ? Math.min(...prices) === Math.max(...prices)
         ? cleanPrice(prices[0])
         : `${cleanPrice(Math.min(...prices))} – ${cleanPrice(Math.max(...prices))}`
-      : "—";
+      : NOT_CONFIGURED;
     return { options, hasOptions, packOptions, stock, low, isService, status, sellTypes, productCode, optionPrice, optionName, variantRows, looseRows, packRows, rowStock, rowValue, showVariants, priceSummary, thumbUrl };
   };
 
@@ -9036,8 +9044,8 @@ export default function POSBilling() {
                   Stock alerts are on. Every product is above its alert limit.
                 </div>
               )}
-              <div className="bg-white border border-black/10 rounded-2xl p-4 sm:p-5 shadow-sm grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-                <label className="block">
+              <div className="bg-white border border-black/10 rounded-2xl p-4 sm:p-5 shadow-sm grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4 [&_input]:h-10 [&_select]:h-10">
+                <label className="block max-lg:col-span-2">
                   <span className="block text-[9px] font-black uppercase tracking-wider text-black mb-1.5">Search Product</span>
                   <div className="relative">
                     <Search className="w-4 h-4 text-black/65 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -9081,6 +9089,18 @@ export default function POSBilling() {
                     <option value="ALL">All Products</option>
                     <option value="SHOWN">Shown in Billing</option>
                     <option value="HIDDEN">Hidden in Billing</option>
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="block text-[9px] font-black uppercase tracking-wider text-black mb-1.5">Sales Type</span>
+                  <select
+                    value={inventorySaleType}
+                    onChange={(e) => setInventorySaleType(e.target.value as SaleType)}
+                    title="Which selling prices the list shows"
+                    className={`w-full border rounded-xl px-3 py-2.5 text-xs font-bold focus:outline-none focus:border-[#64B5F6] cursor-pointer ${inventorySaleType === "WHOLESALE" ? "border-[#4527A0]/50 bg-[#EDE7F6] text-[#4527A0]" : "border-[#64B5F6] bg-[#EAF3FF] text-[#0A3780]"}`}
+                  >
+                    <option value="RETAIL">Retail</option>
+                    <option value="WHOLESALE">Wholesale</option>
                   </select>
                 </label>
               </div>
@@ -9181,10 +9201,11 @@ export default function POSBilling() {
                           </button>
                           {open && (
                             <div className="mt-2 space-y-2">
-                              {looseRows.length > 0 && <LooseSizesTable rows={looseRows} />}
+                              {looseRows.length > 0 && <LooseSizesTable rows={looseRows} priceHeading={`${saleTypeLabel(inventorySaleType)} Selling Price`} />}
                               {packRows.length > 0 && (
                                 <PackVariantsTable
                                   rows={packRows}
+                                  priceHeading={`${saleTypeLabel(inventorySaleType)} Selling Price`}
                                   onAdjust={(v) => {
                                     setAdjustVariantId(v.id);
                                     setAdjustProduct(p);
@@ -9235,7 +9256,7 @@ export default function POSBilling() {
                   <table className="w-full text-left border-collapse min-w-[900px]">
                     <thead className="border-b border-black/10 select-none">
                       <tr>
-                        {["Product", "Category", "Stock", "Selling Price", "Stock Value", "Status"].map((h, i) => (
+                        {["Product", "Category", "Stock", `${saleTypeLabel(inventorySaleType)} Price`, "Stock Value", "Status"].map((h, i) => (
                           <th key={h} className={`px-4 max-[1359px]:px-2 py-4 text-[11px] font-black text-black uppercase tracking-wider whitespace-nowrap ${i >= 2 && i <= 4 ? "text-right" : ""} ${i === 5 ? "!pl-8 min-[1360px]:!pl-14" : ""}`}>{h}</th>
                         ))}
                         <th className="px-4 max-[1359px]:px-2 py-4 text-[11px] font-black text-black uppercase tracking-wider text-right">Actions</th>
@@ -9311,6 +9332,9 @@ export default function POSBilling() {
                                     </span>
                                   ))}
                                 </div>
+                              ) : inventorySaleType === "WHOLESALE" ? (
+                                // Saved before selling options: it only has the one (retail) price.
+                                <span className="whitespace-nowrap text-xs font-semibold text-black/65">{NOT_CONFIGURED}</span>
                               ) : (
                                 (() => {
                                   const pr = productRange(p, "price");
@@ -9381,10 +9405,11 @@ export default function POSBilling() {
                               <tr className="bg-[#F7FAFF]">
                                 <td colSpan={7} className="px-4 pb-4 pt-1 max-[1359px]:px-2">
                                   <div className="space-y-2">
-                                    {looseRows.length > 0 && <LooseSizesTable rows={looseRows} />}
+                                    {looseRows.length > 0 && <LooseSizesTable rows={looseRows} priceHeading={`${saleTypeLabel(inventorySaleType)} Selling Price`} />}
                                     {packRows.length > 0 && (
                                       <PackVariantsTable
                                         rows={packRows}
+                                        priceHeading={`${saleTypeLabel(inventorySaleType)} Selling Price`}
                                         onAdjust={(v) => {
                                           setAdjustVariantId(v.id);
                                           setAdjustProduct(p);

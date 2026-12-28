@@ -3,6 +3,7 @@
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 import { friendlyStockError, stockItemToVariant } from "@/lib/dbStore";
 import type { SellType } from "@/lib/inventory";
+import { optionPriceIn } from "@/lib/salePrices";
 import { currentRole } from "@/lib/session";
 
 const norm = (code: string | null | undefined) => (code ?? "").trim().toUpperCase();
@@ -10,8 +11,13 @@ const norm = (code: string | null | undefined) => (code ?? "").trim().toUpperCas
 export type ScannedProduct = {
   product_id: string;
   product_name: string;
+  /** The product and the package size on their own, for the Retail / Wholesale question. */
+  base_name: string;
+  variant_name: string | null;
   description: string | null;
-  price: number;
+  /** The saved price in each list; null = none is set. */
+  retail_price: number | null;
+  wholesale_price: number | null;
   stock: number;
   barcode: string;
   category: string | null;
@@ -43,8 +49,11 @@ export async function lookupBarcode(code: string): Promise<ScannedProduct | null
       return {
         product_id: String(row.product_id),
         product_name: `${String(row.products?.name || "")} – ${v.name}`,
+        base_name: String(row.products?.name || ""),
+        variant_name: v.name,
         description: row.products?.description || null,
-        price: Number(v.price) || 0,
+        retail_price: optionPriceIn(v, "RETAIL"),
+        wholesale_price: optionPriceIn(v, "WHOLESALE"),
         stock: v.stock,
         barcode: clean,
         category: row.products?.category || null,
@@ -61,8 +70,11 @@ export async function lookupBarcode(code: string): Promise<ScannedProduct | null
       ? {
           product_id: String(p.id),
           product_name: String(p.name || ""),
+          base_name: String(p.name || ""),
+          variant_name: null,
           description: p.description || null,
-          price: Number(p.price || p.offer_price || 0),
+          retail_price: Number(p.price || p.offer_price || 0) || null,
+          wholesale_price: null,
           stock: Number(p.stock_quantity ?? p.stock ?? 0),
           barcode: clean,
           category: p.category || null,
