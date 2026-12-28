@@ -109,6 +109,20 @@ input[type="number"] {
   }
 }
 
+/* The slip is built in #print-root, the first thing in <body>, just before the print window opens.
+   On screen it stays out of the page flow, otherwise it pushes the whole page down by its own height.
+   Not display:none: the thermal slip is measured on screen to set the length of the printed roll. */
+@media screen {
+  #print-root {
+    position: fixed;
+    top: 0;
+    left: -10000px;
+    width: 100%;
+    visibility: hidden;
+    pointer-events: none;
+  }
+}
+
 /* ── PRINT STYLES — A4 & Thermal Invoices ─────────────────────────── */
 @media print {
   /* Strict Isolation: hide every direct child of body except #print-root */
