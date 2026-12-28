@@ -1,6 +1,7 @@
 /** Retail and wholesale prices of a selling option, as Inventory and the barcode scanner read them. Pure. */
 import type { PriceTier, ProductVariant } from './types';
 import type { SaleType } from './gst';
+import { toBase, type Unit } from './inventory';
 
 export const NOT_CONFIGURED = 'Not configured';
 
@@ -20,6 +21,17 @@ export const tiersIn = (v: ProductVariant, st: SaleType): PriceTier[] =>
 /** The loose sizes entered under one selling type, smallest first. Retail and wholesale sizes are separate lists. */
 export const looseSizesIn = (v: ProductVariant, st: SaleType): PriceTier[] =>
   [...tiersIn(v, st)].sort((a, b) => a.qtyBase - b.qtyBase);
+
+/**
+ * Selling price of one unit of the option's stock (one pack, or one kg / L) in one list; null when that list has none.
+ * Loose stock sold in set sizes counts at the rate of its smallest size.
+ */
+export function stockPriceIn(v: ProductVariant, st: SaleType): number | null {
+  if (!hasFixedSizes(v)) return optionPriceIn(v, st);
+  const smallest = looseSizesIn(v, st)[0];
+  if (!smallest || !(smallest.qtyBase > 0)) return null;
+  return configured((smallest.price * toBase(1, (v.unit || 'kg') as Unit)) / smallest.qtyBase);
+}
 
 /** The price lists a scanned pack can be sold from: both = ask, one = use it, none = no price is set. */
 export function scanSaleTypes(p: { retail_price: number | null; wholesale_price: number | null }): SaleType[] {

@@ -3,7 +3,7 @@
 import StockAlertSettingsModal from "@/app/components/StockAlertSettingsModal";
 import DateParts from "@/app/components/DateParts";
 import { StatCard, StatSection } from "@/app/components/StatCard";
-import { NOT_CONFIGURED, hasFixedSizes, looseSizesIn, optionPriceIn, scanSaleTypes, tiersIn } from "@/lib/salePrices";
+import { NOT_CONFIGURED, hasFixedSizes, looseSizesIn, optionPriceIn, scanSaleTypes, stockPriceIn, tiersIn } from "@/lib/salePrices";
 import { LooseSizesTable, PackVariantsTable, type VariantRow } from "@/app/components/inventory/VariantTables";
 import { dedupeAdvance, allocatePayment } from "@/lib/paymentSplit";
 import {
@@ -148,7 +148,7 @@ import {
   formatItemPrice,
   formatItemStock,
   packWord,
-  stockValueAtCost,
+  stockValueAtPrice,
   totalPacksLabel,
   variantDisplayName,
   formatLineQty,
@@ -2036,12 +2036,16 @@ export default function POSBilling() {
   // Money figures for a product: with variants they come from each size / colour, not the product row.
   const variantPrice = (p: CatalogItem, v: ProductVariant) => Number(v.price ?? p.price ?? 0);
   const variantCost = (p: CatalogItem, v: ProductVariant) => Number(v.cost ?? p.purchasePrice ?? 0);
-  /** Stock value at cost price: every selling option's stock now × its own cost price. */
+  /** Selling price of one unit of an option's stock in the list picked under Sales Type; null = not configured. */
+  const variantStockPrice = (p: CatalogItem, v: ProductVariant) => stockPriceIn({ ...v, price: v.price ?? p.price ?? 0 }, inventorySaleType);
+  /** A product without selling options has a retail price only. */
+  const plainStockPrice = (p: CatalogItem) => (inventorySaleType === "RETAIL" ? Number(p.price ?? 0) || null : null);
+  /** Stock value at selling price: every selling option's stock now × its own price in the picked Sales Type. */
   const productStockValue = (p: CatalogItem) =>
-    stockValueAtCost(
+    stockValueAtPrice(
       p.variants && p.variants.length > 0
-        ? p.variants.map((v) => ({ stock: v.stock, cost: variantCost(p, v) }))
-        : [{ stock: Number(p.stockQuantity ?? 0), cost: Number(p.purchasePrice ?? 0) }],
+        ? p.variants.map((v) => ({ stock: v.stock, price: variantStockPrice(p, v) }))
+        : [{ stock: Number(p.stockQuantity ?? 0), price: plainStockPrice(p) }],
     );
   /** What one inventory product shows: its selling types, stock per option, prices and status. */
   const inventoryRowView = (p: CatalogItem) => {
@@ -2145,10 +2149,10 @@ export default function POSBilling() {
       ...options.filter((v) => v.sellType === "LOOSE").map(optionStockLabel),
       ...(packs.length ? [totalPacksLabel(packs.map((v) => ({ stockBase: v.stockBase ?? v.stock, packType: v.packType })))] : []),
     ].join(" · ");
-    // Money tied up in the stock. An option without a cost price can't be counted, so the row says so.
-    const { value: costValue, missingCost } = productStockValue(p);
-    const valueText = missingCost > 0 && costValue === 0 ? "Cost not set" : cleanPrice(costValue);
-    const valueNote = missingCost > 0 && costValue > 0 ? `${missingCost} without cost` : "";
+    // An option without a price in this list can't be counted, so the row says so.
+    const { value: stockValue, missingPrice } = productStockValue(p);
+    const valueText = missingPrice > 0 && stockValue === 0 ? NOT_CONFIGURED : cleanPrice(stockValue);
+    const valueNote = missingPrice > 0 && stockValue > 0 ? `${missingPrice} without price` : "";
     const rowValue = showVariants && !packs.length ? "Loose Size" : valueText;
     // Product thumbnail: the product's own photo, else the first variant photo.
     const thumbUrl = p.imageUrl || variantRows.find((r) => r.imageUrl)?.imageUrl || null;
@@ -4348,7 +4352,8 @@ export default function POSBilling() {
   };
 
   // Inventory export as an Excel workbook (.xlsx): styled header, filters, frozen header row, one row per
-  // size / colour. No Product ID column (removed at the shop's request); the Barcode column holds only a real scanned / generated code, never the auto-made SKU.
+  // size / colour. Selling Price and Stock Value follow the Sales Type picked in Inventory (blank = not configured).
+  // No Product ID column (removed at the shop's request); the Barcode column holds only a real scanned / generated code, never the auto-made SKU.
   const exportInventoryCSV = () => {
     if (inventoryProducts.length === 0) {
       alert("No products in inventory to export.");
@@ -4377,7 +4382,7 @@ export default function POSBilling() {
       const billing = p.showInBilling === false ? "Hidden" : "Visible";
       if (p.variants && p.variants.length > 0) {
         for (const v of p.variants) {
-          const price = variantPrice(p, v);
+          const price = variantStockPrice(p, v);
           const cost = variantCost(p, v);
           const stock = Number(v.stock) || 0;
           const loose = v.sellType === "LOOSE";
@@ -4389,20 +4394,20 @@ export default function POSBilling() {
             v.sellType ? (loose ? `per ${v.unit}` : (v.packType || "Pack").toLowerCase()) : "",
             optionStockLabel(v),
             r2(cost),
-            r2(price),
+            price === null ? "" : r2(price),
             loose ? "" : v.barcode || "",
             optionAlertLabel(p, v),
             statusOf(stock, optionIsLow(p, v)),
-            r2(cost * Math.max(0, stock)),
+            price === null ? "" : r2(price * Math.max(0, stock)),
             v.showInBilling === false ? "Hidden" : billing,
           ]);
         }
         continue;
       }
-      const price = Number(p.price ?? 0);
+      const price = plainStockPrice(p);
       const cost = Number(p.purchasePrice ?? 0);
       if (p.itemType === "service") {
-        rows.push([p.name, p.category || "", "Service", "", "", "", r2(cost), r2(price), "", "", "Service", "", billing]);
+        rows.push([p.name, p.category || "", "Service", "", "", "", r2(cost), price === null ? "" : r2(price), "", "", "Service", "", billing]);
         continue;
       }
       const stock = Number(p.stockQuantity ?? 0);
@@ -4415,11 +4420,11 @@ export default function POSBilling() {
         "piece",
         String(stock),
         r2(cost),
-        r2(price),
+        price === null ? "" : r2(price),
         p.barcode || "",
         limit > 0 ? String(limit) : "",
         statusOf(stock, limit > 0 && stock <= limit),
-        r2(cost * Math.max(0, stock)),
+        price === null ? "" : r2(price * Math.max(0, stock)),
         billing,
       ]);
     }
@@ -4433,7 +4438,7 @@ export default function POSBilling() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `Inventory_${todayIST()}.xlsx`;
+    link.download = `Inventory_${saleTypeLabel(inventorySaleType)}_${todayIST()}.xlsx`;
     link.style.visibility = "hidden";
     document.body.appendChild(link);
     link.click();
@@ -8889,7 +8894,7 @@ export default function POSBilling() {
           const cards = [
             { label: "Products", value: String(inventoryProducts.length), sub: `${categories.length} categories`, Icon: Boxes, tile: "bg-[#64B5F6]/15 text-[#0A3780]" },
             { label: "Packs In Stock", value: packsInStock.toLocaleString("en-IN"), sub: `+ ${looseInStock} loose item${looseInStock === 1 ? "" : "s"} in stock by weight / volume`, Icon: Package, tile: "bg-[#DBEAFE] text-[#2563EB]" },
-            { label: "Stock Value", value: `₹${value.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`, sub: "At cost price", Icon: IndianRupee, tile: "bg-[#DCFCE7] text-[#16A34A]" },
+            { label: "Stock Value", value: `₹${value.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`, sub: `At ${saleTypeLabel(inventorySaleType).toLowerCase()} selling price`, Icon: IndianRupee, tile: "bg-[#DCFCE7] text-[#16A34A]" },
             { label: "Need Restock", value: String(lowStockProducts.length), sub: outOfStockCount > 0 ? `${outOfStockCount} out of stock` : "Low or out of stock", Icon: AlertTriangle, tile: "bg-[#FEE2E2] text-[#DC2626]" },
           ];
           return (
