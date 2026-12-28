@@ -8,7 +8,7 @@ export type VariantRow<P> = {
   key: string;
   name: string;
   price: string;
-  priceNum: number;
+  priceNum: number; // 0 = no price is set in the chosen list
   status: { label: string; cls: string };
   imageUrl?: string | null; // this variant's own photo
   /** A package size: its own stock and barcode. A loose size has neither: it is sold from the shared loose stock. */
@@ -42,24 +42,29 @@ const Status = ({ s }: { s: { label: string; cls: string } }) => (
 /** Both tables: every column starts at its heading, and the first two columns are the same width. */
 const nameCol = "w-44 max-md:w-[42%]";
 
+/** A price, or a quieter "Not configured" when the chosen list has none. */
+const Price = ({ row }: { row: { price: string; priceNum: number } }) => (
+  <span className={row.priceNum > 0 ? "tabular-nums" : "font-semibold text-black/65"}>{row.price}</span>
+);
+
 /** Loose sizes: size, price and status only. What is left in stock is on the product's own row. */
-export function LooseSizesTable<P>({ rows }: { rows: VariantRow<P>[] }) {
+export function LooseSizesTable<P>({ rows, priceHeading }: { rows: VariantRow<P>[]; priceHeading: string }) {
   const photos = rows.some((r) => r.imageUrl);
   return (
-    <div className={`${box} max-w-md`}>
+    <div className={`${box} max-w-lg`}>
       <table className="w-full table-fixed border-collapse text-left">
         <thead className="border-b border-[#64B5F6]/40 bg-[#EAF3FF]">
           <tr>
             <th className={`${th} ${nameCol}`}>Loose Size</th>
-            <th className={th}>Selling Price</th>
-            <th className={th}>Status</th>
+            <th className={th}>{priceHeading}</th>
+            <th className={`${th} w-36 max-md:w-[30%]`}>Status</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-black/5">
           {rows.map((r) => (
             <tr key={r.key}>
               <td className={td}><Name row={r} photos={photos} /></td>
-              <td className={`${td} tabular-nums`}>{r.price}</td>
+              <td className={td}><Price row={r} /></td>
               <td className={td}><Status s={r.status} /></td>
             </tr>
           ))}
@@ -72,10 +77,12 @@ export function LooseSizesTable<P>({ rows }: { rows: VariantRow<P>[] }) {
 /** Package sizes: each has its own stock and barcode. A table on wide screens, one block per size on phones. */
 export function PackVariantsTable<P>({
   rows,
+  priceHeading,
   onAdjust,
   onBarcode,
 }: {
   rows: VariantRow<P>[];
+  priceHeading: string;
   onAdjust: (option: P) => void;
   onBarcode: (option: P) => void;
 }) {
@@ -115,7 +122,7 @@ export function PackVariantsTable<P>({
           <tr>
             <th className={`${th} ${nameCol}`}>Package Variant</th>
             <th className={th}>Available Stock</th>
-            <th className={th}>Selling Price</th>
+            <th className={th}>{priceHeading}</th>
             <th className={th}>Status</th>
             <th className={th}>Barcode</th>
           </tr>
@@ -127,7 +134,7 @@ export function PackVariantsTable<P>({
               <td className={td}>
                 <span className="flex items-center gap-2.5 whitespace-nowrap"><span className="min-w-20">{r.pack!.stock}</span>{adjust(r)}</span>
               </td>
-              <td className={`${td} whitespace-nowrap tabular-nums`}>{r.price}</td>
+              <td className={`${td} whitespace-nowrap`}><Price row={r} /></td>
               <td className={td}><Status s={r.status} /></td>
               <td className={td}>{barcode(r)}</td>
             </tr>
@@ -147,8 +154,8 @@ export function PackVariantsTable<P>({
                 <p className="mt-0.5">{r.pack!.stock}</p>
               </div>
               <div className="text-right">
-                <p className="text-[9px] uppercase tracking-wider text-[#0A3780]">Selling Price</p>
-                <p className="mt-0.5 tabular-nums">{r.price}</p>
+                <p className="text-[9px] uppercase tracking-wider text-[#0A3780]">{priceHeading}</p>
+                <p className="mt-0.5"><Price row={r} /></p>
               </div>
               <div>
                 <p className="text-[9px] uppercase tracking-wider text-[#0A3780]">Barcode</p>

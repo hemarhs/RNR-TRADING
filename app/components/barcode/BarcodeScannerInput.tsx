@@ -6,11 +6,19 @@ import { BrowserMultiFormatReader, type IScannerControls } from '@zxing/browser'
 import { lookupBarcode, type ScannedProduct } from '@/app/pos/barcodeActions'
 import { BRAND_EN } from '@/lib/brand'
 import { normalizeBarcode } from '@/lib/barcode'
+import { saleTypeLabel, type SaleType } from '@/lib/gst'
+import { scanSaleTypes } from '@/lib/salePrices'
+
+/** The same code (or a second click) inside this time is one action, not two. */
+const REPEAT_MS = 500
+
+const rupees = (n: number | null) => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`
 
 export type ScannedItemPayload = ScannedProduct
 
 export interface BarcodeScannerInputProps {
-  onItemScanned: (item: ScannedItemPayload) => void
+  /** priceType: the price list to use (the only one set, or the one the cashier picked). */
+  onItemScanned: (item: ScannedItemPayload, priceType: SaleType) => void
   disabled?: boolean
   /** A code scanned while another tab was open; processed once, then onExternalCodeHandled is called. */
   externalCode?: string | null
@@ -114,37 +122,104 @@ export const BarcodeScannerInput: React.FC<BarcodeScannerInputProps> = ({
     }
   }
 
-  // Handle scanned barcode lookup
-  const processBarcode = useCallback(async (barcodeVal: string) => {
+  // Codes wait here in the order they were scanned; one is finished (added, refused or cancelled) before the next starts.
+  const queueRef = useRef<string[]>([])
+  const busyRef = useRef(false)
+  const lastEventRef = useRef({ code: '', at: 0 })
+  const lastChoiceRef = useRef(0)
+  const [waiting, setWaiting] = useState(0)
+  /** A scanned pack with both prices, waiting for Retail or Wholesale. */
+  const [pending, setPending] = useState<ScannedItemPayload | null>(null)
+  const popupRef = useRef<HTMLDivElement>(null)
+
+  // Always the latest handler, so a slow lookup never adds to an old copy of the bill.
+  const onItemScannedRef = useRef(onItemScanned)
+  useEffect(() => {
+    onItemScannedRef.current = onItemScanned
+  }, [onItemScanned])
+
+  const addToBill = useCallback((payload: ScannedItemPayload, type: SaleType) => {
+    playBeep(true)
+    setLastScannedName(`${payload.product_name} · ${saleTypeLabel(type)}`)
+    onItemScannedRef.current(payload, type)
+    setTimeout(() => setLastScannedName(''), 3500)
+  }, [])
+
+  const runQueue = useCallback(async () => {
+    if (busyRef.current) return
+    busyRef.current = true
+    setLoading(true)
+    while (queueRef.current.length > 0) {
+      const clean = queueRef.current.shift() as string
+      setWaiting(queueRef.current.length)
+      setErrorMsg('')
+      try {
+        const payload = await lookupBarcode(clean)
+        if (!payload) {
+          playBeep(false)
+          setErrorMsg(`Barcode "${clean}" not recognized in ${BRAND_EN} catalog`)
+          continue
+        }
+        setManualCode('')
+        const types = scanSaleTypes(payload)
+        if (types.length === 0) {
+          playBeep(false)
+          setErrorMsg(`No selling price is set for ${payload.product_name}`)
+          continue
+        }
+        if (types.length > 1) {
+          // Both prices: stop here, still busy, until the cashier picks one or closes the question.
+          playBeep(true)
+          setPending(payload)
+          setLoading(false)
+          return
+        }
+        addToBill(payload, types[0])
+      } catch (err) {
+        console.error('Barcode lookup failed:', err)
+        playBeep(false)
+        setErrorMsg((err as Error).message || 'Failed to scan barcode')
+      }
+    }
+    busyRef.current = false
+    setLoading(false)
+  }, [addToBill])
+
+  const processBarcode = useCallback((barcodeVal: string) => {
     const clean = normalizeBarcode(barcodeVal)
     if (!clean) return
+    // A scanner that fires the same read twice sends it again at once; a person scanning a second pack takes longer.
+    const now = Date.now()
+    const repeat = lastEventRef.current.code === clean && now - lastEventRef.current.at < REPEAT_MS
+    lastEventRef.current = { code: clean, at: now }
+    if (repeat) return
+    queueRef.current.push(clean)
+    setWaiting(queueRef.current.length)
+    void runQueue()
+  }, [runQueue])
 
-    setLoading(true)
-    setErrorMsg('')
+  /** Retail / Wholesale picked, or null when the question is closed without adding. */
+  const answerPending = useCallback((type: SaleType | null) => {
+    // The second click of a double-click must not answer for the next scanned product.
+    if (!pending || Date.now() - lastChoiceRef.current < REPEAT_MS) return
+    lastChoiceRef.current = Date.now()
+    setPending(null)
+    if (type) addToBill(pending, type)
+    busyRef.current = false
+    void runQueue()
+  }, [pending, addToBill, runQueue])
 
-    try {
-      const payload = await lookupBarcode(clean)
-
-      if (!payload) {
-        playBeep(false)
-        setErrorMsg(`Barcode "${clean}" not recognized in ${BRAND_EN} catalog`)
-        return
-      }
-
-      playBeep(true)
-      setLastScannedName(payload.product_name)
-      onItemScanned(payload)
-      setManualCode('')
-
-      setTimeout(() => setLastScannedName(''), 3500)
-    } catch (err) {
-      console.error('Barcode lookup failed:', err)
-      playBeep(false)
-      setErrorMsg((err as Error).message || 'Failed to scan barcode')
-    } finally {
-      setLoading(false)
+  useEffect(() => {
+    if (!pending) return
+    // Focus the box, not a button: a scanner's Enter must never pick a price by itself.
+    popupRef.current?.focus({ preventScroll: true })
+    popupRef.current?.scrollIntoView({ block: 'nearest' })
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') answerPending(null)
     }
-  }, [onItemScanned])
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [pending, answerPending])
 
   // Non-Blocking HID Keystroke Interceptor
   useEffect(() => {
@@ -172,7 +247,7 @@ export const BarcodeScannerInput: React.FC<BarcodeScannerInputProps> = ({
           }
 
           bufferRef.current = { code: '', lastTime: 0, targetInput: null }
-          void processBarcode(buffered)
+          processBarcode(buffered)
           return
         }
 
@@ -209,7 +284,7 @@ export const BarcodeScannerInput: React.FC<BarcodeScannerInputProps> = ({
   // Code handed over from another tab via the "Go to Billing" dialog
   useEffect(() => {
     if (!externalCode) return
-    void processBarcode(externalCode)
+    processBarcode(externalCode)
     onExternalCodeHandled?.()
   }, [externalCode, processBarcode, onExternalCodeHandled])
 
@@ -271,7 +346,7 @@ export const BarcodeScannerInput: React.FC<BarcodeScannerInputProps> = ({
           if (text) {
             stopCamera()
             setIsCameraOpen(false)
-            void processBarcode(text)
+            processBarcode(text)
           }
         }
       }
@@ -313,13 +388,13 @@ export const BarcodeScannerInput: React.FC<BarcodeScannerInputProps> = ({
   }, [isCameraOpen, handleCloseCamera])
 
   return (
-    <div className="w-full space-y-1.5">
+    <div className="relative w-full space-y-1.5">
       <div className="flex items-center gap-2">
         {/* Scanner Search Box */}
         <form
           onSubmit={(e) => {
             e.preventDefault()
-            if (manualCode.trim()) void processBarcode(manualCode.trim())
+            if (manualCode.trim()) processBarcode(manualCode.trim())
           }}
           className="group flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-black/15 bg-white p-1 shadow-xs transition-all focus-within:border-[#0D47A1] focus-within:ring-2 focus-within:ring-[#64B5F6]/20"
         >
@@ -359,6 +434,50 @@ export const BarcodeScannerInput: React.FC<BarcodeScannerInputProps> = ({
           </button>
         </form>
       </div>
+
+      {/* Both prices are set: ask which one before anything goes on the bill */}
+      {pending && (
+        <div
+          ref={popupRef}
+          tabIndex={-1}
+          role="dialog"
+          aria-label="Select selling type"
+          className="absolute left-0 top-full z-40 w-full max-w-sm scroll-my-4 rounded-2xl border border-[#64B5F6] bg-white p-4 text-black shadow-2xl outline-none"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <p className="pt-1 text-sm font-black">Select Selling Type</p>
+            <button
+              type="button"
+              onClick={() => answerPending(null)}
+              aria-label="Close without adding"
+              title="Close without adding"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-black/10 hover:bg-black/5 cursor-pointer"
+            >
+              <X size={15} />
+            </button>
+          </div>
+          <p className="mt-1 break-words text-xs font-semibold">Product: <b className="font-black">{pending.base_name}</b></p>
+          {pending.variant_name && (
+            <p className="mt-0.5 break-words text-xs font-semibold">Variant: <b className="font-black">{pending.variant_name}</b></p>
+          )}
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            {(['RETAIL', 'WHOLESALE'] as SaleType[]).map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => answerPending(t)}
+                className={`min-h-12 rounded-xl px-3 py-2 text-white transition-colors cursor-pointer ${t === 'WHOLESALE' ? 'bg-[#4527A0] hover:bg-[#371F80]' : 'bg-[#0D47A1] hover:bg-[#0A3780]'}`}
+              >
+                <span className="block text-xs font-black">{saleTypeLabel(t)}</span>
+                <span className="block text-xs font-bold tabular-nums">{rupees(t === 'WHOLESALE' ? pending.wholesale_price : pending.retail_price)}</span>
+              </button>
+            ))}
+          </div>
+          {waiting > 0 && (
+            <p className="mt-2 text-[11px] font-semibold text-black/65">{waiting} more scan{waiting === 1 ? '' : 's'} waiting</p>
+          )}
+        </div>
+      )}
 
       {/* Success Notification Pill */}
       {lastScannedName && (

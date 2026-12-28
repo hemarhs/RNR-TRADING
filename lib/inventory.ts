@@ -219,7 +219,9 @@ export function formatItemPrice(item: Pick<StockItemView, 'sellType' | 'unit' | 
 }
 
 export function itemLabel(item: Pick<StockItemView, 'sellType' | 'unit' | 'packSize' | 'packType'> & { label?: string | null }): string {
-  if (item.label && item.label.trim()) return item.label.trim();
+  // A name saved as a bare number ("1000") says nothing about the pack: show its real size instead.
+  const label = (item.label || '').trim();
+  if (label && !/^[\d.,\s]+$/.test(label)) return label;
   if (item.sellType === 'LOOSE') return 'Loose';
   return packLabel(Number(item.packSize || 1), item.unit, item.packType);
 }
