@@ -17,21 +17,9 @@ export const hasFixedSizes = (v: ProductVariant): boolean =>
 export const tiersIn = (v: ProductVariant, st: SaleType): PriceTier[] =>
   (st === 'WHOLESALE' ? v.wholesaleTiers : v.priceTiers) || [];
 
-/**
- * Every loose size saved for the option, once, smallest first, with its price in the asked list.
- * A size saved only in the other list has price null: the other list's price is never shown in its place.
- */
-export function looseSizesIn(v: ProductVariant, st: SaleType): { qtyBase: number; price: number | null; imageUrl: string | null }[] {
-  const own = new Map(tiersIn(v, st).map((t) => [t.qtyBase, t]));
-  const other = new Map(tiersIn(v, st === 'WHOLESALE' ? 'RETAIL' : 'WHOLESALE').map((t) => [t.qtyBase, t]));
-  return [...new Set([...own.keys(), ...other.keys()])]
-    .sort((a, b) => a - b)
-    .map((qtyBase) => ({
-      qtyBase,
-      price: configured(own.get(qtyBase)?.price),
-      imageUrl: own.get(qtyBase)?.imageUrl || other.get(qtyBase)?.imageUrl || null,
-    }));
-}
+/** The loose sizes entered under one selling type, smallest first. Retail and wholesale sizes are separate lists. */
+export const looseSizesIn = (v: ProductVariant, st: SaleType): PriceTier[] =>
+  [...tiersIn(v, st)].sort((a, b) => a.qtyBase - b.qtyBase);
 
 /** The price lists a scanned pack can be sold from: both = ask, one = use it, none = no price is set. */
 export function scanSaleTypes(p: { retail_price: number | null; wholesale_price: number | null }): SaleType[] {

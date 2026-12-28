@@ -11,12 +11,10 @@ const loose = {
   wholesaleTiers: [{ id: 'c', qtyBase: KG, price: 850 }, { id: 'd', qtyBase: 10 * KG, price: 8000 }],
 } as ProductVariant;
 
-test('loose sizes: same sizes in both lists, each with only its own price', () => {
+test('loose sizes: each selling type lists exactly its own sizes and prices', () => {
   assert.equal(hasFixedSizes(loose), true);
-  const r = looseSizesIn(loose, 'RETAIL');
-  const w = looseSizesIn(loose, 'WHOLESALE');
-  assert.deepEqual(r.map((t) => [t.qtyBase / KG, t.price]), [[1, 1000], [2, 2000], [10, null]]);
-  assert.deepEqual(w.map((t) => [t.qtyBase / KG, t.price]), [[1, 850], [2, null], [10, 8000]]);
+  assert.deepEqual(looseSizesIn(loose, 'RETAIL').map((t) => [t.qtyBase / KG, t.price]), [[1, 1000], [2, 2000]]);
+  assert.deepEqual(looseSizesIn(loose, 'WHOLESALE').map((t) => [t.qtyBase / KG, t.price]), [[1, 850], [10, 8000]]);
 });
 
 test('pack prices: a missing wholesale price is null, never the retail one', () => {

@@ -1497,7 +1497,7 @@ export default function POSBilling() {
   /**
    * Retail ↔ Wholesale: re-prices the bill's catalog lines from the other price list.
    * Prices the cashier typed stay as typed; custom lines are left alone; inventory prices are never changed.
-   * Items with no wholesale price are listed and the cashier confirms billing them at the retail price.
+   * Items with no price in the other list are shown and the cashier confirms keeping their current price.
    */
   const changeSaleType = (next: SaleType) => {
     if (next === saleType) return;
@@ -1514,9 +1514,9 @@ export default function POSBilling() {
         const tiers = [...(c.priceTiers || [])].sort((a, b) => a.qtyBase - b.qtyBase);
         const t = tiers.find((x) => x.qtyBase === it.tier_qty_base);
         if (!t) {
-          // This size has no price in the other list: keep its current (retail) price.
-          if (next === "WHOLESALE") missing.push(it.name);
-          return { ...it, price_type: "RETAIL" };
+          // This size is not in the other list (the two lists are separate): the line keeps its size, price and type.
+          missing.push(`${it.name} (${formatBaseQty(Number(it.tier_qty_base) || 0, measureOf((it.unit || "kg") as Unit))})`);
+          return it;
         }
         if (next === "WHOLESALE" && c.wholesaleMissing) missing.push(it.name);
         return { ...it, price: Number(t.price) || 0, price_tier_id: t.id, tier_qty_base: t.qtyBase, fixed_tiers: tiers, price_type: c.priceType || "RETAIL" };
@@ -1528,14 +1528,14 @@ export default function POSBilling() {
     if (
       missing.length > 0 &&
       !window.confirm(
-        `No wholesale price is set for:\n• ${missing.join("\n• ")}\n\nOK: bill these at their retail price (marked Retail on the bill).\nCancel: stay on Retail.`,
+        `No ${saleTypeLabel(next).toLowerCase()} price is set for:\n• ${missing.join("\n• ")}\n\nOK: bill these at their ${saleTypeLabel(saleType).toLowerCase()} price (marked ${saleTypeLabel(saleType)} on the bill).\nCancel: stay on ${saleTypeLabel(saleType)}.`,
       )
     ) {
       return;
     }
     setSaleType(next);
     setItems(repriced);
-    if (missing.length > 0) toast.info(`${missing.length} item${missing.length === 1 ? "" : "s"} kept at the retail price.`);
+    if (missing.length > 0) toast.info(`${missing.length} item${missing.length === 1 ? "" : "s"} kept at the ${saleTypeLabel(saleType).toLowerCase()} price.`);
   };
 
   /** Sets several fields of a bill line at once. */
@@ -2092,11 +2092,11 @@ export default function POSBilling() {
           const count = t.qtyBase > 0 ? Math.floor(pool / t.qtyBase + 1e-9) : 0;
           const low = optionIsLow(p, v);
           variantRows.push({
-            key: `${v.id}:${t.qtyBase}`,
+            key: `${v.id}:${t.id}`,
             name: formatBaseQty(t.qtyBase, measureOf(unit)),
-            price: t.price === null ? NOT_CONFIGURED : cleanPrice(t.price),
-            priceNum: t.price ?? 0,
-            imageUrl: t.imageUrl,
+            price: cleanPrice(t.price),
+            priceNum: t.price,
+            imageUrl: t.imageUrl || null,
             // Some stock is left, but less than this size.
             status: count <= 0 && pool > 0 ? { ...statusFor(true, low), label: "Not Enough Stock" } : statusFor(count <= 0, low),
           });
@@ -2126,7 +2126,9 @@ export default function POSBilling() {
         });
       }
     }
-    const showVariants = variantRows.length > 1;
+    // Retail and wholesale can hold different numbers of sizes: the button stays while either list has several.
+    const rowsIn = (st: SaleType) => options.reduce((n, v) => n + (hasFixedSizes(v) ? tiersIn(v, st).length : 1), 0);
+    const showVariants = variantRows.length > 0 && Math.max(rowsIn("RETAIL"), rowsIn("WHOLESALE")) > 1;
     const looseRows = variantRows.filter((r) => !r.pack);
     const packRows = variantRows.filter((r) => r.pack);
     // Product row of a product with variants: the loose stock that is left, and what kind of variants it has.
@@ -9279,7 +9281,7 @@ export default function POSBilling() {
                                   <p className="truncate text-sm font-black text-black">{p.name}</p>
                                   <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
                                     {showVariants && (
-                                      <span className="text-[10px] font-bold text-black/65">{variantRows.length} variants</span>
+                                      <span className="text-[10px] font-bold text-black/65">{variantRows.length} variant{variantRows.length === 1 ? "" : "s"}</span>
                                     )}
                                     {sellTypes.map((t) => (
                                       <span key={t} className="rounded px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider bg-[#EAF3FF] text-[#0A3780]">{t}</span>
