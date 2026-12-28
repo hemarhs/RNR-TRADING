@@ -522,7 +522,7 @@ export const CreateBarcodeModal: React.FC<CreateBarcodeModalProps> = ({
               </span>
               <div className="min-w-0">
                 <h2 className="text-lg font-black tracking-tight text-black leading-tight">Barcode Generator</h2>
-                <p className="text-[10px] font-semibold text-black/65 truncate">Design, queue and print product labels</p>
+                <p className="text-[10px] font-semibold text-black/65 truncate max-sm:whitespace-normal">Design, queue and print product labels</p>
               </div>
             </div>
             <div className="flex items-center gap-2">

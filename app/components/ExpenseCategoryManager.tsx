@@ -174,12 +174,12 @@ export default function ExpenseCategoryManager({ open, categories, usage, saving
               onChange={(e) => setNewName(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && add()}
               placeholder="New category name, e.g. Festival decorations"
-              className="flex-1 bg-[#FAFAFA] border border-black/10 focus:border-[#64B5F6] rounded-xl px-3.5 py-2.5 text-sm font-semibold focus:outline-none"
+              className="min-w-0 flex-1 bg-[#FAFAFA] border border-black/10 focus:border-[#64B5F6] rounded-xl px-3.5 py-2.5 text-sm font-semibold focus:outline-none"
             />
             <button
               onClick={add}
               disabled={!newName.trim()}
-              className="px-4 rounded-xl bg-[#0D47A1] hover:bg-[#0A3780] disabled:opacity-40 text-white text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
+              className="shrink-0 px-4 rounded-xl bg-[#0D47A1] hover:bg-[#0A3780] disabled:opacity-40 text-white text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
             >
               <Plus className="w-4 h-4" /> Add
             </button>
@@ -287,18 +287,18 @@ export default function ExpenseCategoryManager({ open, categories, usage, saving
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-4 border-t border-black/10 bg-[#FAFAFA] flex items-center justify-between gap-3">
+        <div className="px-5 py-4 border-t border-black/10 bg-[#FAFAFA] flex items-center justify-between gap-3 max-sm:px-4 max-sm:gap-2">
           <button onClick={resetDefaults} className="text-[11px] font-bold text-black/70 hover:text-black flex items-center gap-1.5 cursor-pointer">
             <RotateCcw className="w-3.5 h-3.5" /> Reset to standard list
           </button>
           <div className="flex gap-2">
-            <button onClick={onClose} className="px-4 py-2.5 rounded-xl border border-black/15 text-xs font-bold hover:bg-black/5 cursor-pointer">
+            <button onClick={onClose} className="px-4 max-sm:px-3 py-2.5 rounded-xl border border-black/15 text-xs font-bold hover:bg-black/5 cursor-pointer">
               Cancel
             </button>
             <button
               onClick={save}
               disabled={!dirty || saving}
-              className="px-5 py-2.5 rounded-xl bg-[#0D47A1] hover:bg-[#0A3780] disabled:opacity-40 text-white text-xs font-black uppercase tracking-wider cursor-pointer"
+              className="px-5 max-sm:px-3 whitespace-nowrap max-sm:tracking-normal py-2.5 rounded-xl bg-[#0D47A1] hover:bg-[#0A3780] disabled:opacity-40 text-white text-xs font-black uppercase tracking-wider cursor-pointer"
             >
               {saving ? "Saving…" : "Save Changes"}
             </button>

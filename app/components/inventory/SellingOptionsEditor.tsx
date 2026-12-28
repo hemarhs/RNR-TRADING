@@ -7,6 +7,7 @@ import { flushSync } from "react-dom";
 import { Plus, Trash2, Info, ChevronDown, CornerDownLeft, Copy } from "lucide-react";
 import { GST_PRESETS, fmtRate, parseGstRate, type TaxMode } from "@/lib/gst";
 import type { ProductVariant, StockItemInput } from "@/lib/types";
+import { uploadsInFlight } from "@/lib/productImages";
 import VariantImageField from "@/app/components/inventory/VariantImageField";
 import {
   LOOSE_UNITS,
@@ -34,7 +35,8 @@ const pfInput =
 const pfHint = "text-[9px] text-black/65 font-semibold mt-1";
 
 /** BOTH only appears for products saved before "Both" was removed; new products pick one. */
-export type SellMode = "LOOSE" | "PACKAGED" | "BOTH";
+/** NONE = a new product whose selling type is not picked yet; BOTH = only products saved before one type was required. */
+export type SellMode = "NONE" | "LOOSE" | "PACKAGED" | "BOTH";
 
 export type LooseDraft = {
   id?: string;
@@ -124,7 +126,7 @@ export const emptyPack = (): PackDraft => ({
   imageUrl: null,
 });
 export const emptyOptionsDraft = (gst?: { rate: number | null; mode: TaxMode }): OptionsDraft => ({
-  mode: "LOOSE",
+  mode: "NONE",
   loose: emptyLoose(),
   packs: [emptyPack()],
   gst: emptyGstDraft(gst?.rate ?? null, gst?.mode ?? "inclusive"),
@@ -138,6 +140,13 @@ const tierRows = (tiers: { qtyBase: number; price: number; imageUrl?: string | n
     .map((t) => ({ key: newKey(), qty: str(Math.round(fromBase(t.qtyBase, unit) * 1000) / 1000), price: str(t.price), imageUrl: t.imageUrl || null })),
   emptyPriceRow(),
 ];
+
+/** Anything typed for loose stock / for the packs that switching to the other type would throw away. */
+const looseTyped = (l: LooseDraft) =>
+  Boolean(l.id || l.opening.trim() || l.cost.trim() || l.price.trim() || l.alert.trim() || l.wholesalePrice.trim()) ||
+  [...l.priceRows, ...l.wholesaleRows].some((r) => r.qty.trim() || r.price.trim() || r.imageUrl);
+const packsTyped = (packs: PackDraft[]) =>
+  packs.some((p) => p.id || p.imageUrl || [p.size, p.label, p.opening, p.cost, p.price, p.wholesale, p.alert].some((v) => v.trim()));
 
 /** Builds the form draft from a product's saved selling options (and its GST, when given). */
 export function draftFromVariants(
@@ -197,6 +206,8 @@ export function draftToStockItems(draft: OptionsDraft): { items?: StockItemInput
     if (n > 99999999.99) return `The ${what} is above the ₹99,999,999.99 limit.`;
     return Math.round(n * 100) / 100;
   };
+
+  if (draft.mode === "NONE") return { error: "Choose the selling type: Loose or Packaged." };
 
   if (draft.mode !== "PACKAGED") {
     const l = draft.loose;
@@ -577,6 +588,34 @@ export default function SellingOptionsEditor({
     });
   const removePack = (key: string) => onChange({ ...draft, packs: draft.packs.filter((p) => p.key !== key) });
 
+  // One product is Loose or Packaged. Picking one freezes the other box; "Change" releases it on a new product.
+  // A saved product keeps its type: the other type is a separate product.
+  // Only products saved with both (before that choice was removed) can still drop one of the two.
+  const showLoose = draft.mode === "LOOSE" || draft.mode === "BOTH";
+  const showPacks = draft.mode === "PACKAGED" || draft.mode === "BOTH";
+  const savedType: SellMode | null =
+    draft.mode === "LOOSE" && draft.loose.id ? "LOOSE" : draft.mode === "PACKAGED" && draft.packs.some((p) => p.id) ? "PACKAGED" : null;
+  const setType = (mode: "NONE" | "LOOSE" | "PACKAGED") => {
+    if (mode === draft.mode) return;
+    if (uploadsInFlight() > 0) {
+      window.alert("An image is still uploading. Change the selling type when it has finished.");
+      return;
+    }
+    const dropped = [
+      mode !== "LOOSE" && showLoose && looseTyped(draft.loose) ? "Loose" : "",
+      mode !== "PACKAGED" && showPacks && packsTyped(draft.packs) ? "Packaged" : "",
+    ].filter(Boolean);
+    if (dropped.length && !window.confirm(`Change the selling type? The ${dropped.join(" and ")} details entered in this form will be cleared.`)) return;
+    setPriceOpen(false);
+    setPackImgErr({});
+    onChange({
+      ...draft,
+      mode,
+      loose: mode === "LOOSE" ? draft.loose : emptyLoose(),
+      packs: mode === "PACKAGED" && draft.packs.length ? draft.packs : [emptyPack()],
+    });
+  };
+
   const l = draft.loose;
   // Tamil labels are longer: give every label in a row the same taller space so the boxes stay level.
   const lbl = lang === "ta" ? pfLabel.replace("min-h-[24px]", "min-h-[40px]") : pfLabel;
@@ -622,8 +661,10 @@ export default function SellingOptionsEditor({
             <button
               key={mode}
               type="button"
-              onClick={() => onChange({ ...draft, mode, packs: draft.packs.length ? draft.packs : [emptyPack()] })}
-              className={`rounded-xl border-2 px-3 py-2.5 text-left transition-colors cursor-pointer ${
+              aria-pressed={draft.mode === mode}
+              disabled={(draft.mode === "LOOSE" || draft.mode === "PACKAGED") && draft.mode !== mode}
+              onClick={() => setType(mode)}
+              className={`rounded-xl border-2 px-3 py-2.5 text-left transition-colors cursor-pointer disabled:cursor-not-allowed disabled:bg-black/5 disabled:opacity-50 disabled:hover:border-black/10 ${
                 draft.mode === mode ? "border-[#0D47A1] bg-[#EAF3FF]" : "border-black/10 bg-white hover:border-[#64B5F6]"
               }`}
             >
@@ -632,6 +673,25 @@ export default function SellingOptionsEditor({
             </button>
           ))}
         </div>
+        {draft.mode === "NONE" && <p className={pfHint}>Choose one to continue.</p>}
+        {!savedType && (draft.mode === "LOOSE" || draft.mode === "PACKAGED") && (
+          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] font-semibold text-black/65">
+            <span>{draft.mode === "LOOSE" ? "Packaged" : "Loose"} is frozen because {draft.mode === "LOOSE" ? "Loose" : "Packaged"} is selected.</span>
+            <button
+              type="button"
+              onClick={() => setType("NONE")}
+              className="rounded-lg border border-[#64B5F6]/70 bg-white px-2.5 py-1 text-[10px] font-black text-[#0A3780] hover:bg-[#EAF3FF] transition-colors cursor-pointer"
+            >
+              Change
+            </button>
+          </div>
+        )}
+        {savedType && (
+          <p className={`${pfHint} flex items-start gap-1`}>
+            <Info className="w-3 h-3 mt-px shrink-0" />
+            {`Saved as ${savedType === "LOOSE" ? "Loose" : "Packaged"}. To sell it ${savedType === "LOOSE" ? "in packs" : "loose"} too, add a separate product.`}
+          </p>
+        )}
         {draft.mode === "BOTH" && (
           <p className={`${pfHint} flex items-start gap-1 text-[#0A3780]`}>
             <Info className="w-3 h-3 mt-px shrink-0" />
@@ -648,7 +708,8 @@ export default function SellingOptionsEditor({
       </section>
 
       {/* 4a. Loose */}
-      {draft.mode !== "PACKAGED" && (
+      {showLoose && (
+      <fieldset aria-label="Loose details" className="min-w-0">
         <section className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm">
           <div className="flex items-start justify-between gap-3">
             {section("4", <L lang={lang} k="looseStock">Loose Stock</L>, "Weighed or measured at the counter; never gets a barcode")}
@@ -658,7 +719,7 @@ export default function SellingOptionsEditor({
             </div>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-            <div>
+            <div className="max-sm:col-span-2">
               <label className={lbl}><span><L lang={lang} k="measurementUnit">Measurement Unit</L></span></label>
               <select
                 className={`${pfInput} font-bold cursor-pointer`}
@@ -792,10 +853,12 @@ export default function SellingOptionsEditor({
               : "Loose stock never gets a barcode."}
           </p>
         </section>
+      </fieldset>
       )}
 
       {/* 4b. Packages */}
-      {draft.mode !== "LOOSE" && (
+      {showPacks && (
+      <fieldset aria-label="Packaged details" className="min-w-0">
         <section className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm">
           {section(draft.mode === "BOTH" ? "5" : "4", <L lang={lang} k="packageSizes">Package Sizes</L>, "Each size is its own sellable item with its own pack count")}
           <div className="space-y-2.5">
@@ -804,7 +867,7 @@ export default function SellingOptionsEditor({
               return (
                 <div key={p.key} className="rounded-xl border border-black/5 bg-[#F7FAFF] p-3">
                   <div className="mb-2 flex items-center justify-between gap-2">
-                    <p className="text-[11px] font-black text-[#0A3780] truncate">
+                    <p className="min-w-0 truncate text-[11px] font-black text-[#0A3780] max-sm:whitespace-normal">
                       {sizeOk ? packLabel(Number(p.size), p.unit, p.packType) : "New package size"}
                       {p.label.trim() ? ` · ${p.label.trim()}` : ""}
                       {p.barcode ? <span className="ml-2 font-mono text-[10px] text-black/65">{p.barcode}</span> : null}
@@ -920,6 +983,7 @@ export default function SellingOptionsEditor({
               : "No barcode is made automatically. After saving, create one when you need it from Inventory → Barcode. Packs without a barcode are still billed by search."}
           </p>
         </section>
+      </fieldset>
       )}
     </>
   );

@@ -1,8 +1,8 @@
 "use client";
 
 import React from "react";
-import { Download } from "lucide-react";
 import DateParts from "@/app/components/DateParts";
+import ExportButton from "@/app/components/ExportButton";
 import { PERIOD_OPTIONS, type PeriodKey } from "@/lib/period";
 
 /**
@@ -22,7 +22,7 @@ export default function PeriodFilterBar({
   to: string;
   /** A period button clears the dates; typing a date switches to "custom". */
   onChange: (period: PeriodKey, from: string, to: string) => void;
-  /** Export CSV button; left out where the page has its own export (Analytics). */
+  /** Export CSV button (phones show it beside the page title instead); left out where the page has its own export (Analytics). */
   onExport?: () => void;
   /** Tighter spacing on laptops (1280 - 1439 px) so both boxes stay on one line beside a longer title (Analytics). */
   compact?: boolean;
@@ -63,13 +63,7 @@ export default function PeriodFilterBar({
       {periods}
       {dates}
 
-      {onExport && <button
-        type="button"
-        onClick={onExport}
-        className="inline-flex max-sm:w-full max-sm:justify-center shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border-2 border-[#0D47A1] bg-white px-4 py-2.5 text-[11px] font-black uppercase tracking-wider text-[#0D47A1] hover:bg-[#0D47A1]/10 transition-colors cursor-pointer"
-      >
-        <Download className="w-4 h-4" /> Export CSV
-      </button>}
+      {onExport && <ExportButton onClick={onExport} />}
     </div>
   );
 }

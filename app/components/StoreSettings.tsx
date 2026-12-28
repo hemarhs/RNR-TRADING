@@ -511,7 +511,7 @@ export default function StoreSettings({ productsCount = 221, categoriesList = []
               </div>
             </Field>
             {form.instagramId.trim() && (
-              <a href={instagramLink} target="_blank" rel="noopener noreferrer" className="block truncate text-xs font-bold text-shop hover:underline">
+              <a href={instagramLink} target="_blank" rel="noopener noreferrer" className="block truncate max-sm:whitespace-normal max-sm:break-words text-xs font-bold text-shop hover:underline">
                 Visit Instagram Profile: {instagramLink}
               </a>
             )}

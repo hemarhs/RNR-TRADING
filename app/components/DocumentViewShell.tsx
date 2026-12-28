@@ -31,9 +31,9 @@ export default function DocumentViewShell({
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl h-[92dvh] sm:h-[88dvh] flex flex-col overflow-hidden border border-neutral-300 transform scale-100 animate-in zoom-in-95 duration-150">
         {/* Header Bar — Streamlined Single-Action Layout */}
         <div className="px-4 py-3 flex flex-wrap gap-y-2.5 justify-between items-center bg-gradient-to-br from-[#EAF3FF] via-white to-[#DCEBFF] text-black border-b border-[#64B5F6]/30 shrink-0">
-          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+          <div className="flex min-w-0 items-center gap-2 max-sm:basis-[calc(100%-3rem)] sm:gap-3">
             <span className="w-2.5 h-2.5 rounded-full bg-[#0D47A1]" />
-            <h3 className="font-black text-xs uppercase tracking-wider flex items-center gap-1.5 whitespace-nowrap text-black">
+            <h3 className="font-black text-xs uppercase tracking-wider flex items-center gap-1.5 max-sm:flex-wrap max-sm:gap-y-0 whitespace-nowrap text-black">
               <span>{title}</span>
               <span className="text-[#0A3780] tabular-nums">#{number}</span>
             </h3>
@@ -44,7 +44,7 @@ export default function DocumentViewShell({
               type="button"
               onClick={onPrint}
               disabled={printDisabled}
-              className="flex items-center gap-1.5 text-xs font-bold text-white px-3 py-1.5 max-sm:order-3 max-sm:flex-1 max-sm:justify-center max-sm:py-2.5 bg-[#0D47A1] hover:bg-[#0A3780] rounded-lg transition-colors cursor-pointer shadow-xs disabled:opacity-50"
+              className="flex items-center gap-1.5 text-xs font-bold text-white px-3 py-1.5 whitespace-nowrap max-sm:order-3 max-sm:flex-1 max-sm:justify-center max-sm:py-2.5 bg-[#0D47A1] hover:bg-[#0A3780] rounded-lg transition-colors cursor-pointer shadow-xs disabled:opacity-50"
             >
               <Printer className="w-4 h-4" />
               <span>{printLabel}</span>

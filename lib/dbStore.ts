@@ -27,7 +27,7 @@ import {
   StockAdjustType,
   PriceTier,
 } from './types';
-import { displayStock, fromBase, itemLabel, normalizeUnit, type SellType, type Unit } from './inventory';
+import { displayStock, fromBase, itemLabel, normalizeUnit, sellTypeProblem, type SellType, type Unit } from './inventory';
 import { todayIST } from './istDate';
 
 // ── Product row helpers ─────────────────────────────────────────────────────
@@ -1058,6 +1058,18 @@ export const dbStore = {
       throw new Error('GST rate must be between 0 and 100%.');
     }
     if (!input.stock_items.length) throw new Error('Add at least one selling option (Loose or a package size).');
+    // One product is Loose or Packaged, never both: checked here too, whatever the form sent, before anything is written.
+    const typeOf = (t: unknown) => String(t || '').toUpperCase() as SellType;
+    const nextTypes = input.stock_items.map((i) => typeOf(i.sell_type));
+    if (nextTypes.some((t) => t !== 'LOOSE' && t !== 'PACKAGED')) throw new Error('Selling type must be Loose or Packaged.');
+    let savedTypes: SellType[] = [];
+    if (input.id) {
+      const { data, error } = await supabase.from('product_stock_items').select('sell_type').eq('product_id', input.id).eq('is_active', true);
+      if (error) throw new Error(friendlyStockError(error));
+      savedTypes = (data || []).map((r) => typeOf(r.sell_type));
+    }
+    const typeProblem = sellTypeProblem(nextTypes, savedTypes);
+    if (typeProblem) throw new Error(typeProblem);
     const prices = input.stock_items.map((i) => Number(i.selling_price) || 0).filter((n) => n > 0);
     const costs = input.stock_items.map((i) => Number(i.cost_price) || 0).filter((n) => n > 0);
     const lowest = (list: number[]) => (list.length ? Math.min(...list) : 0);

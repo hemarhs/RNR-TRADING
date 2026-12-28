@@ -115,6 +115,51 @@ export const packWord = (packType?: string | null): string => {
   return w.charAt(0).toUpperCase() + w.slice(1);
 };
 
+/** A variant's name in Inventory: "100 g Packet" reads "100 g". Other pack types and a bare "Packet" stay as they are. */
+export const variantDisplayName = (name: string): string =>
+  name.replace(/\s+packets?$/i, '').trim() || name;
+
+/** All packs of a product together: "10 Packets". Sizes sold in different pack types are counted as "Packs". */
+export function totalPacksLabel(packs: { stockBase?: number | null; packType?: string | null }[]): string {
+  const total = packs.reduce((n, p) => n + Math.max(0, Number(p.stockBase) || 0), 0);
+  const words = new Set(packs.map((p) => packWord(p.packType)));
+  return formatBaseQty(total, 'COUNT', words.size === 1 ? [...words][0] : 'Pack');
+}
+
+/**
+ * Stock value at cost price: each option's stock now × its own cost price, added up.
+ * missingCost = options that are in stock but have no cost price, so the total can say what it leaves out.
+ */
+export function stockValueAtCost(options: { stock: number; cost: number }[]): { value: number; missingCost: number } {
+  let value = 0;
+  let missingCost = 0;
+  for (const o of options) {
+    const stock = Math.max(0, Number(o.stock) || 0);
+    const cost = Math.max(0, Number(o.cost) || 0);
+    if (stock > 0 && cost === 0) missingCost += 1;
+    value += stock * cost;
+  }
+  return { value: Math.round(value * 100) / 100, missingCost };
+}
+
+/**
+ * One product is either Loose or Packaged. Returns why these options can't be saved, or null.
+ * `saved` = selling types the product already has. Only a product that was saved with both (before that
+ * choice was removed) may keep both.
+ */
+export function sellTypeProblem(next: SellType[], saved: SellType[] = []): string | null {
+  const to = new Set(next);
+  const from = new Set(saved);
+  if (from.size > 1) return null;
+  if (to.size > 1) return 'A product is either Loose or Packaged, not both. Add the other type as a separate product.';
+  const [was] = [...from];
+  if (was && !to.has(was)) {
+    const name = (t: SellType) => (t === 'LOOSE' ? 'Loose' : 'Packaged');
+    return `This product is saved as ${name(was)}. Add the ${name(was === 'LOOSE' ? 'PACKAGED' : 'LOOSE')} type as a separate product.`;
+  }
+  return null;
+}
+
 /** Same as formatBaseQty but starting from an amount in `unit`. */
 export function formatQty(qty: number, unit: Unit, countWord?: string): string {
   const m = measureOf(unit);
