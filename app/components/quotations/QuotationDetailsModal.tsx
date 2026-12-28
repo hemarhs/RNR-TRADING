@@ -9,8 +9,8 @@ import { STATUS_CLS } from "./Quotations";
 const money = (n: number) => `₹${(Number(n) || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 /**
- * The quotation's details, in the same layout as Order History's Order Details: Quotations → eye icon, and
- * right after Create Quotation in Billing. The only button is the X; every action is on the quotation's row.
+ * The quotation's details, in the same layout as Order History's Order Details: Quotations → eye icon.
+ * The only button is the X; every action is on the quotation's row.
  */
 export default function QuotationDetailsModal({
   quotation: q,

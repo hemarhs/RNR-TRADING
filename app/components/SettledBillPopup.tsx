@@ -109,7 +109,7 @@ export default function SettledBillPopup({ order, onClose, onView, onPrint }: Pr
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-sm:[&>*:last-child:nth-child(odd)]:col-span-2">
           <button onClick={() => onPrint?.(order)} className="bg-white border border-gray-300 hover:bg-gray-50 text-black h-11 px-3 rounded-xl font-black text-[10px] uppercase tracking-wider whitespace-nowrap flex items-center justify-center gap-1.5 cursor-pointer">
             <Printer className="w-3.5 h-3.5 text-shop" /> Print Receipt
           </button>

@@ -10,6 +10,10 @@ import {
   packagedAmount,
   packingRequirement,
   formatBaseQty,
+  sellTypeProblem,
+  stockValueAtCost,
+  totalPacksLabel,
+  variantDisplayName,
   formatItemStock,
   formatItemPrice,
   itemLabel,
@@ -137,4 +141,33 @@ test('fixed loose prices: bill line text and stock needed', () => {
   ]);
   assert.equal(need.get('rice'), 500_000);
   assert.equal(fixedPriceSummary([{ qtyBase: 500_000, price: 35 }, { qtyBase: 200_000, price: 15 }], 'kg'), '₹15.00 / 200 g · 2 sizes');
+});
+
+test('inventory row: variant names, all packs together, stock value at cost price', () => {
+  assert.equal(variantDisplayName('100 g Packet'), '100 g');
+  assert.equal(variantDisplayName('100 gram packet'), '100 gram');
+  assert.equal(variantDisplayName('Packet'), 'Packet');
+  assert.equal(variantDisplayName('1 L Bottle'), '1 L Bottle');
+
+  assert.equal(totalPacksLabel([{ stockBase: 5, packType: 'packet' }, { stockBase: 5, packType: 'packet' }]), '10 Packets');
+  assert.equal(totalPacksLabel([{ stockBase: 1, packType: 'packet' }, { stockBase: 0, packType: 'packet' }]), '1 Packet');
+  assert.equal(totalPacksLabel([{ stockBase: 7, packType: 'packet' }, { stockBase: 2, packType: 'box' }]), '9 Packs');
+
+  assert.deepEqual(stockValueAtCost([{ stock: 5, cost: 200 }, { stock: 5, cost: 500 }]), { value: 3500, missingCost: 0 });
+  assert.deepEqual(stockValueAtCost([{ stock: 4, cost: 200 }, { stock: 5, cost: 0 }]), { value: 800, missingCost: 1 });
+  assert.deepEqual(stockValueAtCost([{ stock: 0, cost: 0 }, { stock: -3, cost: 10 }]), { value: 0, missingCost: 0 });
+  assert.equal(stockValueAtCost([{ stock: 3, cost: 0.1 }]).value, 0.3);
+});
+
+test('a product is Loose or Packaged, never both', () => {
+  assert.equal(sellTypeProblem(['LOOSE']), null);
+  assert.equal(sellTypeProblem(['PACKAGED', 'PACKAGED']), null);
+  assert.match(sellTypeProblem(['LOOSE', 'PACKAGED']) || '', /not both/);
+  // A saved product keeps its type
+  assert.equal(sellTypeProblem(['PACKAGED'], ['PACKAGED']), null);
+  assert.match(sellTypeProblem(['PACKAGED', 'LOOSE'], ['PACKAGED']) || '', /not both/);
+  assert.match(sellTypeProblem(['LOOSE'], ['PACKAGED']) || '', /saved as Packaged/);
+  // Saved with both before the rule: may stay, or drop one
+  assert.equal(sellTypeProblem(['LOOSE', 'PACKAGED'], ['LOOSE', 'PACKAGED']), null);
+  assert.equal(sellTypeProblem(['LOOSE'], ['LOOSE', 'PACKAGED']), null);
 });

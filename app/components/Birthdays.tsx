@@ -96,8 +96,8 @@ function RangePicker({ preset, setPreset, from, setFrom, to, setTo }: {
 }) {
   const miniSel = 'rounded-lg border border-black/10 bg-white px-2 py-1.5 text-[11px] font-bold text-black outline-none focus:border-[#64B5F6] cursor-pointer';
   const sel = (label: string, v: Partial<MD>, set: (v: Partial<MD>) => void) => (
-    <label className="flex items-center gap-1.5">
-      <span className="text-[9px] font-black uppercase tracking-wider text-black">{label}:</span>
+    <label className="flex items-center gap-1.5 max-sm:w-full max-sm:[&>select]:flex-1">
+      <span className="max-sm:w-9 text-[9px] font-black uppercase tracking-wider text-black">{label}:</span>
       <select className={miniSel} value={v.m ?? ''} onChange={e => { setPreset('custom'); set({ m: Number(e.target.value) || undefined, d: v.d && e.target.value && v.d > daysIn(Number(e.target.value)) ? undefined : v.d }); }}>
         <option value="">Month</option>
         {SHORT.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}
@@ -109,17 +109,17 @@ function RangePicker({ preset, setPreset, from, setFrom, to, setTo }: {
     </label>
   );
   return (
-    <div className="flex flex-wrap items-center gap-2.5">
-      <div className="flex flex-wrap items-center gap-0.5 rounded-2xl border border-black/10 bg-white p-1.5 shadow-xs">
-        <span className="px-2 text-[9px] font-black uppercase tracking-wider text-black">Period:</span>
+    <div className="flex flex-wrap items-center gap-2.5 max-sm:w-full">
+      <div className="flex flex-wrap items-center gap-0.5 max-sm:w-full max-sm:flex-nowrap max-sm:justify-between rounded-2xl border border-black/10 bg-white p-1.5 shadow-xs">
+        <span className="px-2 text-[9px] font-black uppercase tracking-wider text-black max-sm:hidden">Period:</span>
         {([['today', 'Today'], ['week', 'Next 7 Days'], ['month', 'This Month'], ['all', 'All']] as [Preset, string][]).map(([k, l]) => (
           <button key={k} onClick={() => { setPreset(k); setFrom({}); setTo({}); }}
-            className={`whitespace-nowrap rounded-xl px-3 py-1.5 text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer ${preset === k ? 'bg-[#0D47A1] text-white shadow-sm' : 'text-black hover:bg-[#0A3780]/5'}`}>
+            className={`whitespace-nowrap rounded-xl px-3 py-1.5 max-sm:px-2 max-sm:py-2 text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer ${preset === k ? 'bg-[#0D47A1] text-white shadow-sm' : 'text-black hover:bg-[#0A3780]/5'}`}>
             {l}
           </button>
         ))}
       </div>
-      <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-black/10 bg-white px-3 py-1.5 shadow-xs">
+      <div className="flex flex-wrap items-center gap-3 max-sm:w-full max-sm:gap-y-2 rounded-2xl border border-black/10 bg-white px-3 py-1.5 max-sm:py-2.5 shadow-xs">
         {sel('From', from, setFrom)}
         {sel('To', to, setTo)}
       </div>
@@ -421,7 +421,7 @@ export default function Birthdays() {
 
           {/* LIST */}
           <div className="overflow-hidden rounded-2xl border border-black/10 bg-white shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/10 px-5 py-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 max-sm:flex-nowrap max-sm:px-4 border-b border-black/10 px-5 py-4">
               <div>
                 <h3 className="text-base font-black text-black">Birthdays <span className="ml-1 rounded-full bg-[#0D47A1] px-2 py-0.5 text-[10px] font-black text-white">{matches.length}</span></h3>
                 <p className="mt-0.5 text-[11px] font-medium text-black/70">
@@ -429,7 +429,7 @@ export default function Birthdays() {
                 </p>
               </div>
               <button onClick={exportCsv} disabled={matches.length === 0}
-                className="inline-flex items-center gap-1.5 rounded-xl border-2 border-[#0D47A1] bg-white px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-[#0D47A1] transition-colors hover:bg-[#0D47A1]/10 disabled:opacity-40 cursor-pointer">
+                className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl border-2 border-[#0D47A1] bg-white px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-[#0D47A1] transition-colors hover:bg-[#0D47A1]/10 disabled:opacity-40 cursor-pointer">
                 <Download size={13} /> Export CSV
               </button>
             </div>

@@ -3,6 +3,7 @@
 import { realCustomerName, saleCustomerName } from "@/lib/customerName";
 import UserRoleFilter from "@/app/components/UserRoleFilter";
 import { matchesRoleFilter, type RoleFilter } from "@/lib/userRole";
+import ExportButton, { SubtitleWithExport } from "@/app/components/ExportButton";
 import DateParts from "@/app/components/DateParts";
 import { localIso, todayIST } from "@/lib/istDate";
 import React, { useMemo, useState } from "react";
@@ -445,6 +446,8 @@ export default function OutstandingCredits({
   const pendingNorm = pendingSettle ? normalizeOrder(pendingSettle) : null;
   const pendingBalance = pendingNorm ? calculateOrderTotals(pendingNorm).balance : 0;
 
+  const exportTitle = activeTab === "outstanding" ? "Download the outstanding credit bills as CSV" : "Download the settled credit bills as CSV";
+
   return (
     <div className="space-y-5 animate-in fade-in duration-200">
       <SettlePaymentModal
@@ -463,9 +466,9 @@ export default function OutstandingCredits({
       />
       {/* ── HEADER (matches Advance Orders) ── */}
       <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4">
-        <div>
+        <div className="max-sm:w-full">
           <h2 className="text-[28px] font-black text-black tracking-tight leading-tight whitespace-nowrap">Outstanding Credits</h2>
-          <p className="text-xs text-black/70 font-semibold mt-1">Track credit bills, payment dues and settlements</p>
+          <SubtitleWithExport exportButton={<ExportButton onClick={exportCSV} title={exportTitle} phone />}>Track credit bills, payment dues and settlements</SubtitleWithExport>
         </div>
 
         <div className="flex flex-wrap 2xl:flex-nowrap items-center gap-2.5 w-full xl:w-auto xl:justify-end">
@@ -510,14 +513,7 @@ export default function OutstandingCredits({
             </label>
           </div>
 
-          <button
-            type="button"
-            onClick={exportCSV}
-            title={activeTab === "outstanding" ? "Download the outstanding credit bills as CSV" : "Download the settled credit bills as CSV"}
-            className="inline-flex max-sm:w-full max-sm:justify-center shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border-2 border-[#0D47A1] bg-white px-4 py-2.5 text-[11px] font-black uppercase tracking-wider text-[#0D47A1] hover:bg-[#0D47A1]/10 transition-colors cursor-pointer"
-          >
-            <Download className="w-4 h-4" /> Export CSV
-          </button>
+          <ExportButton onClick={exportCSV} title={exportTitle} />
         </div>
       </div>
 
@@ -609,7 +605,7 @@ export default function OutstandingCredits({
           ) : (
             <>
               {/* Mobile Card List */}
-              <div className="md:hidden divide-y divide-gray-100">
+              <div className="xl:hidden divide-y divide-gray-100">
                 {filteredOutstanding.map((order) => {
                   const isOverdue = order.daysOverdue > 0;
                   const isDueToday = order.daysOverdue === 0;
@@ -723,16 +719,16 @@ export default function OutstandingCredits({
               </div>
 
               {/* Desktop Table */}
-              <div className="hidden md:block overflow-x-auto">
+              <div className="hidden xl:block overflow-x-auto">
                 <table className="w-full text-left text-xs whitespace-nowrap">
                   <thead className="border-b border-black/10 text-[11px] font-black text-black uppercase tracking-wider select-none">
                     <tr>
-                      <th className="px-4 py-4">Invoice #</th>
-                      <th className="px-4 py-4">Customer</th>
-                      <th className="px-4 py-4">Sale Date</th>
-                      <th className="px-4 py-4">Due Date</th>
-                      <th className="px-4 py-4 text-right">Amount</th>
-                      <th className="px-4 py-4 text-center">Actions</th>
+                      <th className="px-4 max-[1439px]:px-2 py-4">Invoice #</th>
+                      <th className="px-4 max-[1439px]:px-2 py-4">Customer</th>
+                      <th className="px-4 max-[1439px]:px-2 py-4">Sale Date</th>
+                      <th className="px-4 max-[1439px]:px-2 py-4">Due Date</th>
+                      <th className="px-4 max-[1439px]:px-2 py-4 text-right">Amount</th>
+                      <th className="px-4 max-[1439px]:px-2 py-4 text-center">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-black/5">
@@ -742,18 +738,18 @@ export default function OutstandingCredits({
 
                       return (
                         <tr key={order.id} className="hover:bg-[#F8FAFD] transition-colors">
-                          <td className="px-4 py-4 font-medium text-black">
+                          <td className="px-4 max-[1439px]:px-2 py-4 font-medium text-black">
                             {order.invoice_number || order.invoice_no || order.invoiceNo || order.order_id || `#INV-${String(order.id).slice(0, 8).toUpperCase()}`}
                           </td>
-                          <td className="px-4 py-4">
-                            <div className="font-bold text-black text-xs">{saleCustomerName(order.customer_name)}</div>
+                          <td className="px-4 max-[1439px]:px-2 py-4">
+                            <div className="min-w-28 whitespace-normal break-words font-bold text-black text-xs">{saleCustomerName(order.customer_name)}</div>
                             <div className="font-mono text-[10px] text-black/70 font-bold">{order.customer_phone || "—"}</div>
                           </td>
-                          <td className="px-4 py-4 font-black text-black">
+                          <td className="px-4 max-[1439px]:px-2 py-4 font-black text-black">
                             {formatDate(order.bill_date || order.created_at)}
                           </td>
-                          <td className="px-4 py-4">
-                            <div className="flex items-center gap-2">
+                          <td className="px-4 max-[1439px]:px-2 py-4">
+                            <div className="flex items-center gap-2 max-[1439px]:flex-col max-[1439px]:items-start max-[1439px]:gap-1">
                               {readOnly ? (
                                 <span className="font-bold text-black">{formatDate(order.credit_due_date)}</span>
                               ) : (
@@ -781,11 +777,11 @@ export default function OutstandingCredits({
                               )}
                             </div>
                           </td>
-                          <td className="px-4 py-4 text-right font-black text-rose-600 text-sm">
+                          <td className="px-4 max-[1439px]:px-2 py-4 text-right font-black text-rose-600 text-sm">
                             {formatCurrency(calculateOrderTotals(order).balance)}
                             {paidSoFar(order)}
                           </td>
-                          <td className="px-4 py-4">
+                          <td className="px-4 max-[1439px]:px-2 py-4">
                             <div className="flex items-center justify-center gap-1.5">
                               {onViewInvoice && (
                                 <button
@@ -875,7 +871,7 @@ export default function OutstandingCredits({
           ) : (
             <>
               {/* Mobile Card List */}
-              <div className="md:hidden divide-y divide-gray-100">
+              <div className="xl:hidden divide-y divide-gray-100">
                 {filteredHistory.map((order) => (
                   <div key={order.id} className="p-4 space-y-2.5">
                     <div className="flex items-start justify-between gap-3">
@@ -942,40 +938,40 @@ export default function OutstandingCredits({
               </div>
 
               {/* Desktop Table */}
-              <div className="hidden md:block overflow-x-auto">
+              <div className="hidden xl:block overflow-x-auto">
                 <table className="w-full text-left text-xs whitespace-nowrap">
                   <thead className="border-b border-black/10 text-[11px] font-black text-black uppercase tracking-wider select-none">
                     <tr>
-                      <th className="px-4 py-4">Invoice #</th>
-                      <th className="px-4 py-4">Customer</th>
-                      <th className="px-4 py-4">Sale Date</th>
-                      <th className="px-4 py-4">Settled On</th>
-                      <th className="px-4 py-4 text-right">Amount</th>
-                      <th className="px-4 py-4 text-center">Actions</th>
+                      <th className="px-4 max-[1439px]:px-2 py-4">Invoice #</th>
+                      <th className="px-4 max-[1439px]:px-2 py-4">Customer</th>
+                      <th className="px-4 max-[1439px]:px-2 py-4">Sale Date</th>
+                      <th className="px-4 max-[1439px]:px-2 py-4">Settled On</th>
+                      <th className="px-4 max-[1439px]:px-2 py-4 text-right">Amount</th>
+                      <th className="px-4 max-[1439px]:px-2 py-4 text-center">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-black/5">
                     {filteredHistory.map((order) => (
                       <tr key={order.id} className="hover:bg-[#F8FAFD] transition-colors">
-                        <td className="px-4 py-4 font-medium text-black">
+                        <td className="px-4 max-[1439px]:px-2 py-4 font-medium text-black">
                           {order.invoice_number || order.invoice_no || order.invoiceNo || order.order_id || `#INV-${String(order.id).slice(0, 8).toUpperCase()}`}
                         </td>
-                        <td className="px-4 py-4">
-                          <div className="font-bold text-black text-xs">{saleCustomerName(order.customer_name)}</div>
+                        <td className="px-4 max-[1439px]:px-2 py-4">
+                          <div className="min-w-28 whitespace-normal break-words font-bold text-black text-xs">{saleCustomerName(order.customer_name)}</div>
                           <div className="font-mono text-[10px] text-black/70 font-bold">{order.customer_phone || "—"}</div>
                         </td>
-                        <td className="px-4 py-4 font-black text-black">
+                        <td className="px-4 max-[1439px]:px-2 py-4 font-black text-black">
                           {formatDate(order.bill_date || order.created_at)}
                         </td>
-                        <td className="px-4 py-4">
+                        <td className="px-4 max-[1439px]:px-2 py-4">
                           <span className="px-2.5 py-1 rounded-md text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                             Paid on {formatDate(order.credit_paid_at || order.bill_date)}
                           </span>
                         </td>
-                        <td className="px-4 py-4 text-right font-black text-gray-900 text-sm">
+                        <td className="px-4 max-[1439px]:px-2 py-4 text-right font-black text-gray-900 text-sm">
                           {formatCurrency(calculateOrderTotals(order).total)}
                         </td>
-                        <td className="px-4 py-4">
+                        <td className="px-4 max-[1439px]:px-2 py-4">
                           <div className="flex items-center justify-center gap-1.5">
                             {onViewInvoice && (
                               <button

@@ -7,6 +7,7 @@ import { flushSync } from "react-dom";
 import { Plus, Trash2, Info, ChevronDown, CornerDownLeft, Copy } from "lucide-react";
 import { GST_PRESETS, fmtRate, parseGstRate, type TaxMode } from "@/lib/gst";
 import type { ProductVariant, StockItemInput } from "@/lib/types";
+import { uploadsInFlight } from "@/lib/productImages";
 import VariantImageField from "@/app/components/inventory/VariantImageField";
 import {
   LOOSE_UNITS,
@@ -138,6 +139,13 @@ const tierRows = (tiers: { qtyBase: number; price: number; imageUrl?: string | n
     .map((t) => ({ key: newKey(), qty: str(Math.round(fromBase(t.qtyBase, unit) * 1000) / 1000), price: str(t.price), imageUrl: t.imageUrl || null })),
   emptyPriceRow(),
 ];
+
+/** Anything typed for loose stock / for the packs that switching to the other type would throw away. */
+const looseTyped = (l: LooseDraft) =>
+  Boolean(l.id || l.opening.trim() || l.cost.trim() || l.price.trim() || l.alert.trim() || l.wholesalePrice.trim()) ||
+  [...l.priceRows, ...l.wholesaleRows].some((r) => r.qty.trim() || r.price.trim() || r.imageUrl);
+const packsTyped = (packs: PackDraft[]) =>
+  packs.some((p) => p.id || p.imageUrl || [p.size, p.label, p.opening, p.cost, p.price, p.wholesale, p.alert].some((v) => v.trim()));
 
 /** Builds the form draft from a product's saved selling options (and its GST, when given). */
 export function draftFromVariants(
@@ -577,6 +585,33 @@ export default function SellingOptionsEditor({
     });
   const removePack = (key: string) => onChange({ ...draft, packs: draft.packs.filter((p) => p.key !== key) });
 
+  // One product is Loose or Packaged. A saved product keeps its type: the other type is a separate product.
+  // Only products saved with both (before that choice was removed) can still drop one of the two.
+  const looseOff = draft.mode === "PACKAGED";
+  const packsOff = draft.mode === "LOOSE";
+  const savedType: SellMode | null =
+    draft.mode === "LOOSE" && draft.loose.id ? "LOOSE" : draft.mode === "PACKAGED" && draft.packs.some((p) => p.id) ? "PACKAGED" : null;
+  const pickType = (mode: "LOOSE" | "PACKAGED") => {
+    if (mode === draft.mode) return;
+    if (uploadsInFlight() > 0) {
+      window.alert("An image is still uploading. Change the selling type when it has finished.");
+      return;
+    }
+    const discards = mode === "LOOSE" ? packsTyped(draft.packs) : looseTyped(draft.loose);
+    const dropped = mode === "LOOSE" ? "Packaged" : "Loose";
+    if (discards && !window.confirm(`Switch to ${mode === "LOOSE" ? "Loose" : "Packaged"}? The ${dropped} details entered in this form will be cleared.`)) return;
+    setPriceOpen(false);
+    setPackImgErr({});
+    onChange(mode === "LOOSE" ? { ...draft, mode, packs: [emptyPack()] } : { ...draft, mode, loose: emptyLoose(), packs: draft.packs.length ? draft.packs : [emptyPack()] });
+  };
+  /** A frozen section: greyed out, and the browser itself refuses input in it (disabled fieldset). */
+  const frozen = (off: boolean) => (off ? "opacity-50 select-none [&_*]:!cursor-not-allowed" : "");
+  const offNote = (type: string) => (
+    <p className="mb-3 flex items-start gap-1 rounded-lg bg-black/5 px-3 py-2 text-[10px] font-bold text-black">
+      <Info className="w-3 h-3 mt-px shrink-0" /> Not used: {type} is selected.
+    </p>
+  );
+
   const l = draft.loose;
   // Tamil labels are longer: give every label in a row the same taller space so the boxes stay level.
   const lbl = lang === "ta" ? pfLabel.replace("min-h-[24px]", "min-h-[40px]") : pfLabel;
@@ -622,8 +657,10 @@ export default function SellingOptionsEditor({
             <button
               key={mode}
               type="button"
-              onClick={() => onChange({ ...draft, mode, packs: draft.packs.length ? draft.packs : [emptyPack()] })}
-              className={`rounded-xl border-2 px-3 py-2.5 text-left transition-colors cursor-pointer ${
+              aria-pressed={draft.mode === mode}
+              disabled={savedType !== null && savedType !== mode}
+              onClick={() => pickType(mode)}
+              className={`rounded-xl border-2 px-3 py-2.5 text-left transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-black/10 ${
                 draft.mode === mode ? "border-[#0D47A1] bg-[#EAF3FF]" : "border-black/10 bg-white hover:border-[#64B5F6]"
               }`}
             >
@@ -632,6 +669,12 @@ export default function SellingOptionsEditor({
             </button>
           ))}
         </div>
+        {savedType && (
+          <p className={`${pfHint} flex items-start gap-1`}>
+            <Info className="w-3 h-3 mt-px shrink-0" />
+            {`Saved as ${savedType === "LOOSE" ? "Loose" : "Packaged"}. To sell it ${savedType === "LOOSE" ? "in packs" : "loose"} too, add a separate product.`}
+          </p>
+        )}
         {draft.mode === "BOTH" && (
           <p className={`${pfHint} flex items-start gap-1 text-[#0A3780]`}>
             <Info className="w-3 h-3 mt-px shrink-0" />
@@ -648,8 +691,8 @@ export default function SellingOptionsEditor({
       </section>
 
       {/* 4a. Loose */}
-      {draft.mode !== "PACKAGED" && (
-        <section className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm">
+      <fieldset disabled={looseOff} aria-label="Loose details" className="min-w-0">
+        <section className={`rounded-2xl border border-black/10 bg-white p-4 shadow-sm ${frozen(looseOff)}`}>
           <div className="flex items-start justify-between gap-3">
             {section("4", <L lang={lang} k="looseStock">Loose Stock</L>, "Weighed or measured at the counter; never gets a barcode")}
             <div className="flex items-center gap-2 pt-0.5">
@@ -657,8 +700,9 @@ export default function SellingOptionsEditor({
               <Toggle on={l.showInBilling} onChange={(v) => setLoose({ showInBilling: v })} label="Show loose in billing" />
             </div>
           </div>
+          {looseOff && offNote("Packaged")}
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-            <div>
+            <div className="max-sm:col-span-2">
               <label className={lbl}><span><L lang={lang} k="measurementUnit">Measurement Unit</L></span></label>
               <select
                 className={`${pfInput} font-bold cursor-pointer`}
@@ -792,19 +836,20 @@ export default function SellingOptionsEditor({
               : "Loose stock never gets a barcode."}
           </p>
         </section>
-      )}
+      </fieldset>
 
       {/* 4b. Packages */}
-      {draft.mode !== "LOOSE" && (
-        <section className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm">
-          {section(draft.mode === "BOTH" ? "5" : "4", <L lang={lang} k="packageSizes">Package Sizes</L>, "Each size is its own sellable item with its own pack count")}
+      <fieldset disabled={packsOff} aria-label="Packaged details" className="min-w-0">
+        <section className={`rounded-2xl border border-black/10 bg-white p-4 shadow-sm ${frozen(packsOff)}`}>
+          {section("5", <L lang={lang} k="packageSizes">Package Sizes</L>, "Each size is its own sellable item with its own pack count")}
+          {packsOff && offNote("Loose")}
           <div className="space-y-2.5">
             {draft.packs.map((p) => {
               const sizeOk = parsePositive(p.size) !== null;
               return (
                 <div key={p.key} className="rounded-xl border border-black/5 bg-[#F7FAFF] p-3">
                   <div className="mb-2 flex items-center justify-between gap-2">
-                    <p className="text-[11px] font-black text-[#0A3780] truncate">
+                    <p className="min-w-0 truncate text-[11px] font-black text-[#0A3780] max-sm:whitespace-normal">
                       {sizeOk ? packLabel(Number(p.size), p.unit, p.packType) : "New package size"}
                       {p.label.trim() ? ` · ${p.label.trim()}` : ""}
                       {p.barcode ? <span className="ml-2 font-mono text-[10px] text-black/65">{p.barcode}</span> : null}
@@ -920,7 +965,7 @@ export default function SellingOptionsEditor({
               : "No barcode is made automatically. After saving, create one when you need it from Inventory → Barcode. Packs without a barcode are still billed by search."}
           </p>
         </section>
-      )}
+      </fieldset>
     </>
   );
 }

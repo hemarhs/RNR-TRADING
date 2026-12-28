@@ -125,6 +125,7 @@ import type { UpiVia } from "@/lib/upi";
 import { CreateBarcodeModal } from "@/app/components/barcode/CreateBarcodeModal";
 import CatalogPicker, { type PickedItem, type PickerEntry } from "@/app/components/billing/CatalogPicker";
 import { realCustomerName, saleCustomerName } from "@/lib/customerName";
+import ExportButton, { SubtitleWithExport } from "@/app/components/ExportButton";
 import PeriodFilterBar from "@/app/components/PeriodFilterBar";
 import BillTypeFilter from "@/app/components/BillTypeFilter";
 import UserRoleFilter from "@/app/components/UserRoleFilter";
@@ -147,6 +148,9 @@ import {
   formatItemPrice,
   formatItemStock,
   packWord,
+  stockValueAtCost,
+  totalPacksLabel,
+  variantDisplayName,
   formatLineQty,
   fixedPriceSummary,
   isItemLow,
@@ -168,6 +172,7 @@ import { getCustomerProfile, saveCustomerBirthday } from "@/app/pos/birthdayActi
 import InvoiceModal from "@/app/components/InvoiceModal";
 import PrintSettingsModal from "@/app/components/PrintSettingsModal";
 import { checkCoupon, adjustProductStock, fetchQuotations } from "@/app/pos/actions";
+import QuotationCreatedModal from "@/app/components/quotations/QuotationCreatedModal";
 import QuotationDetailsModal from "@/app/components/quotations/QuotationDetailsModal";
 import { orderSources } from "@/lib/orderSource";
 import AdditionalDetails from "@/app/components/billing/AdditionalDetails";
@@ -2031,10 +2036,13 @@ export default function POSBilling() {
   // Money figures for a product: with variants they come from each size / colour, not the product row.
   const variantPrice = (p: CatalogItem, v: ProductVariant) => Number(v.price ?? p.price ?? 0);
   const variantCost = (p: CatalogItem, v: ProductVariant) => Number(v.cost ?? p.purchasePrice ?? 0);
+  /** Stock value at cost price: every selling option's stock now × its own cost price. */
   const productStockValue = (p: CatalogItem) =>
-    p.variants && p.variants.length > 0
-      ? p.variants.reduce((n, v) => n + Math.max(0, v.stock) * variantPrice(p, v), 0)
-      : Math.max(0, Number(p.stockQuantity ?? 0)) * Number(p.price ?? 0);
+    stockValueAtCost(
+      p.variants && p.variants.length > 0
+        ? p.variants.map((v) => ({ stock: v.stock, cost: variantCost(p, v) }))
+        : [{ stock: Number(p.stockQuantity ?? 0), cost: Number(p.purchasePrice ?? 0) }],
+    );
   /** What one inventory product shows: its selling types, stock per option, prices and status. */
   const inventoryRowView = (p: CatalogItem) => {
     const options = p.variants || [];
@@ -2072,7 +2080,7 @@ export default function POSBilling() {
       if (v.sellType === "LOOSE") return formatItemPrice({ sellType: v.sellType, unit, packType: v.packType ?? null, price });
       return cleanPrice(price);
     };
-    const optionName = (v: ProductVariant) => (v.sellType === "LOOSE" ? "Loose" : v.name);
+    const optionName = (v: ProductVariant) => (v.sellType === "LOOSE" ? "Loose" : variantDisplayName(v.name));
 
     // Variants shown under "Show Variants": each fixed loose quantity with its price, and each package size.
     const variantRows: VariantRow<ProductVariant>[] = [];
@@ -2131,10 +2139,17 @@ export default function POSBilling() {
     const showVariants = variantRows.length > 0 && Math.max(rowsIn("RETAIL"), rowsIn("WHOLESALE")) > 1;
     const looseRows = variantRows.filter((r) => !r.pack);
     const packRows = variantRows.filter((r) => r.pack);
-    // Product row of a product with variants: the loose stock that is left, and what kind of variants it has.
-    const looseLeft = options.filter((v) => v.sellType === "LOOSE").map(optionStockLabel);
-    const rowStock = looseLeft.length ? looseLeft.join(" · ") : "Variant";
-    const rowValue = looseLeft.length && !packRows.length ? "Loose Size" : "Variant";
+    // Product row of a product with variants: the loose stock that is left and / or all its packs together.
+    const packs = options.filter((v) => v.sellType !== "LOOSE");
+    const rowStock = [
+      ...options.filter((v) => v.sellType === "LOOSE").map(optionStockLabel),
+      ...(packs.length ? [totalPacksLabel(packs.map((v) => ({ stockBase: v.stockBase ?? v.stock, packType: v.packType })))] : []),
+    ].join(" · ");
+    // Money tied up in the stock. An option without a cost price can't be counted, so the row says so.
+    const { value: costValue, missingCost } = productStockValue(p);
+    const valueText = missingCost > 0 && costValue === 0 ? "Cost not set" : cleanPrice(costValue);
+    const valueNote = missingCost > 0 && costValue > 0 ? `${missingCost} without cost` : "";
+    const rowValue = showVariants && !packs.length ? "Loose Size" : valueText;
     // Product thumbnail: the product's own photo, else the first variant photo.
     const thumbUrl = p.imageUrl || variantRows.find((r) => r.imageUrl)?.imageUrl || null;
     const prices = variantRows.map((r) => r.priceNum).filter((n) => n > 0);
@@ -2143,7 +2158,7 @@ export default function POSBilling() {
         ? cleanPrice(prices[0])
         : `${cleanPrice(Math.min(...prices))} – ${cleanPrice(Math.max(...prices))}`
       : NOT_CONFIGURED;
-    return { options, hasOptions, packOptions, stock, low, isService, status, sellTypes, productCode, optionPrice, optionName, variantRows, looseRows, packRows, rowStock, rowValue, showVariants, priceSummary, thumbUrl };
+    return { options, hasOptions, packOptions, stock, low, isService, status, sellTypes, productCode, optionPrice, optionName, variantRows, looseRows, packRows, rowStock, rowValue, valueNote, showVariants, priceSummary, thumbUrl };
   };
 
   const productRange = (p: CatalogItem, kind: "price" | "cost") => {
@@ -3792,7 +3807,8 @@ export default function POSBilling() {
     setQuotations((prev) => [q, ...prev.filter((x) => x.id !== q.id)]);
     if (wasEdit) setViewQuotation(q);
     else setCreatedQuotation(q);
-    toast.success(wasEdit ? `${q.quotation_no} saved.` : `Quotation ${q.quotation_no} created. No stock was taken.`);
+    // A new quotation has its own completion screen; a message on top of it would only cover the buttons.
+    if (wasEdit) toast.success(`${q.quotation_no} saved.`);
   };
 
   const shareQuotationWhatsApp = (q: Quotation) => {
@@ -4377,7 +4393,7 @@ export default function POSBilling() {
             loose ? "" : v.barcode || "",
             optionAlertLabel(p, v),
             statusOf(stock, optionIsLow(p, v)),
-            r2(price * Math.max(0, stock)),
+            r2(cost * Math.max(0, stock)),
             v.showInBilling === false ? "Hidden" : billing,
           ]);
         }
@@ -4403,7 +4419,7 @@ export default function POSBilling() {
         p.barcode || "",
         limit > 0 ? String(limit) : "",
         statusOf(stock, limit > 0 && stock <= limit),
-        r2(price * Math.max(0, stock)),
+        r2(cost * Math.max(0, stock)),
         billing,
       ]);
     }
@@ -4756,7 +4772,7 @@ export default function POSBilling() {
 
               {/* Visibility */}
               <section className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm flex items-center justify-between gap-3">
-                {section(optionsDraft.mode === "BOTH" ? "6" : "5", "Show In Billing Panel", "Turn off to hide the whole product from billing (it stays in Inventory)")}
+                {section("6", "Show In Billing Panel", "Turn off to hide the whole product from billing (it stays in Inventory)")}
                 <button
                   type="button"
                   role="switch"
@@ -5269,7 +5285,7 @@ export default function POSBilling() {
               </div>
 
               {/* Action Buttons Bar */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-sm:[&>*:last-child]:col-span-2">
                 <button
                   onClick={() => setPrintModalData({ id: completedBillData.id, type: "invoice" })}
                   className="bg-white border border-gray-300 hover:bg-gray-50 text-black h-11 px-3 rounded-xl font-black text-[10px] uppercase tracking-wider whitespace-nowrap flex items-center justify-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
@@ -5427,7 +5443,7 @@ export default function POSBilling() {
               </div>
 
               {/* Action Buttons Bar */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-sm:[&>*:last-child]:col-span-2">
                 <button
                   onClick={() => printAdvanceReceipt(advanceReceipt.id)}
                   className="bg-white border border-gray-300 hover:bg-gray-50 text-black py-2.5 px-3 rounded-lg font-bold text-[10px] uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
@@ -6796,9 +6812,9 @@ export default function POSBilling() {
           <div className="flex-1 flex flex-col max-w-[1400px] mx-auto w-full pb-8 sm:pr-2 animate-in fade-in duration-300">
             {/* Header */}
             <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 mb-6">
-              <div>
+              <div className="max-sm:w-full">
                 <h2 className="text-[28px] font-black text-black tracking-tight leading-tight whitespace-nowrap">Advance Orders</h2>
-                <p className="text-xs text-black/70 font-semibold mt-1">Manage deposits and collect balances</p>
+                <SubtitleWithExport exportButton={<ExportButton phone onClick={exportAdvanceCSV} />}>Manage deposits and collect balances</SubtitleWithExport>
               </div>
 
               <PeriodFilterBar
@@ -7046,13 +7062,13 @@ export default function POSBilling() {
           <div className="flex-1 flex flex-col max-w-[1400px] mx-auto w-full pb-8 sm:pr-2 animate-in fade-in duration-300">
             {/* Header Panel */}
             <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 mb-6">
-              <div>
+              <div className="max-sm:w-full">
                 <h2 className="text-[28px] font-black text-black tracking-tight leading-tight whitespace-nowrap">
                   Order History
                 </h2>
-                <p className="text-xs text-black/70 font-semibold mt-1">
+                <SubtitleWithExport exportButton={orders.length > 0 && <ExportButton phone onClick={handleExportCSV} />}>
                   Manage and track past invoices
-                </p>
+                </SubtitleWithExport>
               </div>
 
               {orders.length > 0 && (
@@ -8255,9 +8271,11 @@ export default function POSBilling() {
           <div className="flex-1 flex flex-col max-w-[1400px] mx-auto w-full pb-8 sm:pr-2 animate-in fade-in duration-300">
             {/* Header (matches Advance Orders) */}
             <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 mb-6">
-              <div>
+              <div className="max-sm:w-full">
                 <h2 className="text-[28px] font-black text-black tracking-tight leading-tight whitespace-nowrap">Expense Tracker</h2>
-                <p className="text-xs text-black/70 font-semibold mt-1">Track shop spending against sales</p>
+                <SubtitleWithExport exportButton={<ExportButton phone label="Export Excel" onClick={exportExpensesExcel} disabled={expenseStats.count === 0} />}>
+                  Track shop spending against sales
+                </SubtitleWithExport>
               </div>
 
               <div className="flex flex-wrap 2xl:flex-nowrap items-center gap-2.5 w-full xl:w-auto xl:justify-end">
@@ -8311,13 +8329,7 @@ export default function POSBilling() {
                   </label>
                 </div>
 
-                <button
-                  onClick={exportExpensesExcel}
-                  disabled={expenseStats.count === 0}
-                  className="inline-flex max-sm:w-full max-sm:justify-center shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border-2 border-[#0D47A1] bg-white px-4 py-2.5 text-[11px] font-black uppercase tracking-wider text-[#0D47A1] hover:bg-[#0D47A1]/10 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                >
-                  <Download className="w-4 h-4" /> Export Excel
-                </button>
+                <ExportButton label="Export Excel" onClick={exportExpensesExcel} disabled={expenseStats.count === 0} />
               </div>
             </div>
 
@@ -8873,17 +8885,17 @@ export default function POSBilling() {
           const allOptions = stockable.flatMap((p) => p.variants || []);
           const packsInStock = allOptions.filter((v) => v.sellType !== "LOOSE").reduce((n, v) => n + Math.max(0, Number(v.stock) || 0), 0);
           const looseInStock = allOptions.filter((v) => v.sellType === "LOOSE" && (v.stockBase ?? 0) > 0).length;
-          const value = stockable.reduce((n, p) => n + productStockValue(p), 0);
+          const value = stockable.reduce((n, p) => n + productStockValue(p).value, 0);
           const cards = [
             { label: "Products", value: String(inventoryProducts.length), sub: `${categories.length} categories`, Icon: Boxes, tile: "bg-[#64B5F6]/15 text-[#0A3780]" },
             { label: "Packs In Stock", value: packsInStock.toLocaleString("en-IN"), sub: `+ ${looseInStock} loose item${looseInStock === 1 ? "" : "s"} in stock by weight / volume`, Icon: Package, tile: "bg-[#DBEAFE] text-[#2563EB]" },
-            { label: "Stock Value", value: `₹${value.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`, sub: "At selling price", Icon: IndianRupee, tile: "bg-[#DCFCE7] text-[#16A34A]" },
+            { label: "Stock Value", value: `₹${value.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`, sub: "At cost price", Icon: IndianRupee, tile: "bg-[#DCFCE7] text-[#16A34A]" },
             { label: "Need Restock", value: String(lowStockProducts.length), sub: outOfStockCount > 0 ? `${outOfStockCount} out of stock` : "Low or out of stock", Icon: AlertTriangle, tile: "bg-[#FEE2E2] text-[#DC2626]" },
           ];
           return (
             <div className="max-w-[1400px] mx-auto w-full sm:pr-2 mb-5 space-y-4 animate-in fade-in duration-300">
               <div className="">
-                <div className="flex flex-wrap items-end justify-between gap-4">
+                <div className="flex flex-wrap items-end justify-between gap-4 max-sm:flex-nowrap max-sm:gap-3">
                   <div className="min-w-0">
                     <div>
                       <h2 className="text-[28px] font-black text-black tracking-tight leading-tight">Inventory</h2>
@@ -8898,16 +8910,16 @@ export default function POSBilling() {
                         setCatalogTargetRowId(null);
                         setShowCatalogModal(true);
                       }}
-                      className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border-2 border-[#0D47A1] bg-[#0D47A1] px-4 py-2.5 text-[11px] font-black uppercase tracking-wider text-white hover:bg-[#0A3780] hover:border-[#0A3780] transition-colors cursor-pointer"
+                      className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border-2 border-[#0D47A1] bg-[#0D47A1] px-4 py-2.5 text-[11px] max-sm:h-9 max-sm:gap-1.5 max-sm:px-3 max-sm:py-0 max-sm:text-[10px] font-black uppercase tracking-wider text-white hover:bg-[#0A3780] hover:border-[#0A3780] transition-colors cursor-pointer"
                     >
                       <Plus className="w-4 h-4" /> Add Product
                     </button>
                   )}
                 </div>
                 {/* One line from 1280 px up, starting right under the heading. */}
-                <div className="mt-4 flex flex-wrap items-center gap-2.5">
-                  <div className="inline-flex flex-wrap max-w-full items-center gap-0.5 rounded-2xl border border-black/10 bg-white p-1.5 shadow-xs">
-                    <span className="text-[9px] font-black text-black uppercase tracking-wider px-2 xl:max-[1359px]:hidden">View:</span>
+                <div className="mt-4 flex flex-wrap items-center gap-2.5 max-sm:grid max-sm:grid-cols-2 max-sm:gap-2">
+                  <div className="inline-flex flex-wrap max-w-full items-center gap-0.5 rounded-2xl border border-black/10 bg-white p-1.5 shadow-xs max-sm:col-span-2 max-sm:grid max-sm:grid-cols-2">
+                    <span className="text-[9px] font-black text-black uppercase tracking-wider px-2 xl:max-[1359px]:hidden max-sm:hidden">View:</span>
                     {([
                       ["products", "Products & Stock", Boxes],
                       ["movements", "Stock Movements", History],
@@ -8915,7 +8927,7 @@ export default function POSBilling() {
                       <button
                         key={key}
                         onClick={() => setInventoryView(key)}
-                        className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
+                        className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[10px] max-sm:justify-center max-sm:px-1 max-sm:tracking-normal font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
                           inventoryView === key ? "bg-[#0D47A1] text-white shadow-sm" : "text-black hover:bg-black/5"
                         }`}
                       >
@@ -8928,7 +8940,7 @@ export default function POSBilling() {
                       <button
                         onClick={exportInventoryCSV}
                         title="Download the inventory as an Excel sheet (.xlsx): one row per size / colour"
-                        className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border-2 border-[#0D47A1] bg-white px-4 xl:max-[1359px]:px-3 py-2.5 text-[11px] font-black uppercase tracking-wider text-[#0D47A1] hover:bg-[#0D47A1]/10 transition-colors cursor-pointer"
+                        className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border-2 border-[#0D47A1] bg-white px-4 xl:max-[1359px]:px-3 py-2.5 text-[11px] max-sm:h-9 max-sm:justify-center max-sm:gap-1.5 max-sm:px-3 max-sm:py-0 max-sm:text-[10px] font-black uppercase tracking-wider text-[#0D47A1] hover:bg-[#0D47A1]/10 transition-colors cursor-pointer"
                       >
                         <Download className="w-4 h-4" /> Export Excel
                       </button>
@@ -8937,7 +8949,7 @@ export default function POSBilling() {
                           setBarcodeForProductId(null);
                           setShowBarcodeModal(true);
                         }}
-                        className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border-2 border-black/10 bg-white px-4 xl:max-[1359px]:px-3 py-2.5 text-[11px] font-black uppercase tracking-wider text-black hover:border-[#0D47A1] hover:text-[#0D47A1] transition-colors cursor-pointer"
+                        className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border-2 border-black/10 bg-white px-4 xl:max-[1359px]:px-3 py-2.5 text-[11px] max-sm:h-9 max-sm:justify-center max-sm:gap-1.5 max-sm:px-3 max-sm:py-0 max-sm:text-[10px] font-black uppercase tracking-wider text-black hover:border-[#0D47A1] hover:text-[#0D47A1] transition-colors cursor-pointer"
                       >
                         <ScanBarcode className="w-4 h-4" /> Barcode
                       </button>
@@ -8948,13 +8960,13 @@ export default function POSBilling() {
                           setEditCategoryName("");
                           setShowCategoryModal(true);
                         }}
-                        className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border-2 border-black/10 bg-white px-4 xl:max-[1359px]:px-3 py-2.5 text-[11px] font-black uppercase tracking-wider text-black hover:border-[#0D47A1] hover:text-[#0D47A1] transition-colors cursor-pointer"
+                        className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border-2 border-black/10 bg-white px-4 xl:max-[1359px]:px-3 py-2.5 text-[11px] max-sm:h-9 max-sm:justify-center max-sm:gap-1.5 max-sm:px-3 max-sm:py-0 max-sm:text-[10px] font-black uppercase tracking-wider text-black hover:border-[#0D47A1] hover:text-[#0D47A1] transition-colors cursor-pointer"
                       >
                         <Tag className="w-4 h-4" /> Categories
                       </button>
                       <button
                         onClick={() => setShowStockAlertSettings(true)}
-                        className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border-2 border-black/10 bg-white px-4 xl:max-[1359px]:px-3 py-2.5 text-[11px] font-black uppercase tracking-wider text-black hover:border-[#0D47A1] hover:text-[#0D47A1] transition-colors cursor-pointer"
+                        className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border-2 border-black/10 bg-white px-4 xl:max-[1359px]:px-3 py-2.5 text-[11px] max-sm:h-9 max-sm:justify-center max-sm:gap-1.5 max-sm:px-3 max-sm:py-0 max-sm:text-[10px] font-black uppercase tracking-wider text-black hover:border-[#0D47A1] hover:text-[#0D47A1] transition-colors cursor-pointer"
                       >
                         <Bell className="w-4 h-4" /> Stock Alert
                       </button>
@@ -8964,13 +8976,13 @@ export default function POSBilling() {
               </div>
               <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
                 {cards.map((c) => (
-                  <div key={c.label} className="flex items-center justify-between rounded-2xl border border-black/10 bg-white px-4 py-4 shadow-sm">
+                  <div key={c.label} className="flex items-center justify-between gap-2 rounded-2xl border border-black/10 bg-white px-4 py-4 shadow-sm max-sm:relative max-sm:items-start max-sm:px-3 max-sm:py-3">
                     <div className="min-w-0">
-                      <p className="text-[10px] font-black uppercase tracking-wider text-[#0D47A1]">{c.label}</p>
-                      <p className="mt-1.5 truncate text-xl font-black text-black">{c.value}</p>
+                      <p className="text-[10px] font-black uppercase tracking-wider text-[#0D47A1] max-sm:flex max-sm:min-h-8 max-sm:items-center max-sm:pr-9 max-sm:leading-tight">{c.label}</p>
+                      <p className="mt-1.5 truncate text-xl font-black text-black max-sm:whitespace-normal max-sm:break-words max-sm:text-lg max-sm:leading-tight">{c.value}</p>
                       <p className="text-[10px] font-semibold text-black/65">{c.sub}</p>
                     </div>
-                    <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-black/5 ${c.tile}`}><c.Icon className="w-[18px] h-[18px]" /></div>
+                    <div className={`flex h-10 w-10 max-sm:absolute max-sm:right-3 max-sm:top-3 max-sm:h-8 max-sm:w-8 shrink-0 items-center justify-center rounded-lg border border-black/5 ${c.tile}`}><c.Icon className="w-[18px] h-[18px]" /></div>
                   </div>
                 ))}
               </div>
@@ -9141,7 +9153,7 @@ export default function POSBilling() {
               {/* Phones: one card per product */}
               <div className="xl:hidden space-y-3">
                 {filteredInventory.map((p) => {
-                  const { options, hasOptions, packOptions, stock, isService, status, sellTypes, optionPrice, optionName, looseRows, packRows, rowStock, rowValue, showVariants, priceSummary, thumbUrl } = inventoryRowView(p);
+                  const { options, hasOptions, packOptions, stock, isService, status, sellTypes, optionPrice, optionName, looseRows, packRows, rowStock, rowValue, valueNote, showVariants, priceSummary, thumbUrl } = inventoryRowView(p);
                   const open = expandedInventory.has(p.id);
                   return (
                     <div key={p.id} className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm">
@@ -9170,19 +9182,22 @@ export default function POSBilling() {
                           {showVariants ? (
                             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                               <span className="font-bold text-black">Stock: <b className="whitespace-nowrap font-black">{rowStock}</b></span>
-                              <span className="font-bold text-black">Value: <b className="whitespace-nowrap font-black">{rowValue}</b></span>
+                              <span className="font-bold text-black">Value: <b className="whitespace-nowrap font-black">{rowValue}</b>{valueNote && <span className="font-semibold text-black/65"> ({valueNote})</span>}</span>
                               <span className="font-black text-black">{priceSummary}</span>
                             </div>
                           ) : hasOptions ? (
-                            options.map((v) => (
-                              <div key={v.id} className="flex items-center justify-between gap-3">
-                                <span className="font-bold text-black">{optionName(v)}</span>
-                                <span className="text-right">
-                                  <span className={`block font-black text-black`}>{optionStockLabel(v)}</span>
-                                  <span className="block text-[11px] font-black text-black">{optionPrice(v)}</span>
-                                </span>
-                              </div>
-                            ))
+                            <>
+                              {options.map((v) => (
+                                <div key={v.id} className="flex items-center justify-between gap-3">
+                                  <span className="font-bold text-black">{optionName(v)}</span>
+                                  <span className="text-right">
+                                    <span className={`block font-black text-black`}>{optionStockLabel(v)}</span>
+                                    <span className="block text-[11px] font-black text-black">{optionPrice(v)}</span>
+                                  </span>
+                                </div>
+                              ))}
+                              <p className="font-bold text-black">Value: <b className="font-black">{rowValue}</b></p>
+                            </>
                           ) : (
                             <div className="flex items-center justify-between">
                               <span className="font-bold text-black">Stock</span>
@@ -9266,7 +9281,7 @@ export default function POSBilling() {
                     </thead>
                     <tbody>
                       {filteredInventory.map((p) => {
-                        const { options, hasOptions, packOptions, stock, low, isService, status, sellTypes, optionPrice, variantRows, looseRows, packRows, rowStock, rowValue, showVariants, priceSummary, thumbUrl } = inventoryRowView(p);
+                        const { options, hasOptions, packOptions, stock, low, isService, status, sellTypes, optionPrice, variantRows, looseRows, packRows, rowStock, rowValue, valueNote, showVariants, priceSummary, thumbUrl } = inventoryRowView(p);
                         const open = expandedInventory.has(p.id);
                         return (
                           <React.Fragment key={p.id}>
@@ -9350,9 +9365,12 @@ export default function POSBilling() {
                               )}
                             </td>
                             <td className="px-4 max-[1359px]:px-2 py-3.5 text-right text-sm font-black text-black">
-                              {showVariants
-                                ? <span className="whitespace-nowrap text-xs">{rowValue}</span>
-                                : `₹${productStockValue(p).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`}
+                              {isService ? (
+                                <span className="text-xs font-bold text-black/65">—</span>
+                              ) : (
+                                <span className={`whitespace-nowrap ${/^₹/.test(rowValue) ? "" : "text-xs"}`}>{rowValue}</span>
+                              )}
+                              {!isService && valueNote && <span className="block whitespace-nowrap text-[10px] font-semibold text-black/65">{valueNote}</span>}
                             </td>
                             <td className="px-4 max-[1359px]:px-2 !pl-8 min-[1360px]:!pl-14 py-3.5">
                               <span className={`whitespace-nowrap rounded-lg border px-2.5 py-1 text-[10px] font-black uppercase tracking-wider ${status.cls}`}>{status.label}</span>
@@ -9754,7 +9772,19 @@ export default function POSBilling() {
             onClose={() => setQuotationEditor(null)}
           />
         )}
-        {createdQuotation && <QuotationDetailsModal quotation={createdQuotation} onClose={() => setCreatedQuotation(null)} />}
+        {createdQuotation && (
+          <QuotationCreatedModal
+            quotation={createdQuotation}
+            onPrint={() => setPrintQuotation(createdQuotation)}
+            onWhatsApp={() => shareQuotationWhatsApp(createdQuotation)}
+            onNewSale={() => {
+              setCreatedQuotation(null);
+              resetBillingPanel();
+              setActiveTab("billing");
+            }}
+            onClose={() => setCreatedQuotation(null)}
+          />
+        )}
         {quotationDetails && <QuotationDetailsModal quotation={quotationDetails} onClose={() => setQuotationDetails(null)} />}
         {viewQuotation && <QuotationViewModal quotation={viewQuotation} onClose={() => setViewQuotation(null)} />}
         {/* Quotation print: same printout as invoices / advance orders (Thermal or A4), titled QUOTATION */}

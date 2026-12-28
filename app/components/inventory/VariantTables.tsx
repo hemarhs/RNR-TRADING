@@ -93,7 +93,7 @@ export function PackVariantsTable<P>({
       onClick={() => onAdjust(r.pack!.option)}
       title={`Adjust stock of ${r.name} only`}
       aria-label={`Adjust stock of ${r.name}`}
-      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#64B5F6]/15 text-[#0A3780] hover:bg-[#64B5F6]/30 cursor-pointer max-md:h-9 max-md:w-9"
+      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#64B5F6]/15 text-[#0A3780] hover:bg-[#64B5F6]/30 cursor-pointer max-md:h-9 max-md:w-9 max-md:justify-self-end"
     >
       <SlidersHorizontal className="h-4 w-4" />
     </button>

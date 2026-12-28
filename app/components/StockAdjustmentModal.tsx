@@ -388,7 +388,7 @@ export default function StockAdjustmentModal({
           <button
             onClick={() => void handleSave()}
             disabled={submitting}
-            className="px-6 py-2.5 rounded-xl bg-[#0D47A1] hover:bg-[#0A3780] text-white text-[11px] font-black uppercase tracking-wider transition-colors shadow-sm cursor-pointer flex items-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
+            className="px-6 max-sm:px-4 whitespace-nowrap max-sm:tracking-normal py-2.5 rounded-xl bg-[#0D47A1] hover:bg-[#0A3780] text-white text-[11px] font-black uppercase tracking-wider transition-colors shadow-sm cursor-pointer flex items-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
           >
             {submitting ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
             {confirming ? 'Confirm Adjustment' : 'Save Adjustment'}

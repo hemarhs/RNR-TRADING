@@ -4,6 +4,7 @@ import React, { useMemo, useState } from "react";
 import { ArrowRightLeft, Eye, FileText, MessageCircle, Pencil, Printer, Search } from "lucide-react";
 import { downloadCsv } from "@/lib/csv";
 import { todayIST } from "@/lib/istDate";
+import ExportButton, { SubtitleWithExport } from "@/app/components/ExportButton";
 import PeriodFilterBar from "@/app/components/PeriodFilterBar";
 import { isDateInPeriod, type PeriodKey } from "@/lib/period";
 import UserRoleFilter from "@/app/components/UserRoleFilter";
@@ -168,14 +169,22 @@ export default function Quotations({
     );
   };
 
+  const exportCsv = () => {
+    if (list.length === 0) {
+      alert("No quotations to export for the current filters.");
+      return;
+    }
+    downloadCsv(`quotations-${todayIST()}.csv`, QUOTATION_CSV_HEADER, quotationCsvRows(list));
+  };
+
   const input = "w-full bg-white border border-black/10 rounded-xl px-3 h-10 text-xs font-semibold focus:outline-none focus:border-[#64B5F6]";
 
   return (
     <div className="mx-auto flex w-full max-w-[1400px] flex-1 flex-col pb-8 sm:pr-2">
       <div className="mb-6 flex flex-col items-start justify-between gap-4 xl:flex-row xl:items-center">
-        <div>
+        <div className="max-sm:w-full">
             <h2 className="whitespace-nowrap text-[28px] font-black leading-tight tracking-tight text-black">Quotations</h2>
-          <p className="mt-1 text-xs font-semibold text-black/70">Price offers to share and convert</p>
+          <SubtitleWithExport exportButton={<ExportButton phone onClick={exportCsv} />}>Price offers to share and convert</SubtitleWithExport>
         </div>
         <PeriodFilterBar
           period={period}
@@ -186,13 +195,7 @@ export default function Quotations({
             setFromDate(from);
             setToDate(to);
           }}
-          onExport={() => {
-            if (list.length === 0) {
-              alert("No quotations to export for the current filters.");
-              return;
-            }
-            downloadCsv(`quotations-${todayIST()}.csv`, QUOTATION_CSV_HEADER, quotationCsvRows(list));
-          }}
+          onExport={exportCsv}
         />
       </div>
 

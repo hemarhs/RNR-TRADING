@@ -235,7 +235,7 @@ export default function SettlePaymentModal({ open, title, balance, order, busy, 
               type="button"
               disabled={!splitOk || !amountOk || busy}
               onClick={() => onConfirm({ mode, cash: cashN, gpay: gpayN, amount: payNow, key: payKey })}
-              className="h-10 rounded-lg bg-[#0D47A1] px-3 text-[11px] font-bold uppercase tracking-wider text-white hover:bg-[#0A3780] disabled:opacity-40 cursor-pointer"
+              className="h-10 rounded-lg bg-[#0D47A1] px-3 max-sm:whitespace-nowrap max-sm:px-1.5 max-sm:tracking-normal text-[11px] font-bold uppercase tracking-wider text-white hover:bg-[#0A3780] disabled:opacity-40 cursor-pointer"
             >
               {busy ? "Saving…" : "Confirm Payment"}
             </button>

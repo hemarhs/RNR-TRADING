@@ -272,7 +272,7 @@ export default function QuotationEditor({
               <span className="mr-2 text-[10px] font-black uppercase tracking-[0.2em] text-[#0D47A1]">Quotation</span>
               {isEdit ? `Edit ${quotationNo || ""}` : "New"}
             </h3>
-            <p className="text-[11px] font-semibold text-black/70 truncate">A price offer, not a bill: no stock is taken. Valid {QUOTATION_VALID_DAYS} days unless changed.</p>
+            <p className="text-[11px] font-semibold text-black/70 truncate max-sm:whitespace-normal">A price offer, not a bill: no stock is taken. Valid {QUOTATION_VALID_DAYS} days unless changed.</p>
           </div>
           <button type="button" onClick={onClose} aria-label="Close" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-black/15 bg-white text-black hover:bg-black/5 cursor-pointer">
             <X className="h-4 w-4" />
@@ -497,14 +497,14 @@ export default function QuotationEditor({
             <p className="font-mono text-lg font-black text-[#0D47A1] leading-tight">{money(totals.grandTotal)}</p>
           </div>
           <div className="flex items-center gap-2">
-            <button type="button" onClick={onClose} className="inline-flex h-10 items-center rounded-lg border border-black/15 bg-white px-3 text-xs font-black uppercase tracking-wider text-black hover:bg-black/5 cursor-pointer">
+            <button type="button" onClick={onClose} className="inline-flex h-10 items-center rounded-lg border border-black/15 bg-white px-3 max-sm:px-2.5 max-sm:tracking-normal text-xs font-black uppercase tracking-wider text-black hover:bg-black/5 cursor-pointer">
               Cancel
             </button>
             <button
               type="button"
               onClick={save}
               disabled={saving}
-              className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#0D47A1] px-4 text-xs font-black uppercase tracking-wider text-white hover:bg-[#0A3780] disabled:opacity-60 cursor-pointer"
+              className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#0D47A1] px-4 max-sm:px-2.5 whitespace-nowrap max-sm:text-[11px] max-sm:tracking-normal text-xs font-black uppercase tracking-wider text-white hover:bg-[#0A3780] disabled:opacity-60 cursor-pointer"
             >
               {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4" />}
               {isEdit ? "Save changes" : <L lang={lang} k="createQuotation">Create quotation</L>}
