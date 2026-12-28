@@ -127,19 +127,19 @@ export function totalPacksLabel(packs: { stockBase?: number | null; packType?: s
 }
 
 /**
- * Stock value at cost price: each option's stock now × its own cost price, added up.
- * missingCost = options that are in stock but have no cost price, so the total can say what it leaves out.
+ * Stock value at selling price: each option's stock now × its own selling price, added up.
+ * missingPrice = options that are in stock but have no price in this list, so the total can say what it leaves out.
  */
-export function stockValueAtCost(options: { stock: number; cost: number }[]): { value: number; missingCost: number } {
+export function stockValueAtPrice(options: { stock: number; price: number | null }[]): { value: number; missingPrice: number } {
   let value = 0;
-  let missingCost = 0;
+  let missingPrice = 0;
   for (const o of options) {
     const stock = Math.max(0, Number(o.stock) || 0);
-    const cost = Math.max(0, Number(o.cost) || 0);
-    if (stock > 0 && cost === 0) missingCost += 1;
-    value += stock * cost;
+    const price = Math.max(0, Number(o.price) || 0);
+    if (stock > 0 && price === 0) missingPrice += 1;
+    value += stock * price;
   }
-  return { value: Math.round(value * 100) / 100, missingCost };
+  return { value: Math.round(value * 100) / 100, missingPrice };
 }
 
 /**

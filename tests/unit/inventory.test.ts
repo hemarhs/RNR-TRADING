@@ -11,7 +11,7 @@ import {
   packingRequirement,
   formatBaseQty,
   sellTypeProblem,
-  stockValueAtCost,
+  stockValueAtPrice,
   totalPacksLabel,
   variantDisplayName,
   formatItemStock,
@@ -143,7 +143,7 @@ test('fixed loose prices: bill line text and stock needed', () => {
   assert.equal(fixedPriceSummary([{ qtyBase: 500_000, price: 35 }, { qtyBase: 200_000, price: 15 }], 'kg'), '₹15.00 / 200 g · 2 sizes');
 });
 
-test('inventory row: variant names, all packs together, stock value at cost price', () => {
+test('inventory row: variant names, all packs together, stock value at selling price', () => {
   assert.equal(variantDisplayName('100 g Packet'), '100 g');
   assert.equal(variantDisplayName('100 gram packet'), '100 gram');
   assert.equal(variantDisplayName('Packet'), 'Packet');
@@ -153,10 +153,10 @@ test('inventory row: variant names, all packs together, stock value at cost pric
   assert.equal(totalPacksLabel([{ stockBase: 1, packType: 'packet' }, { stockBase: 0, packType: 'packet' }]), '1 Packet');
   assert.equal(totalPacksLabel([{ stockBase: 7, packType: 'packet' }, { stockBase: 2, packType: 'box' }]), '9 Packs');
 
-  assert.deepEqual(stockValueAtCost([{ stock: 5, cost: 200 }, { stock: 5, cost: 500 }]), { value: 3500, missingCost: 0 });
-  assert.deepEqual(stockValueAtCost([{ stock: 4, cost: 200 }, { stock: 5, cost: 0 }]), { value: 800, missingCost: 1 });
-  assert.deepEqual(stockValueAtCost([{ stock: 0, cost: 0 }, { stock: -3, cost: 10 }]), { value: 0, missingCost: 0 });
-  assert.equal(stockValueAtCost([{ stock: 3, cost: 0.1 }]).value, 0.3);
+  assert.deepEqual(stockValueAtPrice([{ stock: 5, price: 200 }, { stock: 5, price: 500 }]), { value: 3500, missingPrice: 0 });
+  assert.deepEqual(stockValueAtPrice([{ stock: 4, price: 200 }, { stock: 5, price: 0 }]), { value: 800, missingPrice: 1 });
+  assert.deepEqual(stockValueAtPrice([{ stock: 0, price: 0 }, { stock: -3, price: 10 }]), { value: 0, missingPrice: 0 });
+  assert.equal(stockValueAtPrice([{ stock: 3, price: 0.1 }]).value, 0.3);
 });
 
 test('a product is Loose or Packaged, never both', () => {
