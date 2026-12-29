@@ -617,6 +617,8 @@ export async function createAdvanceOrder(payload: {
   deliveryFee?: number;
   saleType?: 'RETAIL' | 'WHOLESALE' | null;
   customerGstin?: string | null;
+  /** The quotation being converted: it turns Converted with this order's number, or nothing is saved. */
+  quotationId?: string | null;
   items: {
     product_id: string | null;
     snapshot_name: string;
@@ -634,7 +636,7 @@ export async function createAdvanceOrder(payload: {
     hsn_code?: string | null;
     price_type?: string | null;
   }[];
-}): Promise<{ advanceOrderId: string; error?: string }> {
+}): Promise<{ advanceOrderId: string; alreadyConverted?: boolean; error?: string }> {
   const fail = (error: string) => ({ advanceOrderId: '', error });
   const role = await currentRole();
   if (!role) return fail(LOGIN_AGAIN);
@@ -651,7 +653,7 @@ export async function createAdvanceOrder(payload: {
     });
     // With the updated database the coupon was counted while saving (once, same transaction).
     if (!result.duplicate && !result.couponRecorded) await recordCouponUse(payload.couponCode);
-    return { advanceOrderId: result.advanceOrderId };
+    return { advanceOrderId: result.advanceOrderId, alreadyConverted: result.alreadyConverted };
   } catch (e) {
     console.error('createAdvanceOrder failed:', e);
     return fail((e as Error)?.message || 'The advance order could not be saved.');

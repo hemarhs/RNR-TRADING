@@ -64,6 +64,8 @@ export type Quotation = {
   converted_order_id?: string | null;
   converted_invoice_no?: string | null;
   converted_at?: string | null;
+  /** What it became: a normal bill, an advance order or a credit bill. */
+  converted_type?: 'SALE' | 'ADVANCE' | 'CREDIT' | null;
   created_at?: string;
   updated_at?: string;
   /** Login role that made the quotation (list only; never part of the shared customer page). */
@@ -132,6 +134,7 @@ export function quotationFromRow(row: any, lines: any[] = []): Quotation {
     converted_order_id: row.converted_order_id || null,
     converted_invoice_no: row.converted_invoice_no || null,
     converted_at: row.converted_at || null,
+    converted_type: ['SALE', 'ADVANCE', 'CREDIT'].includes(row.converted_type) ? row.converted_type : null,
     created_at: row.created_at,
     updated_at: row.updated_at,
     items: [...lines]

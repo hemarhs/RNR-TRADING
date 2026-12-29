@@ -2271,7 +2271,8 @@ export default function POSBilling() {
         void saveCustomerBirthday({ phone: customerPhone, name: customerName, birthDate: customerBirthday });
       }
       const savedAdvance = await createAdvanceOrder({
-        clientRef: pendingAdvanceRef.current.id,
+        clientRef: convertingQuotation ? `QT:${convertingQuotation.id}` : pendingAdvanceRef.current.id,
+        quotationId: convertingQuotation?.id || null,
         customerName: customerName.trim(),
         customerPhone,
         customerAddress: customerAddress || null,
@@ -2319,6 +2320,19 @@ export default function POSBilling() {
       }
       const advId = savedAdvance.advanceOrderId;
       pendingAdvanceRef.current = null;
+      if (convertingQuotation) {
+        // The bill is done with this quotation: the next sale must not be saved under it.
+        setConvertingQuotation(null);
+        void loadQuotations();
+        if (savedAdvance.alreadyConverted) {
+          // Someone (or an earlier click) converted it already: no new order, no new number.
+          alert(`${convertingQuotation.quotation_no} was already converted to ${advId}. No new advance order was made.`);
+          setShowAdvanceSaveModal(false);
+          resetBillingPanel();
+          void fetchData();
+          return;
+        }
+      }
 
       // Capture receipt details before clearing the form.
       const receiptCustomerName = customerName.trim();
@@ -5516,7 +5530,7 @@ export default function POSBilling() {
               {convertingQuotation && (
                 <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#16A34A]/40 bg-[#F0FDF4] px-4 py-3">
                   <p className="text-xs font-bold text-[#14532D]">
-                    Converting quotation <span className="font-black tabular-nums">{convertingQuotation.quotation_no}</span> to a tax invoice. Choose the payment and press Complete Sale.
+                    Converting quotation <span className="font-black tabular-nums">{convertingQuotation.quotation_no}</span> to a tax invoice. Choose the payment and press Complete Sale, or save it as an advance order.
                     Stock is taken only when the invoice is saved.
                   </p>
                   <button

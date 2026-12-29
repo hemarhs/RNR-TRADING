@@ -251,6 +251,8 @@ const legacyDepositNo = () => `DEP-${new Date().getFullYear()}-${Math.floor(1000
 const isMissingFunction = (error: any): boolean =>
   error?.code === 'PGRST202' || error?.code === '42883' || /could not find the function/i.test(String(error?.message || ''));
 
+const QUOTATION_ADVANCE_MIGRATION_HINT =
+  'Nothing was saved. Converting a quotation to an advance order needs a database update: run supabase_migrations/2026-12-30_quotation_conversion_sync.sql in Supabase, then try again.';
 export const ONE_NUMBER_MIGRATION_HINT =
   'The database needs the 2026-12-23 update. Run supabase_migrations/2026-12-23_one_invoice_number.sql in the Supabase SQL Editor, then try again.';
 
@@ -2907,6 +2909,8 @@ export const dbStore = {
     deliveryFee?: number;
     saleType?: SaleType | null;
     customerGstin?: string | null;
+    /** Converting a quotation: the advance order and the quotation status change in one transaction. */
+    quotationId?: string | null;
     items: {
       product_id: string | null;
       snapshot_name: string;
@@ -2924,7 +2928,7 @@ export const dbStore = {
       hsn_code?: string | null;
       price_type?: string | null;
     }[];
-  }, checkCoupon?: () => Promise<void>): Promise<{ advanceOrderId: string; duplicate?: boolean; couponRecorded?: boolean }> {
+  }, checkCoupon?: () => Promise<void>): Promise<{ advanceOrderId: string; duplicate?: boolean; alreadyConverted?: boolean; couponRecorded?: boolean }> {
     // Only for a database without the 2026-12-23 update (and the local fallback): the old DEP reference.
     let advanceOrderId = legacyDepositNo();
     if (isSupabaseConfigured) {
@@ -3002,7 +3006,7 @@ export const dbStore = {
 
         // Number, bill, deposit record and coupon in ONE transaction. The number is the next INV one,
         // from the same counter as every other bill.
-        const { data: saved, error: saveErr } = await supabase.rpc('rnr_save_advance_order', {
+        const saveArgs = {
           p_order: {
             ...advOrdRow,
             client_ref: payload.clientRef,
@@ -3011,7 +3015,27 @@ export const dbStore = {
           p_items: structuredItems,
           p_advance: { expected_delivery_date: deliveryDateStr, remarks: payload.notes || '' },
           p_actor: payload.actor || null,
-        });
+        };
+
+        if (payload.quotationId) {
+          // Quotation -> advance order: the same save, plus the quotation turns CONVERTED with this
+          // order's number. No fallback: an advance order never leaves its quotation open.
+          const { data: conv, error: convErr } = await supabase.rpc('rnr_convert_quotation_to_advance', {
+            p_quotation_id: payload.quotationId,
+            ...saveArgs,
+          });
+          if (convErr || !conv) {
+            throw new SaleError(isMissingFunction(convErr) ? QUOTATION_ADVANCE_MIGRATION_HINT : friendlyQuotationError(convErr || 'The quotation could not be converted.'));
+          }
+          return {
+            advanceOrderId: (conv as any).quotation.converted_invoice_no,
+            duplicate: Boolean((conv as any).duplicate),
+            alreadyConverted: Boolean((conv as any).already_converted),
+            couponRecorded: true,
+          };
+        }
+
+        const { data: saved, error: saveErr } = await supabase.rpc('rnr_save_advance_order', saveArgs);
         if (!saveErr && saved) {
           return {
             advanceOrderId: (saved as any).order.invoice_no,
@@ -3077,6 +3101,8 @@ export const dbStore = {
         throw err;
       }
     }
+
+    if (payload.quotationId) throw new SaleError('Database not connected: the quotation was not converted.');
 
     try {
       const customer = await this.upsertCustomer(
