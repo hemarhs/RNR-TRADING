@@ -310,7 +310,7 @@ export default function AdminAdvanceOrdersPage() {
         const idMatch =
           (a.id || "").toLowerCase().includes(q) ||
           (a.invoice_no || (a as any).invoiceNo || "").toLowerCase().includes(q);
-        const nameMatch = (a.customer_name || "").toLowerCase().includes(q);
+        const nameMatch = saleCustomerName(a.customer_name).toLowerCase().includes(q);
         const phoneMatch = (a.phone || a.customer_phone || "").toLowerCase().includes(q);
         return idMatch || nameMatch || phoneMatch;
       }

@@ -1,6 +1,6 @@
 "use client";
 
-import { realCustomerName } from "@/lib/customerName";
+import { realCustomerName, saleCustomerName } from "@/lib/customerName";
 import { soldQtyCaption } from "@/lib/inventory";
 import React from "react";
 import { X, Printer, Plus } from "lucide-react";
@@ -30,8 +30,8 @@ export default function SettledBillPopup({ order, onClose, onView, onPrint }: Pr
   const label = paymentModeLabel(order);
 
   const row = (l: string, v: string, cls = "") => (
-    <div key={l} className="flex justify-between items-center text-xs">
-      <span className="font-semibold text-gray-600">{l}</span>
+    <div key={l} className="flex justify-between items-center gap-4 text-xs">
+      <span className="shrink-0 font-semibold text-gray-600">{l}</span>
       <span className={`font-bold text-black ${cls}`}>{v}</span>
     </div>
   );
@@ -69,6 +69,8 @@ export default function SettledBillPopup({ order, onClose, onView, onPrint }: Pr
           </div>
 
           <div className="space-y-1.5 pb-2 border-b border-dashed border-gray-200">
+            {row("Customer", saleCustomerName(order.customerName || order.customer_name), "min-w-0 break-words text-right")}
+            {(order.customerPhone || order.customer_phone || order.phone) && row("Mobile", order.customerPhone || order.customer_phone || order.phone)}
             {row("Subtotal", money(bt.subtotal))}
             {bt.manualDiscount > 0 &&
               row(`Manual Discount${bt.discountType === "PERCENT" && bt.discountValue > 0 ? ` (${bt.discountValue}%)` : ""}`, `-${money(bt.manualDiscount)}`, "text-shop")}

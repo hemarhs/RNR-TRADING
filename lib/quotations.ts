@@ -2,7 +2,7 @@
 // never touches stock, bills, credits or analytics. Only "Convert to Invoice" makes a real bill
 // (through the normal billing path) and that is where stock comes off, once.
 // Tables / functions: supabase_migrations/2026-12-18_quotations.sql.
-import { realCustomerName } from './customerName';
+import { realCustomerName, saleCustomerName } from './customerName';
 import { formatPrintQty, lineRateSuffix, packWord, PACK_TYPES } from './inventory';
 import { calculateBillTotals } from './orderTotals';
 import { addDaysIsoDate, todayIST } from './istDate';
@@ -311,7 +311,7 @@ export function quotationCsvRows(list: Quotation[], today = new Date()): (string
     const t = quotationTotals(q);
     return [
       q.quotation_no,
-      q.customer_name || '',
+      saleCustomerName(q.customer_name),
       q.phone || '',
       q.customer_gstin || '',
       day(q.quotation_date),

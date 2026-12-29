@@ -2,6 +2,7 @@
 
 import React from "react";
 import { MessageCircle, Plus, Printer, X } from "lucide-react";
+import { saleCustomerName } from "@/lib/customerName";
 import { saleTypeLabel } from "@/lib/gst";
 import { fmtQuoteDate, quotationTotals, quoteQty, quoteRateFor, type Quotation } from "@/lib/quotations";
 
@@ -71,7 +72,7 @@ export default function QuotationCreatedModal({
             <span className="text-[9px] font-black text-shop bg-black/5 px-2 py-0.5 rounded">{saleTypeLabel(q.sale_type)}</span>
           </div>
           <div className="space-y-1.5 pb-2 border-b border-dashed border-gray-200">
-            {row("Customer", q.customer_name || "N/A")}
+            {row("Customer", saleCustomerName(q.customer_name))}
             {row("Mobile", q.phone || "N/A")}
             {q.customer_gstin && row("GSTIN", q.customer_gstin)}
             {q.address && row("Address", q.address)}

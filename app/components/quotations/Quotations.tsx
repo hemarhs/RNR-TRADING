@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from "react";
 import { ArrowRightLeft, Eye, FileText, MessageCircle, Pencil, Printer, Search } from "lucide-react";
+import { saleCustomerName } from "@/lib/customerName";
 import { downloadCsv } from "@/lib/csv";
 import { todayIST } from "@/lib/istDate";
 import ExportButton, { SubtitleWithExport } from "@/app/components/ExportButton";
@@ -93,7 +94,7 @@ export default function Quotations({
     const ph = searchPhone.replace(/\D/g, "");
     return quotations.filter((q) => {
       if (s && !q.quotation_no.toLowerCase().includes(s)) return false;
-      if (n && !q.customer_name.toLowerCase().includes(n)) return false;
+      if (n && !saleCustomerName(q.customer_name).toLowerCase().includes(n)) return false;
       if (ph && !q.phone.includes(ph)) return false;
       if (status !== "ALL" && quotationDisplayStatus(q) !== status) return false;
       if (!matchesRoleFilter(q.created_by, roleFilter)) return false;
@@ -247,7 +248,7 @@ export default function Quotations({
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-xs font-semibold tabular-nums text-black">{q.quotation_no}</p>
-                    <p className="mt-0.5 text-sm font-bold text-black">{q.customer_name || "—"}</p>
+                    <p className="mt-0.5 text-sm font-bold text-black">{saleCustomerName(q.customer_name)}</p>
                     <p className="font-mono text-xs font-bold text-black">{q.phone || "-"}</p>
                   </div>
                   <div className="shrink-0 text-right">
@@ -284,7 +285,7 @@ export default function Quotations({
                   <tr key={q.id} className="border-b border-black/5 transition-colors hover:bg-[#F8FAFD]">
                     <td className={`${cell} pl-4 whitespace-nowrap text-xs font-semibold tabular-nums text-black`}>{q.quotation_no}</td>
                     <td className={`${cell} text-xs font-bold text-black`}>
-                      {q.customer_name || "—"}
+                      {saleCustomerName(q.customer_name)}
                       <span className="block font-mono text-[10px] font-semibold text-black/70">{q.phone || "-"}</span>
                     </td>
                     <td className={`${cell} whitespace-nowrap text-xs font-bold text-black`}>

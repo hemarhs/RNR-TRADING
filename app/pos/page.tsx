@@ -3500,7 +3500,7 @@ export default function POSBilling() {
       billRows.push([
         o.invoice_no || o.invoiceNo || o.id,
         fmtD(o.date),
-        o.customerName || o.customer_name || "",
+        saleCustomerName(o.customerName || o.customer_name),
         o.customerPhone || o.customer_phone || "",
         t.gstAmount > 0 ? "GST invoice" : "Non-GST bill",
         kind,
@@ -3548,7 +3548,7 @@ export default function POSBilling() {
       i + 1,
       l.bill.invoice_no || l.bill.invoiceNo || l.bill.id,
       fmtD(l.bill.date),
-      l.bill.customerName || l.bill.customer_name || "",
+      saleCustomerName(l.bill.customerName || l.bill.customer_name),
       l.bill.customerPhone || l.bill.customer_phone || "",
       l.name,
       l.qty,
@@ -4251,7 +4251,7 @@ export default function POSBilling() {
       return [
         o.invoiceNo || o.invoice_no || o.id,
         formattedDate,
-        o.customerName,
+        saleCustomerName(o.customerName),
         formattedPhone,
         o.source,
         o.subtotal,
@@ -4303,7 +4303,7 @@ export default function POSBilling() {
     const id = advSearchQuery.trim().replace(/^#/, "").toLowerCase();
     if (id && !`${a.id} ${advanceInvoiceNo(a)}`.toLowerCase().includes(id)) return false;
     const name = advNameQuery.trim().toLowerCase();
-    if (name && !(a.customer_name || "").toLowerCase().includes(name)) return false;
+    if (name && !saleCustomerName(a.customer_name).toLowerCase().includes(name)) return false;
     const phone = advPhoneQuery.replace(/\D/g, "");
     if (phone && !(a.customer_phone || "").replace(/\D/g, "").includes(phone)) return false;
     return true;
@@ -4320,7 +4320,7 @@ export default function POSBilling() {
       return [
         advanceInvoiceNo(a),
         new Date(a.created_at).toLocaleString("en-IN"),
-        a.customer_name,
+        saleCustomerName(a.customer_name),
         a.customer_phone,
         t.total.toFixed(2),
         t.paid.toFixed(2),
@@ -5179,13 +5179,15 @@ export default function POSBilling() {
                   const bt = getOrderTotals(completedBillData);
                   const money = (n: number) => `₹${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
                   const row = (label: string, value: string, cls = "") => (
-                    <div key={label} className="flex justify-between items-center text-xs">
-                      <span className="font-semibold text-gray-600">{label}</span>
+                    <div key={label} className="flex justify-between items-center gap-4 text-xs">
+                      <span className="shrink-0 font-semibold text-gray-600">{label}</span>
                       <span className={`font-bold text-black ${cls}`}>{value}</span>
                     </div>
                   );
                   return (
                     <div className="space-y-1.5 pb-2 border-b border-dashed border-gray-200">
+                      {row("Customer", saleCustomerName(completedBillData.customerName), "min-w-0 break-words text-right")}
+                      {completedBillData.customerPhone && row("Mobile", completedBillData.customerPhone)}
                       {row("Subtotal", money(bt.subtotal))}
                       {bt.manualDiscount > 0 &&
                         row(
@@ -5980,7 +5982,7 @@ export default function POSBilling() {
                           <L lang={billingLang} k="customer">CUSTOMER</L>
                         </span>
                         <span className="font-bold text-[#000000] truncate max-w-[65%] text-right">
-                          {customerName || "-"}
+                          {saleCustomerName(customerName)}
                         </span>
                       </div>
                       <div className="flex justify-between items-center text-xs">
