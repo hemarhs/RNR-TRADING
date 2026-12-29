@@ -2,6 +2,7 @@
 
 import React from "react";
 import { X } from "lucide-react";
+import { saleCustomerName } from "@/lib/customerName";
 import { saleTypeLabel } from "@/lib/gst";
 import { fmtQuoteDate, quotationDisplayStatus, quotationTotals, quoteQty, quoteRateFor, type Quotation } from "@/lib/quotations";
 import { STATUS_CLS } from "./Quotations";
@@ -50,7 +51,7 @@ export default function QuotationDetailsModal({
 
         <div className="overflow-y-auto p-4 sm:p-6">
           <div className="mb-8 grid grid-cols-2 gap-x-6 gap-y-5">
-            {field("Customer Name", q.customer_name || "N/A")}
+            {field("Customer Name", saleCustomerName(q.customer_name))}
             {field("Contact Number", q.phone || "N/A")}
             {field("Quotation Date", fmtQuoteDate(q.quotation_date))}
             {field("Valid Until", fmtQuoteDate(q.valid_until))}

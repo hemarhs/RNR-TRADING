@@ -185,7 +185,7 @@ export default function OutstandingCredits({
     const r = o as OrderWithRelations & Record<string, unknown>;
     const inv = [r.invoice_number, r.invoice_no, r.invoiceNo, r.order_id, r.id].filter(Boolean).join(" ").toLowerCase();
     if (q && !inv.includes(q)) return false;
-    if (n && !(o.customer_name || "").toLowerCase().includes(n)) return false;
+    if (n && !saleCustomerName(o.customer_name).toLowerCase().includes(n)) return false;
     if (p && !(o.customer_phone || "").replace(/\D/g, "").includes(p)) return false;
     if (!matchesRoleFilter(r.created_by, roleFilter)) return false;
     return true;

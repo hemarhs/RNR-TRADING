@@ -199,11 +199,7 @@ export default function AdminOrdersPage() {
       const q = searchQuery.toLowerCase().trim();
       const idMatch = (o.id || "").toLowerCase().includes(q);
       const invoiceMatch = (o.invoice_no || "").toLowerCase().includes(q);
-      const nameMatch = (
-        o.customers?.name ||
-        o.customer_name ||
-        ""
-      )
+      const nameMatch = saleCustomerName(o.customers?.name || o.customer_name)
         .toLowerCase()
         .includes(q);
       const phoneMatch = (

@@ -6,7 +6,7 @@ import { IMAGE_ACCEPT, uploadProductImage, validateImageFile } from "@/lib/produ
 
 /**
  * Photo of one variant (a package size or one loose quantity): upload, preview, replace, remove.
- * The picture goes to Storage straight away; only its link is kept in the form until Save.
+ * The picture is made small (5 KB target) and goes to Storage straight away; only its link is kept in the form until Save.
  * A failed upload leaves the form (and the photo it had) exactly as it was.
  */
 export default function VariantImageField({
@@ -42,7 +42,9 @@ export default function VariantImageField({
     onError(null);
     setBusy(true);
     try {
-      onChange(await uploadProductImage(file));
+      const { url, notice } = await uploadProductImage(file);
+      onChange(url);
+      if (notice) onError(notice);
     } catch (err) {
       onError(err instanceof Error ? err.message : "Upload failed. Please try again.");
     } finally {

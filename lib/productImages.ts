@@ -9,6 +9,7 @@ import type { ProductVariant, StockItemInput } from '@/lib/types';
 
 export const PRODUCT_IMAGE_BUCKET = 'product-images';
 export { MAX_IMAGE_BYTES, IMAGE_ACCEPT, imageTypeOf, validateImageFile } from './imageRules';
+import { compressProductImage } from './imageCompress';
 import { EXT_BY_TYPE, imageTypeOf, validateImageFile } from './imageRules';
 
 // Uploads still running: the product form waits for them before saving.
@@ -36,20 +37,25 @@ const friendlyUploadError = (err: unknown): string => {
   return `Upload failed: ${msg || 'please try again.'}`;
 };
 
-/** Uploads one photo and returns its public link. Every upload gets a new file name, so nothing is overwritten. */
-export async function uploadProductImage(file: File): Promise<string> {
+/**
+ * Makes one photo small (5 KB target, see imageCompress.ts), uploads it and returns its public link.
+ * `notice` says so when the photo could not get down to the target without spoiling it.
+ * Every upload gets a new file name, so nothing is overwritten.
+ */
+export async function uploadProductImage(file: File): Promise<{ url: string; notice: string | null }> {
   const problem = validateImageFile(file);
   if (problem) throw new Error(problem);
   if (!isSupabaseConfigured) throw new Error('Database is not connected.');
-  const type = imageTypeOf(file) as string;
   const now = new Date();
   const rand = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  const path = `variants/${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, '0')}/${rand}.${EXT_BY_TYPE[type]}`;
-  inFlight += 1;
+  inFlight += 1; // from here on: Save also waits for the photo to be made small
   try {
+    const { blob, reachedTarget } = await compressProductImage(file);
+    const type = blob === file ? (imageTypeOf(file) as string) : blob.type;
+    const path = `variants/${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, '0')}/${rand}.${EXT_BY_TYPE[type]}`;
     let result: Awaited<ReturnType<ReturnType<typeof supabase.storage.from>['upload']>>;
     try {
-      result = await supabase.storage.from(PRODUCT_IMAGE_BUCKET).upload(path, file, {
+      result = await supabase.storage.from(PRODUCT_IMAGE_BUCKET).upload(path, blob, {
         contentType: type,
         cacheControl: '31536000',
         upsert: false,
@@ -60,7 +66,10 @@ export async function uploadProductImage(file: File): Promise<string> {
     if (result.error) throw new Error(friendlyUploadError(result.error));
     const url = supabase.storage.from(PRODUCT_IMAGE_BUCKET).getPublicUrl(path).data.publicUrl;
     unsaved.add(url);
-    return url;
+    const notice = reachedTarget
+      ? null
+      : `Photo saved at ${(blob.size / 1000).toFixed(1)} KB. This one has too much detail to reach 5 KB and stay clear.`;
+    return { url, notice };
   } finally {
     inFlight -= 1;
   }

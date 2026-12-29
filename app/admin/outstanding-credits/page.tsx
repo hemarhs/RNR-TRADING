@@ -299,7 +299,7 @@ export default function AdminOutstandingCreditsPage() {
     const q = searchQuery.toLowerCase().trim();
     return activeList.filter((o) => {
       const idMatch = (o.invoice_no || o.id || "").toLowerCase().includes(q);
-      const nameMatch = (o.customer_name || "").toLowerCase().includes(q);
+      const nameMatch = saleCustomerName(o.customer_name).toLowerCase().includes(q);
       const phoneMatch = (o.customer_phone || o.phone || "").toLowerCase().includes(q);
       return idMatch || nameMatch || phoneMatch;
     });
@@ -350,7 +350,7 @@ export default function AdminOutstandingCreditsPage() {
       <CreditDueNotifier />
       <SettlePaymentModal
         open={Boolean(pendingSettle)}
-        title={`Settle #${pendingSettle?.invoiceNo || pendingSettle?.invoice_no || ""} · ${pendingSettle?.customer_name || ""}`}
+        title={`Settle #${pendingSettle?.invoiceNo || pendingSettle?.invoice_no || ""} · ${saleCustomerName(pendingSettle?.customer_name)}`}
         balance={pendingSettle ? calculateOrderTotals(pendingSettle).balance : 0}
         order={pendingSettle}
         busy={Boolean(savingId)}
