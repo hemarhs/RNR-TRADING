@@ -5124,13 +5124,13 @@ NOTIFY pgrst, 'reload schema';
 --   SELECT quotation_no, status, converted_invoice_no, converted_type FROM public.quotations ORDER BY created_at DESC;
 
 -- ============================================================================
--- U. INVOICE NUMBERS WITH 6 DIGITS: INV-2026-000001 (same as U1 of supabase_migrations/2026-12-31_invoice_numbers_from_000001.sql)
+-- U. ONE INVOICE COUNT FOR ALL YEARS: INV-2026-00001 (same as supabase_migrations/2026-12-31b_invoice_numbers_5_digits.sql)
 -- ============================================================================
 -- ----------------------------------------------------------------------------
--- U1. INV-<year>-000001: the number given when a bill, advance order or credit bill is saved
+-- U1. INV-<year>-00001: the number given when a bill, advance order or credit bill is saved
 -- ----------------------------------------------------------------------------
 -- One count for all years: the year in the number is today's year in India, the count never restarts
--- (INV-2026-000001 on 31 December, then INV-2027-000002 on 1 January). It is the row with year = 0;
+-- (INV-2026-00001 on 31 December, then INV-2027-00002 on 1 January). It is the row with year = 0;
 -- the older one-row-per-year counts are only read once, here, to carry on from the highest.
 INSERT INTO public.invoice_counters (year, last_no)
 SELECT 0, COALESCE(MAX(last_no), 0) FROM public.invoice_counters
@@ -5154,11 +5154,11 @@ BEGIN
     INSERT INTO public.invoice_counters (year, last_no) VALUES (0, 1)
     ON CONFLICT (year) DO UPDATE SET last_no = public.invoice_counters.last_no + 1, updated_at = NOW()
     RETURNING last_no INTO v_no;
-    v_inv := v_pre || lpad(v_no::TEXT, GREATEST(6, length(v_no::TEXT)), '0');
-    -- Never hand out a number an older bill already has, also when that bill has it with 5 digits.
+    v_inv := v_pre || lpad(v_no::TEXT, GREATEST(5, length(v_no::TEXT)), '0');
+    -- Never hand out a number an older bill already has, also when that bill has it with 6 digits.
     EXIT WHEN NOT EXISTS (
       SELECT 1 FROM public.orders
-      WHERE invoice_no IN (v_inv, v_pre || lpad(v_no::TEXT, GREATEST(5, length(v_no::TEXT)), '0')));
+      WHERE invoice_no IN (v_inv, v_pre || lpad(v_no::TEXT, GREATEST(6, length(v_no::TEXT)), '0')));
   END LOOP;
   RETURN v_inv;
 END;
@@ -5182,10 +5182,10 @@ BEGIN
   v_no := COALESCE(v_no, 0);
   LOOP
     v_no := v_no + 1;
-    v_inv := v_pre || lpad(v_no::TEXT, GREATEST(6, length(v_no::TEXT)), '0');
+    v_inv := v_pre || lpad(v_no::TEXT, GREATEST(5, length(v_no::TEXT)), '0');
     EXIT WHEN NOT EXISTS (
       SELECT 1 FROM public.orders
-      WHERE invoice_no IN (v_inv, v_pre || lpad(v_no::TEXT, GREATEST(5, length(v_no::TEXT)), '0')));
+      WHERE invoice_no IN (v_inv, v_pre || lpad(v_no::TEXT, GREATEST(6, length(v_no::TEXT)), '0')));
   END LOOP;
   RETURN v_inv;
 END;

@@ -1,5 +1,5 @@
 -- Database tests for supabase_migrations/2026-12-20_retail_wholesale_gst_invoices.sql
--- (retail / wholesale prices, item GST, INV-YYYY-000001 numbering, quotations, advance settlement).
+-- (retail / wholesale prices, item GST, INV-YYYY-00001 numbering, quotations, advance settlement).
 -- Run against a SCRATCH database that has supabase_NEW_PROJECT_SETUP.sql applied (never production):
 --   psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/retail_wholesale_gst.test.sql
 -- Everything runs inside one transaction that is rolled back at the end.
@@ -90,8 +90,8 @@ BEGIN
   PERFORM pg_temp.check((v_calc->>'grand_total')::NUMERIC = 431, 'grand total = 200+36 + 105 + 50 + 40 delivery = 431 (no double GST)');
 
   -- ── Invoice numbers ───────────────────────────────────────────────────────────
-  PERFORM pg_temp.check(rnr_peek_invoice_no() = 'INV-' || v_year || '-000001', 'preview shows INV-<year>-000001');
-  PERFORM pg_temp.check(rnr_peek_invoice_no() = 'INV-' || v_year || '-000001', 'preview does not use the number');
+  PERFORM pg_temp.check(rnr_peek_invoice_no() = 'INV-' || v_year || '-00001', 'preview shows INV-<year>-00001');
+  PERFORM pg_temp.check(rnr_peek_invoice_no() = 'INV-' || v_year || '-00001', 'preview does not use the number');
 
   v_items := jsonb_build_array(
     jsonb_build_object('stock_item_id', v_pack, 'sell_type', 'PACKAGED', 'name', 'RW Pepper 50 g', 'quantity', 2, 'unit', 'packet',
@@ -100,7 +100,7 @@ BEGIN
       'base_price', 16, 'line_total', 16, 'gst_rate', 5, 'tax_mode', 'inclusive', 'price_type', 'WHOLESALE'));
   r := pg_temp.sale('POS:t1', v_items, 116, jsonb_build_object('sale_type', 'WHOLESALE', 'customer_gstin', '33ABCDE1234F1Z5'));
   v_inv1 := r->'order'->>'invoice_no';
-  PERFORM pg_temp.check(v_inv1 = 'INV-' || v_year || '-000001', 'first invoice is INV-<year>-000001');
+  PERFORM pg_temp.check(v_inv1 = 'INV-' || v_year || '-00001', 'first invoice is INV-<year>-00001');
   PERFORM pg_temp.check((r->'order'->>'sale_type') = 'WHOLESALE' AND (r->'order'->>'customer_gstin') = '33ABCDE1234F1Z5', 'sale type + GSTIN saved on the bill');
   PERFORM pg_temp.check((SELECT count(*) FROM order_items WHERE order_id = (r->'order'->>'id')::UUID AND gst_rate = 5 AND tax_mode = 'inclusive' AND price_type = 'WHOLESALE') = 2, 'each line keeps its GST and price list');
   PERFORM pg_temp.check((SELECT sum(gst_amount) FROM order_items WHERE order_id = (r->'order'->>'id')::UUID) = (r->'order'->>'gst_amount')::NUMERIC, 'line GST adds up to the bill GST');
@@ -119,20 +119,20 @@ BEGIN
   PERFORM pg_temp.check(pg_temp.fails(format($q$SELECT pg_temp.sale('POS:bad5', '[{"name":"X","quantity":99,"base_price":1,"line_total":99,"gst_rate":0,"tax_mode":"inclusive","stock_item_id":"%s","sell_type":"PACKAGED","unit":"packet"}]'::jsonb, 99)$q$, v_pack), 'INSUFFICIENT_STOCK%'), 'not enough stock: refused');
   PERFORM pg_temp.check(pg_temp.fails($q$SELECT rnr_record_sale('{"invoice_no":"AUTO","customer_name":"x","total":0}'::jsonb, '[]'::jsonb, 'admin')$q$, 'INVALID_SALE%reference%'), 'AUTO numbering needs a retry reference');
 
-  -- Next good bill gets 000002 (failed bills gave their numbers back)
+  -- Next good bill gets 00002 (failed bills gave their numbers back)
   r := pg_temp.sale('POS:t2', '[{"name":"Gift wrap","quantity":1,"base_price":10,"line_total":10,"gst_rate":18,"tax_mode":"exclusive"}]'::jsonb, 11.8);
   v_inv2 := r->'order'->>'invoice_no';
-  PERFORM pg_temp.check(v_inv2 = 'INV-' || v_year || '-000002', 'next invoice is 000002 (refused bills used no number)');
+  PERFORM pg_temp.check(v_inv2 = 'INV-' || v_year || '-00002', 'next invoice is 00002 (refused bills used no number)');
   PERFORM pg_temp.check((r->'order'->>'sale_type') = 'RETAIL', 'sale type defaults to RETAIL');
 
   -- A number already used by an older bill is skipped, never duplicated
-  INSERT INTO orders (invoice_no, customer_name, status, total) VALUES ('INV-' || v_year || '-000003', 'Old', 'COMPLETED', 1);
+  INSERT INTO orders (invoice_no, customer_name, status, total) VALUES ('INV-' || v_year || '-00003', 'Old', 'COMPLETED', 1);
   r := pg_temp.sale('POS:t3', '[{"name":"Gift wrap","quantity":1,"base_price":10,"line_total":10,"gst_rate":0,"tax_mode":"inclusive"}]'::jsonb, 10);
-  PERFORM pg_temp.check(r->'order'->>'invoice_no' = 'INV-' || v_year || '-000004', 'an existing INV number is skipped (000003 -> 000004)');
-  -- Also when the older bill has that number with 5 digits
-  INSERT INTO orders (invoice_no, customer_name, status, total) VALUES ('INV-' || v_year || '-00005', 'Old 5 digits', 'COMPLETED', 1);
-  PERFORM pg_temp.check(rnr_peek_invoice_no() = 'INV-' || v_year || '-000006', 'a 5-digit number already used is skipped');
-  DELETE FROM orders WHERE customer_name = 'Old 5 digits';
+  PERFORM pg_temp.check(r->'order'->>'invoice_no' = 'INV-' || v_year || '-00004', 'an existing INV number is skipped (00003 -> 00004)');
+  -- Also when the older bill has that number with 6 digits
+  INSERT INTO orders (invoice_no, customer_name, status, total) VALUES ('INV-' || v_year || '-000005', 'Old 6 digits', 'COMPLETED', 1);
+  PERFORM pg_temp.check(rnr_peek_invoice_no() = 'INV-' || v_year || '-00006', 'a 6-digit number already used is skipped');
+  DELETE FROM orders WHERE customer_name = 'Old 6 digits';
   SELECT count(*) INTO v_n FROM orders WHERE invoice_no LIKE 'INV-' || v_year || '-%' GROUP BY invoice_no HAVING count(*) > 1;
   PERFORM pg_temp.check(v_n IS NULL, 'no duplicate invoice numbers');
 
@@ -147,7 +147,7 @@ BEGIN
   PERFORM pg_temp.check((q->'quotation'->>'quotation_no') ~ '^QT-[0-9]{4}-[0-9]{5,}$', 'quotation number is QT-<year>-00001 style');
   PERFORM pg_temp.check((q->'quotation'->>'grand_total')::NUMERIC = 125, 'quotation total = 100 (GST inside) + 25 delivery');
   PERFORM pg_temp.check((q->'quotation'->>'sale_type') = 'WHOLESALE' AND (q->'quotation'->>'delivery_charge')::NUMERIC = 25, 'quotation keeps sale type + delivery');
-  PERFORM pg_temp.check(rnr_peek_invoice_no() = 'INV-' || v_year || '-000005', 'a quotation uses no invoice number');
+  PERFORM pg_temp.check(rnr_peek_invoice_no() = 'INV-' || v_year || '-00005', 'a quotation uses no invoice number');
   PERFORM pg_temp.check((SELECT stock_qty FROM product_stock_items WHERE id = v_pack) = 8, 'a quotation takes no stock');
 
   -- Convert: next INV at conversion, keeps the QT reference, second convert makes nothing new
@@ -157,23 +157,23 @@ BEGIN
     jsonb_build_array(jsonb_build_object('stock_item_id', v_pack, 'sell_type', 'PACKAGED', 'name', 'RW Pepper 50 g', 'quantity', 2, 'unit', 'packet',
       'base_price', 50, 'line_total', 100, 'gst_rate', 5, 'tax_mode', 'inclusive', 'price_type', 'WHOLESALE')),
     'admin');
-  PERFORM pg_temp.check(r->'order'->>'invoice_no' = 'INV-' || v_year || '-000005', 'converted invoice gets the next number (000005)');
+  PERFORM pg_temp.check(r->'order'->>'invoice_no' = 'INV-' || v_year || '-00005', 'converted invoice gets the next number (00005)');
   PERFORM pg_temp.check((r->'order'->'split_details'->>'quotation_no') = q->'quotation'->>'quotation_no', 'invoice keeps the QT reference');
-  PERFORM pg_temp.check((SELECT converted_invoice_no FROM quotations WHERE id = v_qid) = 'INV-' || v_year || '-000005', 'quotation points to its invoice');
+  PERFORM pg_temp.check((SELECT converted_invoice_no FROM quotations WHERE id = v_qid) = 'INV-' || v_year || '-00005', 'quotation points to its invoice');
   r2 := rnr_convert_quotation(v_qid,
     jsonb_build_object('invoice_no', 'AUTO', 'client_ref', 'QT:' || v_qid || ':again', 'customer_name', 'Quote Co', 'status', 'COMPLETED', 'tax_version', '2', 'total', 125),
     '[]'::jsonb, 'admin');
-  PERFORM pg_temp.check((r2->>'already_converted')::BOOLEAN AND r2->'order'->>'invoice_no' = 'INV-' || v_year || '-000005', 'second conversion returns the same invoice');
+  PERFORM pg_temp.check((r2->>'already_converted')::BOOLEAN AND r2->'order'->>'invoice_no' = 'INV-' || v_year || '-00005', 'second conversion returns the same invoice');
   PERFORM pg_temp.check((SELECT stock_qty FROM product_stock_items WHERE id = v_pack) = 6, 'conversion took stock once (8 - 2)');
 
   -- ── Advance settlement: final INV on settlement, repeated settlement makes no second number ──
   r := pg_temp.sale('ADV:DEP-' || v_year || '-11111', '[{"name":"Advance item","quantity":1,"base_price":100,"line_total":100,"gst_rate":12,"tax_mode":"inclusive"}]'::jsonb, 100,
     jsonb_build_object('reference_number', 'DEP-' || v_year || '-11111'));
-  PERFORM pg_temp.check(r->'order'->>'invoice_no' = 'INV-' || v_year || '-000006', 'advance settled as INV-...-000006');
+  PERFORM pg_temp.check(r->'order'->>'invoice_no' = 'INV-' || v_year || '-00006', 'advance settled as INV-...-00006');
   PERFORM pg_temp.check(r->'order'->>'reference_number' = 'DEP-' || v_year || '-11111', 'final invoice keeps the advance (DEP) reference');
   r2 := pg_temp.sale('ADV:DEP-' || v_year || '-11111', '[{"name":"Advance item","quantity":1,"base_price":100,"line_total":100,"gst_rate":12,"tax_mode":"inclusive"}]'::jsonb, 100);
-  PERFORM pg_temp.check((r2->>'duplicate')::BOOLEAN AND r2->'order'->>'invoice_no' = 'INV-' || v_year || '-000006', 'settling again returns the same invoice');
-  PERFORM pg_temp.check(rnr_peek_invoice_no() = 'INV-' || v_year || '-000007', 'no number was skipped or used twice');
+  PERFORM pg_temp.check((r2->>'duplicate')::BOOLEAN AND r2->'order'->>'invoice_no' = 'INV-' || v_year || '-00006', 'settling again returns the same invoice');
+  PERFORM pg_temp.check(rnr_peek_invoice_no() = 'INV-' || v_year || '-00007', 'no number was skipped or used twice');
 
   -- ── New Year in India: the year changes, the count carries on ────────────────────
   -- The numbering functions read this pretend clock instead of the real one (rolled back at the end).
@@ -183,11 +183,11 @@ BEGIN
   ALTER FUNCTION public.rnr_next_invoice_no() SET search_path = public, pg_catalog;
   ALTER FUNCTION public.rnr_peek_invoice_no() SET search_path = public, pg_catalog;
   r := pg_temp.sale('POS:ny1', '[{"name":"Gift wrap","quantity":1,"base_price":10,"line_total":10,"gst_rate":0,"tax_mode":"inclusive"}]'::jsonb, 10);
-  PERFORM pg_temp.check(r->'order'->>'invoice_no' = 'INV-2030-000007', 'last bill on 31 December, 11:59 PM');
+  PERFORM pg_temp.check(r->'order'->>'invoice_no' = 'INV-2030-00007', 'last bill on 31 December, 11:59 PM');
   UPDATE public.test_clock SET t = '2031-01-01 00:01:00+05:30';
-  PERFORM pg_temp.check(rnr_peek_invoice_no() = 'INV-2031-000008', 'Billing after midnight shows the new year and the next number');
+  PERFORM pg_temp.check(rnr_peek_invoice_no() = 'INV-2031-00008', 'Billing after midnight shows the new year and the next number');
   r := pg_temp.sale('POS:ny2', '[{"name":"Gift wrap","quantity":1,"base_price":10,"line_total":10,"gst_rate":0,"tax_mode":"inclusive"}]'::jsonb, 10);
-  PERFORM pg_temp.check(r->'order'->>'invoice_no' = 'INV-2031-000008', 'first bill on 1 January carries the count on');
+  PERFORM pg_temp.check(r->'order'->>'invoice_no' = 'INV-2031-00008', 'first bill on 1 January carries the count on');
   PERFORM pg_temp.check((SELECT count(*) = 1 AND max(last_no) = 8 FROM invoice_counters), 'one count for all years');
 
   -- ── Sales passcode column exists ───────────────────────────────────────────────
