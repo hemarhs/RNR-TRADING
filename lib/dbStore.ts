@@ -228,7 +228,7 @@ export class SaleError extends Error {}
 
 const round2 = (n: number) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 
-/** Random invoice number, the way bills were numbered before the INV-<year>-00001 sequence. */
+/** Random invoice number, the way bills were numbered before the INV-<year>-000001 sequence. */
 const legacyInvoiceNo = () => `INV-${new Date().getFullYear()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
 
 // Whether the database has the invoice-number sequence (2026-12-20 update). Checked once a minute at most.
@@ -1854,7 +1854,7 @@ export const dbStore = {
     /** Login role that first made this order (an advance keeps the role that booked it). */
     createdBy?: string | null;
   }): Promise<{ orderId: string; id?: string; invoiceNo?: string; duplicate?: boolean; alreadyConverted?: boolean; quotationNo?: string; couponRecorded?: boolean }> {
-    // 'AUTO' = the database gives the next INV-<year>-00001 number when the bill is saved.
+    // 'AUTO' = the database gives the next INV-<year>-000001 number when the bill is saved.
     // An older database (2026-12-20 update not run yet) cannot, so a random number is used as before.
     let autoNumber = payload.orderId === 'AUTO';
     if (autoNumber && !(await supportsInvoiceSequence())) {
