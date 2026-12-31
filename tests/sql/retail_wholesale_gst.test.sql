@@ -175,10 +175,20 @@ BEGIN
   PERFORM pg_temp.check((r2->>'duplicate')::BOOLEAN AND r2->'order'->>'invoice_no' = 'INV-' || v_year || '-000006', 'settling again returns the same invoice');
   PERFORM pg_temp.check(rnr_peek_invoice_no() = 'INV-' || v_year || '-000007', 'no number was skipped or used twice');
 
-  -- ── Year change: a new year starts again at 000001 ────────────────────────────
-  INSERT INTO invoice_counters (year, last_no) VALUES (2099, 41);
-  PERFORM pg_temp.check((SELECT last_no FROM invoice_counters WHERE year = v_year::INT) = 6, 'this year''s counter is 6');
-  PERFORM pg_temp.check((SELECT count(*) FROM invoice_counters) = 2, 'one counter per year');
+  -- ── New Year in India: the year changes, the count carries on ────────────────────
+  -- The numbering functions read this pretend clock instead of the real one (rolled back at the end).
+  CREATE TABLE public.test_clock (t TIMESTAMPTZ);
+  INSERT INTO public.test_clock VALUES ('2030-12-31 23:59:00+05:30');
+  CREATE FUNCTION public.now() RETURNS TIMESTAMPTZ LANGUAGE sql STABLE SECURITY DEFINER AS 'SELECT t FROM public.test_clock';
+  ALTER FUNCTION public.rnr_next_invoice_no() SET search_path = public, pg_catalog;
+  ALTER FUNCTION public.rnr_peek_invoice_no() SET search_path = public, pg_catalog;
+  r := pg_temp.sale('POS:ny1', '[{"name":"Gift wrap","quantity":1,"base_price":10,"line_total":10,"gst_rate":0,"tax_mode":"inclusive"}]'::jsonb, 10);
+  PERFORM pg_temp.check(r->'order'->>'invoice_no' = 'INV-2030-000007', 'last bill on 31 December, 11:59 PM');
+  UPDATE public.test_clock SET t = '2031-01-01 00:01:00+05:30';
+  PERFORM pg_temp.check(rnr_peek_invoice_no() = 'INV-2031-000008', 'Billing after midnight shows the new year and the next number');
+  r := pg_temp.sale('POS:ny2', '[{"name":"Gift wrap","quantity":1,"base_price":10,"line_total":10,"gst_rate":0,"tax_mode":"inclusive"}]'::jsonb, 10);
+  PERFORM pg_temp.check(r->'order'->>'invoice_no' = 'INV-2031-000008', 'first bill on 1 January carries the count on');
+  PERFORM pg_temp.check((SELECT count(*) = 1 AND max(last_no) = 8 FROM invoice_counters), 'one count for all years');
 
   -- ── Sales passcode column exists ───────────────────────────────────────────────
   PERFORM pg_temp.check(EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'store_settings' AND column_name = 'sales_passcode_hash'), 'store_settings.sales_passcode_hash exists');

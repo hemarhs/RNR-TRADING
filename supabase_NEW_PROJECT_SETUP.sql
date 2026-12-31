@@ -5129,8 +5129,15 @@ NOTIFY pgrst, 'reload schema';
 -- ----------------------------------------------------------------------------
 -- U1. INV-<year>-000001: the number given when a bill, advance order or credit bill is saved
 -- ----------------------------------------------------------------------------
--- One counter row per year, locked until the save finishes: two counters saving together wait for
--- each other, and a save that fails gives its number back.
+-- One count for all years: the year in the number is today's year in India, the count never restarts
+-- (INV-2026-000001 on 31 December, then INV-2027-000002 on 1 January). It is the row with year = 0;
+-- the older one-row-per-year counts are only read once, here, to carry on from the highest.
+INSERT INTO public.invoice_counters (year, last_no)
+SELECT 0, COALESCE(MAX(last_no), 0) FROM public.invoice_counters
+ON CONFLICT (year) DO NOTHING;
+
+-- The row is locked until the save finishes: two people saving together wait for each other, and a
+-- save that fails gives its number back.
 CREATE OR REPLACE FUNCTION public.rnr_next_invoice_no()
 RETURNS TEXT
 LANGUAGE plpgsql
@@ -5144,7 +5151,7 @@ DECLARE
   v_inv  TEXT;
 BEGIN
   LOOP
-    INSERT INTO public.invoice_counters (year, last_no) VALUES (v_year, 1)
+    INSERT INTO public.invoice_counters (year, last_no) VALUES (0, 1)
     ON CONFLICT (year) DO UPDATE SET last_no = public.invoice_counters.last_no + 1, updated_at = NOW()
     RETURNING last_no INTO v_no;
     v_inv := v_pre || lpad(v_no::TEXT, GREATEST(6, length(v_no::TEXT)), '0');
@@ -5171,7 +5178,7 @@ DECLARE
   v_no   BIGINT;
   v_inv  TEXT;
 BEGIN
-  SELECT last_no INTO v_no FROM public.invoice_counters WHERE year = v_year;
+  SELECT last_no INTO v_no FROM public.invoice_counters WHERE year = 0;
   v_no := COALESCE(v_no, 0);
   LOOP
     v_no := v_no + 1;

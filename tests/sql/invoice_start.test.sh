@@ -11,7 +11,8 @@ RUN() { $PSQL -v ON_ERROR_STOP=1 -qtAX -f "$FILE" >/dev/null; }
 IS() { if [ "$1" = "$2" ]; then echo "ok - $3 ($1)"; else echo "TEST FAILED: $3: got $1, expected $2"; exit 1; fi; }
 [ "$(Q 'SELECT count(*) FROM orders')" = 0 ] || { echo "This database has bills. Use an empty scratch database."; exit 1; }
 Y=$(Q "SELECT to_char(now() AT TIME ZONE 'Asia/Kolkata', 'YYYY')")
-SET1="INSERT INTO invoice_counters (year, last_no) VALUES ($Y, 1) ON CONFLICT (year) DO UPDATE SET last_no = 1"
+# The live state before the file: one count per year, this year's at 1
+SET1="DELETE FROM invoice_counters; INSERT INTO invoice_counters (year, last_no) VALUES ($Y, 1)"
 PEEK="SELECT rnr_peek_invoice_no()"
 SALE() { Q "SELECT rnr_record_sale(jsonb_build_object('invoice_no','AUTO','client_ref','$1','customer_name','T','phone','9000000000','status','COMPLETED','total',10), '[{\"name\":\"x\",\"quantity\":1,\"price\":10}]'::jsonb, 'admin')->'order'->>'invoice_no'"; }
 KEEP="SELECT (SELECT count(*) FROM products) || '/' || (SELECT count(*) FROM product_stock_items) || '/' || (SELECT count(*) FROM inventory_logs) || '/' || (SELECT count(*) FROM customer_profiles) || '/' || (SELECT count(*) FROM store_settings) || '/' || (SELECT count(*) FROM quotations) || '/' || (SELECT last_value FROM quotation_no_seq)"
@@ -21,7 +22,6 @@ Q "INSERT INTO products (name, item_type, category) VALUES ('Start Test', 'produ
    SELECT rnr_save_stock_items((SELECT id FROM products WHERE name = 'Start Test'), '[{\"sell_type\":\"PACKAGED\",\"unit\":\"g\",\"pack_size\":50,\"pack_type\":\"packet\",\"opening_qty\":10,\"selling_price\":60,\"cost_price\":30}]'::jsonb, 'admin');
    SELECT rnr_save_quotation(jsonb_build_object('customer_name','Q','phone','9000000000','quotation_date',CURRENT_DATE,'valid_until',CURRENT_DATE+30), '[{\"name\":\"x\",\"quantity\":1,\"rate\":10}]'::jsonb, 'admin');" >/dev/null
 Q "$SET1"
-IS "$(Q "$PEEK")" "INV-$Y-000002" "the reported problem: no bills, counter at 1"
 BEFORE=$(Q "$KEEP")
 RUN
 IS "$(Q "$PEEK")" "INV-$Y-000001" "after the file the next number is 1"
