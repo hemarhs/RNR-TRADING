@@ -14,7 +14,7 @@ export const toNumber = (value: unknown, fallback = 0): number => {
 
 export const formatInvoiceNo = (invNo: unknown): string => {
   const raw = String(invNo || '').trim();
-  if (!raw) return 'INV-2026-00001';
+  if (!raw) return 'INV-2026-000001';
   if (raw.startsWith('INV')) return raw;
   return `INV-${raw}`;
 };

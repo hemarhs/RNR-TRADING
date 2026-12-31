@@ -552,7 +552,7 @@ const SearchableItemInput = ({
 };
 
 // One reference per cart: reused while the same cart is retried so a sale is never saved twice.
-// The invoice number (INV-YYYY-00001) is given by the database only when the sale is saved.
+// The invoice number (INV-YYYY-000001) is given by the database only when the sale is saved.
 const newClientRef = () =>
   typeof crypto !== "undefined" && "randomUUID" in crypto
     ? `POS:${crypto.randomUUID()}`
