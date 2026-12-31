@@ -6,8 +6,9 @@
 set -euo pipefail
 PSQL=${PSQL:-psql}
 FILE="$(dirname "$0")/../../supabase_migrations/2026-12-31_invoice_numbers_from_000001.sql"
+FILE2="$(dirname "$0")/../../supabase_migrations/2026-12-31b_invoice_numbers_5_digits.sql"  # then 5 digits
 Q() { $PSQL -v ON_ERROR_STOP=1 -qtAX -c "$1"; }
-RUN() { $PSQL -v ON_ERROR_STOP=1 -qtAX -f "$FILE" >/dev/null; }
+RUN() { $PSQL -v ON_ERROR_STOP=1 -qtAX -f "$FILE" -f "$FILE2" >/dev/null; }
 IS() { if [ "$1" = "$2" ]; then echo "ok - $3 ($1)"; else echo "TEST FAILED: $3: got $1, expected $2"; exit 1; fi; }
 [ "$(Q 'SELECT count(*) FROM orders')" = 0 ] || { echo "This database has bills. Use an empty scratch database."; exit 1; }
 Y=$(Q "SELECT to_char(now() AT TIME ZONE 'Asia/Kolkata', 'YYYY')")
@@ -24,17 +25,17 @@ Q "INSERT INTO products (name, item_type, category) VALUES ('Start Test', 'produ
 Q "$SET1"
 BEFORE=$(Q "$KEEP")
 RUN
-IS "$(Q "$PEEK")" "INV-$Y-000001" "after the file the next number is 1"
+IS "$(Q "$PEEK")" "INV-$Y-00001" "after the file the next number is 1"
 IS "$(Q "$KEEP")" "$BEFORE" "products/stock/history/customers/settings/quotations/QT counter unchanged"
-IS "$(Q "$PEEK")" "INV-$Y-000001" "looking again takes nothing"
-IS "$(SALE START:1)" "INV-$Y-000001" "first saved bill"
+IS "$(Q "$PEEK")" "INV-$Y-00001" "looking again takes nothing"
+IS "$(SALE START:1)" "INV-$Y-00001" "first saved bill"
 RUN
-IS "$(Q "$PEEK")" "INV-$Y-000002" "run again with one bill: not reset"
-IS "$(SALE START:2)" "INV-$Y-000002" "second saved bill"
-IS "$(SALE START:1)" "INV-$Y-000001" "the same bill sent again keeps its number"
-IS "$(SALE START:3)" "INV-$Y-000003" "third saved bill"
+IS "$(Q "$PEEK")" "INV-$Y-00002" "run again with one bill: not reset"
+IS "$(SALE START:2)" "INV-$Y-00002" "second saved bill"
+IS "$(SALE START:1)" "INV-$Y-00001" "the same bill sent again keeps its number"
+IS "$(SALE START:3)" "INV-$Y-00003" "third saved bill"
 Q "DELETE FROM order_items; DELETE FROM orders; $SET1;
    INSERT INTO advance_orders (deposit_id, customer_name) VALUES ('DEP-1', 'T')"
 RUN
-IS "$(Q "$PEEK")" "INV-$Y-000002" "one advance order left: not reset"
+IS "$(Q "$PEEK")" "INV-$Y-00002" "one advance order left: not reset"
 Q "DELETE FROM advance_orders"

@@ -59,13 +59,13 @@ BEGIN
 
   -- ── Normal bill, advance order, credit bill: three numbers in a row ──────────────
   r := rnr_record_sale(pg_temp.bill('ON:1', v_items, 120), v_items, 'admin');
-  PERFORM pg_temp.check(r->'order'->>'invoice_no' = 'INV-' || v_year || '-000001', 'normal bill takes the first number');
+  PERFORM pg_temp.check(r->'order'->>'invoice_no' = 'INV-' || v_year || '-00001', 'normal bill takes the first number');
 
   r := rnr_save_advance_order(pg_temp.bill('ON:2', v_items, 120, '{"amount_paid": 50}'), v_items,
                               '{"expected_delivery_date": "2027-01-05", "remarks": "Call first"}', 'sales');
   v_a := r->'order'->>'invoice_no';
   v_id := (r->'order'->>'id')::UUID;
-  PERFORM pg_temp.check(v_a = 'INV-' || v_year || '-000002', 'advance order takes the next number');
+  PERFORM pg_temp.check(v_a = 'INV-' || v_year || '-00002', 'advance order takes the next number');
   PERFORM pg_temp.check((r->'order'->>'status') = 'PENDING' AND (r->'order'->>'balance_due')::NUMERIC = 70, 'advance order is open with the balance due');
   PERFORM pg_temp.check((SELECT deposit_id = v_a AND invoice_number = v_a AND deposit_amount = 50 AND expected_delivery_date = '2027-01-05'
                          FROM advance_orders WHERE deposit_id = v_a), 'deposit record carries the same number');
@@ -73,7 +73,7 @@ BEGIN
 
   r := rnr_record_sale(pg_temp.bill('ON:3', v_items, 120, '{"status":"PENDING","payment_mode":"CREDIT","is_credit":true,"credit_status":"outstanding","amount_paid":0,"balance_due":120}'), v_items, 'admin');
   v_c := r->'order'->>'invoice_no';
-  PERFORM pg_temp.check(v_c = 'INV-' || v_year || '-000003', 'credit bill takes the next number');
+  PERFORM pg_temp.check(v_c = 'INV-' || v_year || '-00003', 'credit bill takes the next number');
 
   -- ── Retries and refused saves use no number ──────────────────────────────────────
   r2 := rnr_save_advance_order(pg_temp.bill('ON:2', v_items, 120, '{"amount_paid": 50}'), v_items, '{}', 'sales');
@@ -81,7 +81,7 @@ BEGIN
   PERFORM pg_temp.check(pg_temp.fails(format('SELECT rnr_save_advance_order(%L, %L)', pg_temp.bill('ON:4', v_items, 120, '{"amount_paid": 130}'), v_items), 'INVALID_SALE:%'), 'deposit above the total is refused');
   PERFORM pg_temp.check(pg_temp.fails(format('SELECT rnr_save_advance_order(%L, %L)', pg_temp.bill('ON:4', v_items, 99, '{"amount_paid": 50}'), v_items), 'INVALID_TOTALS:%'), 'wrong total is refused');
   PERFORM pg_temp.check(pg_temp.fails(format('SELECT rnr_save_advance_order(%L, %L)', pg_temp.bill('ON:4', v_items, 120, '{"amount_paid": 50, "coupon_code": "NOSUCHCODE"}'), v_items), '%COUPON%'), 'unknown coupon is refused');
-  PERFORM pg_temp.check(rnr_peek_invoice_no() = 'INV-' || v_year || '-000004', 'refused and repeated saves use no number');
+  PERFORM pg_temp.check(rnr_peek_invoice_no() = 'INV-' || v_year || '-00004', 'refused and repeated saves use no number');
 
   -- ── Settling the advance order ───────────────────────────────────────────────────
   PERFORM pg_temp.check(pg_temp.fails(format('SELECT rnr_settle_advance(%L, %L, %L)', v_a, pg_temp.bill('X', v_items, 60), v_items), 'INVALID_TOTALS:%'), 'settling with another total is refused');
@@ -113,9 +113,9 @@ BEGIN
   -- ── Quotations stay apart, history stays as it was ───────────────────────────────
   PERFORM rnr_save_quotation(jsonb_build_object('customer_name', 'Q', 'phone', '9000000000', 'quotation_date', CURRENT_DATE, 'valid_until', CURRENT_DATE + 30),
                              '[{"name":"x","quantity":1,"rate":10}]'::jsonb, 'sales');
-  PERFORM pg_temp.check(rnr_peek_invoice_no() = 'INV-' || v_year || '-000004', 'a quotation and all the payments used no invoice number');
+  PERFORM pg_temp.check(rnr_peek_invoice_no() = 'INV-' || v_year || '-00004', 'a quotation and all the payments used no invoice number');
   r := rnr_record_sale(pg_temp.bill('ON:5', v_items, 120), v_items, 'admin');
-  PERFORM pg_temp.check(r->'order'->>'invoice_no' = 'INV-' || v_year || '-000004', 'the next bill continues the same sequence');
+  PERFORM pg_temp.check(r->'order'->>'invoice_no' = 'INV-' || v_year || '-00004', 'the next bill continues the same sequence');
   PERFORM pg_temp.check((SELECT count(*) FROM orders WHERE invoice_no IN ('INV-' || v_year || '-48213', 'DEP-' || v_year || '-48999')) = 2, 'old numbers are untouched');
   SELECT count(*) INTO v_n FROM orders;
   PERFORM pg_temp.check(v_n = v_old + 4, 'four transactions made exactly four bills');
